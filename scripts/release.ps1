@@ -67,8 +67,11 @@ if ($check.version -ne $Version -or $check.platforms.'windows-x86_64'.url -ne $u
 
 $tag = "v$Version"
 $exists = $false
+$previous = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & gh release view $tag --repo $Repo *> $null
 if ($LASTEXITCODE -eq 0) { $exists = $true }
+$ErrorActionPreference = $previous
 if ($exists) {
   & gh release upload $tag $setupOut $updateOut "$updateOut.sig" $latest --repo $Repo --clobber
   if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
