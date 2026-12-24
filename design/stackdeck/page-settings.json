@@ -1,0 +1,143 @@
+{
+  "screens": {
+    "all.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "updates.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "uninstall.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "capture.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "installers.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "sources.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "discover.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "drivers.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "activity.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "history.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "settings.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "release.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "dialogs.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x1000"
+      }
+    },
+    "states.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x900"
+      }
+    },
+    "install.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "migrate.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
+    "installer-welcome.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-options.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-progress.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-finish.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-error.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-uninstall.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    },
+    "installer-byebye.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "640x440"
+      }
+    }
+  },
+  "format": "dsh-design-studio/page-settings@1"
+}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>安装 StackDeck · 安装程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Setup</span>
+      <p class="inst-rail-title">装进来的每一样，<br><span>都留一份底。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">安装程序</p>
+    <h1 class="inst-title">先把 StackDeck 装到这台电脑上。</h1>
+    <p class="inst-lede">装好之后它会扫描已安装的程序、找可用的更新源，并在你装东西时拍快照。</p>
+
+    <div class="field-row" style="margin-top:18px">
+      <div style="flex:1;min-width:0">
+        <label class="field-label" for="path">安装位置</label>
+        <input class="field" id="path" type="text" value="C:\Program Files\StackDeck" aria-label="安装位置">
+      </div>
+      <a class="inst-secondary" href="installer-options.html" style="margin-top:18px">浏览…</a>
+    </div>
+    <p class="opt-hint" style="margin-top:6px">占 86 MB。数据目录另放在 %LOCALAPPDATA%\StackDeck，不跟着程序走。</p>
+
+    <div class="inst-note">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span>卸载程序会在安装完成后一起放好。之后想删掉 StackDeck，从系统里走正常的卸载，它也会把自己留的东西清掉。</span>
+    </div>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <a class="inst-primary" href="installer-options.html">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10M8.8 4.3 12.5 8l-3.7 3.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        继续
+      </a>
+      <a class="inst-secondary" href="installer-welcome.html">取消</a>
+      <a class="inst-link" href="installer-options.html">看安装选项</a>
+    </div>
+  </main>
+</div>
+</body>
+</html>

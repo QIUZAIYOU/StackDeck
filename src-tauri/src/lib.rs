@@ -1,0 +1,376 @@
+//! StackDeck · Tauri 壳层：把 stackcore 的能力挂成命令给界面用
+use serde_json::{json, Value};
+use stackcore::{inventory, migrate, paths, store, trace, uninstall, updates, util};
+use tauri::{Emitter, Manager};
+
+pub mod tray;
+pub mod updater;
+
+/// 关闭窗口时的行为：true = 退回托盘，false = 直接退出
+fn close_to_tray(app: &tauri::AppHandle) -> bool {
+    let db = store::load();
+    let _ = app;
+    db.settings.autostart_tray
+}
+
+#[tauri::command]
+fn close_behavior() -> Value {
+    json!({ "ok": true, "to_tray": store::load().settings.autostart_tray })
+}
+
+#[tauri::command]
+fn set_close_behavior(to_tray: bool) -> Value {
+    let mut db = store::load();
+    db.settings.autostart_tray = to_tray;
+    let ok = store::save(&db).is_ok();
+    json!({ "ok": ok, "to_tray": to_tray })
+}
+
+/// 数据目录现状：现在在哪、是不是自定义的、占了多少
+#[tauri::command]
+fn data_dir_info() -> Value {
+    let cur = paths::data_dir();
+    let custom = paths::custom_data_dir().is_some();
+    json!({
+        "ok": true,
+        "current": cur.to_string_lossy(),
+        "default": paths::default_data_dir().to_string_lossy(),
+        "install_dir": paths::install_dir().to_string_lossy(),
+        "custom": custom,
+        "size": paths::data_size(),
+    })
+}
+
+/// 改数据目录，顺带把数据搬过去
+#[tauri::command]
+async fn move_data_dir(to: String) -> Value {
+    let r = tokio::task::spawn_blocking(move || paths::move_data_dir(&to)).await;
+    match r {
+        Ok(rep) => json!(rep),
+        Err(e) => json!({"ok": false, "error": format!("迁移任务失败: {}", e)}),
+    }
+}
+
+#[tauri::command]
+fn reset_data_dir() -> Value {
+    json!(paths::reset_data_dir())
+}
+
+#[tauri::command]
+fn list_programs() -> Value {
+    match inventory::list_programs() {
+        Ok(mut v) => {
+            let procs = inventory::running_processes();
+            for p in v.iter_mut() {
+                p.running = procs.iter().any(|n| {
+                    let s = n.to_lowercase();
+                    !s.is_empty() && p.uninstall_string.to_lowercase().contains(&s.replace(".exe", ""))
+                });
+            }
+            json!({"ok": true, "items": v})
+        }
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+#[tauri::command]
+fn list_github_sources() -> Value {
+    json!({"ok": true, "items": store::load().sources})
+}
+
+#[tauri::command]
+fn list_history() -> Value {
+    json!({"ok": true, "items": store::load().history})
+}
+
+#[tauri::command]
+fn app_state() -> Value {
+    let db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let traced: Vec<&str> = db.meta.values().filter_map(|m| m.trace_id.as_deref()).collect();
+    let ghs: Vec<_> = db.sources.to_vec();
+    let updates_ready = ghs.iter().filter(|s| !s.latest_version.is_empty() && updates::is_newer(&s.local_version, &s.latest_version)).count();
+    json!({
+        "ok": true,
+        "programs": programs,
+        "sources": ghs,
+        "traces": trace::list(),
+        "captures": db.captures,
+        "repo": store::index_repo(),
+        "history": db.history,
+        "settings": db.settings,
+        "counts": {
+            "programs": programs.len(),
+            "updates": updates_ready,
+            "traced": traced.len(),
+        }
+    })
+}
+
+#[tauri::command]
+fn scan_residuals(program_id: String) -> Value {
+    let Ok(list) = inventory::list_programs() else { return json!({"ok": false, "error": "枚举失败"}); };
+    let Some(p) = list.iter().find(|x| x.id == program_id) else { return json!({"ok": false, "error": "找不到程序"}); };
+    json!({"ok": true, "items": uninstall::scan_residual(p)})
+}
+
+#[tauri::command]
+fn run_uninstall(program_id: String, silent: bool) -> Value {
+    let Ok(list) = inventory::list_programs() else { return json!({"ok": false, "error": "枚举失败"}); };
+    let Some(p) = list.iter().find(|x| x.id == program_id) else { return json!({"ok": false, "error": "找不到程序"}); };
+    // 先结束占用该目录的进程，否则卸载程序会因文件被占用而失败
+    let killed = uninstall::kill_processes_using(&p.install_location);
+    let (code, out) = uninstall::run_official(p, silent);
+    let mut db = store::load();
+    store::add_history(&mut db, store::HistoryEntry {
+        id: format!("h-{}", util::now_unix()),
+        created: util::now_unix(),
+        title: format!("卸载 {}", p.name),
+        action: "uninstall".into(),
+        program: p.name.clone(),
+        result: if code == Some(0) { "ok".into() } else { "warn".into() },
+        detail: out.chars().take(400).collect(),
+        undo: None,
+        rollback_state: "none".into(),
+    });
+    let _ = store::save(&db);
+    json!({"ok": true, "code": code, "output": out, "killed": killed})
+}
+
+#[tauri::command]
+fn assess_migration(program: String, target: String) -> Value {
+    match migrate::assess(&program, &target) {
+        Ok(a) => json!({"ok": true, "assessment": a}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+#[tauri::command]
+fn run_migration(program: String, target: String, probe: Option<bool>) -> Value {
+    let a = match migrate::assess(&program, &target) {
+        Ok(a) => a,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
+    let killed = uninstall::kill_processes_using(&a.source);
+    let r = migrate::execute(&a, probe.unwrap_or(true));
+    json!({"ok": r.ok, "result": r, "error": r.error, "killed": killed})
+}
+
+#[tauri::command]
+async fn check_sources(token: Option<String>) -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let mut db = store::load();
+        let mut n = 0;
+        for s in db.sources.clone() {
+            let checked = updates::check_source(&s, token.as_deref());
+            if let Some(slot) = db.sources.iter_mut().find(|x| x.id == s.id) {
+                *slot = checked;
+                n += 1;
+            }
+        }
+        let _ = store::save(&db);
+        (n, db.sources)
+    }).await;
+    match joined {
+        Ok((n, sources)) => json!({"ok": true, "checked": n, "sources": sources}),
+        Err(e) => json!({"ok": false, "error": format!("核对任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn discover_sources() -> Value {
+    let joined = tokio::task::spawn_blocking(|| {
+        let Ok(list) = inventory::list_programs() else { return json!({"ok": false, "error": "枚举失败"}); };
+        let mut found = Vec::new();
+        for p in list.iter() {
+            if let Some(repo) = updates::lookup_known(&p.name) {
+                found.push(json!({
+                    "program": p.name,
+                    "repo": repo,
+                    "local_version": p.version,
+                    "confidence": "high",
+                    "reason": "已知清单命中",
+                }));
+            } else {
+                for (repo, why) in updates::guess_repo(p) {
+                    found.push(json!({
+                        "program": p.name,
+                        "repo": repo,
+                        "local_version": p.version,
+                        "confidence": "low",
+                        "reason": why,
+                    }));
+                }
+            }
+        }
+        json!({"ok": true, "items": found})
+    }).await;
+    joined.unwrap_or_else(|e| json!({"ok": false, "error": format!("发现任务失败: {e}")}))
+}
+
+#[tauri::command]
+fn add_source(repo: String, program: String, local_version: String) -> Value {
+    let mut db = store::load();
+    let src = store::GithubSource {
+        id: format!("src-{}", util::slug(&repo)),
+        repo,
+        program,
+        local_version,
+        latest_version: String::new(),
+        asset: String::new(),
+        asset_url: String::new(),
+        release_date: String::new(),
+        prerelease: false,
+        status: "ok".into(),
+        confidence: "high".into(),
+        reason: String::new(),
+        checked_at: 0,
+        download_ready: false,
+    };
+    let _ = updates::upsert_source(&mut db, src);
+    json!({"ok": true})
+}
+
+#[tauri::command]
+fn capture_preview() -> Value {
+    let s = stackcore::snapshot::capture(3);
+    json!({"ok": true, "files": s.files.len(), "keys": s.keys.len(), "services": s.services.len()})
+}
+
+#[tauri::command]
+fn load_trace(id: String) -> Value {
+    match trace::load(&id) {
+        Ok(r) => json!({"ok": true, "trace": r, "xml": trace::to_xml(&r)}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+#[tauri::command]
+fn list_traces() -> Value {
+    json!({"ok": true, "items": trace::list()})
+}
+
+#[tauri::command]
+fn index_repo() -> Value {
+    json!({"ok": true, "items": store::index_repo()})
+}
+
+#[tauri::command]
+fn get_settings() -> Value {
+    json!({"ok": true, "settings": store::load().settings})
+}
+
+#[tauri::command]
+fn save_settings(s: Value) -> Value {
+    let mut db = store::load();
+    if let Ok(ns) = serde_json::from_value(s) {
+        db.settings = ns;
+        let _ = store::save(&db);
+    }
+    json!({"ok": true})
+}
+
+#[tauri::command]
+fn app_info() -> Value {
+    json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "data_dir": stackcore::paths::data_dir().to_string_lossy(),
+        "repo_dir": stackcore::paths::repo_dir().to_string_lossy(),
+        "traces": trace::list().len(),
+    })
+}
+
+/// 关于页只允许打开项目自己的公开页面，不接受任意 URL。
+#[tauri::command]
+fn open_project_link(kind: String) -> Value {
+    let url = match kind.as_str() {
+        "repo" => "https://github.com/QIUZAIYOU/StackDeck",
+        "releases" => "https://github.com/QIUZAIYOU/StackDeck/releases",
+        "issues" => "https://github.com/QIUZAIYOU/StackDeck/issues",
+        _ => return json!({"ok": false, "error": "未知链接"}),
+    };
+    let ok = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn().is_ok();
+    json!({"ok": ok})
+}
+
+/// 是否以管理员身份运行（自绘标题栏上显示「管理员模式」）
+#[tauri::command]
+fn is_admin() -> bool {
+    stackcore::elevation::is_elevated()
+}
+
+/// 自绘标题栏的窗口按钮走这三条命令，不走前端 window.close
+#[tauri::command]
+fn win_minimize(window: tauri::WebviewWindow) -> Value {
+    json!({ "ok": window.minimize().is_ok() })
+}
+
+#[tauri::command]
+fn win_maximize(window: tauri::WebviewWindow) -> Value {
+    let maxed = window.is_maximized().unwrap_or(false);
+    let ok = if maxed { window.unmaximize() } else { window.maximize() };
+    json!({ "ok": ok.is_ok(), "maximized": !maxed })
+}
+
+#[tauri::command]
+fn win_close(window: tauri::WebviewWindow) -> Value {
+    json!({ "ok": window.close().is_ok() })
+}
+
+#[tauri::command]
+fn win_is_maximized(window: tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+/// 真退出（托盘里的「退出」和关闭行为都是「直接退出」时走这里）
+pub fn quit_app(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.destroy();
+    }
+    app.exit(0);
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            list_programs, app_state, scan_residuals, run_uninstall,
+            assess_migration, run_migration, check_sources, discover_sources,
+            add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
+            index_repo, get_settings, save_settings, app_info,
+            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link,
+            close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
+            updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
+        ])
+        .setup(|app| {
+            use tauri::Manager;
+            app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            updater::start_background(app.handle().clone());
+            // 数据目录默认在安装目录下的 data，启动时就把它建好
+            let _ = stackcore::paths::ensure();
+            // 托盘先建起来，这样窗口隐藏后还有入口
+            if let Err(e) = tray::build(app.handle()) {
+                eprintln!("tray build failed: {e}");
+            }
+            // 窗口建好时先不显示，等页面首帧出来再亮，避免白屏闪一下
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            Ok(())
+        })
+        // 点窗口的关闭：按设置「退回托盘」就藏起来，不真关
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                if window.label() == "main" && close_to_tray(app) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = app.emit("stackdeck:hidden-to-tray", ());
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running StackDeck");
+}

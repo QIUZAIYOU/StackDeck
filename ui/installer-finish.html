@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>装好了 · 安装程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Setup · 完成</span>
+      <p class="inst-rail-title">装好了。<br><span>接下来是它干活。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">安装完成</p>
+    <h1 class="inst-title">StackDeck 已经就位。</h1>
+    <p class="inst-lede">它还什么都没做。第一次打开会先扫一遍这台机器上装了什么。</p>
+
+    <ul class="finish-list">
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>程序文件已装到 <span class="mono">C:\Program Files\StackDeck</span></span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>卸载程序已放好<span class="hint">之后从系统正常卸载，它也会清掉自己的记录和缓存</span></span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>数据目录 <span class="mono">%LOCALAPPDATA%\StackDeck</span><span class="hint">追踪记录、快照、日志都放这里，不进安装目录</span></span>
+      </li>
+    </ul>
+
+    <div class="inst-note" style="margin-top:14px">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/><path d="M12 9h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M11 12h1v4h1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>第一次打开会问你要不要开启「自动发现 GitHub 更新源」。选不选都能用，之后在设置里改。</span>
+    </div>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <a class="inst-primary" href="all.html">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10M8.8 4.3 12.5 8l-3.7 3.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        打开 StackDeck
+      </a>
+      <a class="inst-secondary" href="installer-welcome.html">完成</a>
+    </div>
+  </main>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

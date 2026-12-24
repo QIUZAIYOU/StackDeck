@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>无损迁移 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="migrate">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">无损迁移</span></div>
+  <div class="topmeta">已评估 6 个 · 3 个可迁移 · 2 个高风险 · 1 个不可迁移</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">换个地方放</p>
+            <h1>无损迁移</h1>
+            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。先评估能不能搬：服务、驱动、COM、MSI 任何一项会坏，就直说不给搬。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新评估全部</span></button>
+            <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span>迁移选中的 1 个</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg>可迁移</div>
+            <div class="stat-value">3</div>
+            <div class="stat-foot">无服务、无驱动、非 MSI</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>高风险</div>
+            <div class="stat-value">2</div>
+            <div class="stat-foot">带服务或更新器，需要重启</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-package-off"></use></svg>不可迁移</div>
+            <div class="stat-value">1</div>
+            <div class="stat-foot">MSI 安装，要改安装源重装</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>可腾出 C 盘</div>
+            <div class="stat-value">2.8<small>GB</small></div>
+            <div class="stat-foot">迁移这 3 个之后的估算</div>
+          </div>
+        </div>
+
+        <div class="steps mt-3">
+          <div class="step is-done"><span class="step-num">1</span><span>可行性评估</span></div>
+          <i class="step-line is-done"></i>
+          <div class="step is-current"><span class="step-num">2</span><span>看迁移计划</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">3</span><span>停服务与进程</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">4</span><span>搬文件</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">5</span><span>改引用并校验</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">6</span><span>写进历史</span></div>
+        </div>
+
+        <div class="wizard">
+          <div class="stack-sm">
+            <section class="panel" aria-label="可迁移的程序">
+              <div class="panel-head">
+                <h2>评估结果</h2>
+                <span class="small muted">按可迁移程度排序</span>
+              </div>
+              <div class="panel-body">
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Notepad++ 8.7.1 <span class="tag tag-ok">可迁移</span></div>
+                    <div class="detect-path">C:\Program Files\Notepad++ · 18 MB · 无服务、无驱动、没有 COM 注册</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">18 MB → D:\Apps</span>
+                    <button class="btn btn-sm" type="button">看计划</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Git 2.51.0 <span class="tag tag-ok">可迁移</span></div>
+                    <div class="detect-path">C:\Program Files\Git · 348 MB · PATH 里有 2 条要跟着改</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">348 MB → D:\Apps</span>
+                    <button class="btn btn-sm" type="button">看计划</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Visual Studio Code 1.105.1 <span class="tag tag-ok">可迁移</span></div>
+                    <div class="detect-path">用户级安装，无需管理员 · 有 1 个自更新器会写回旧路径</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">382 MB → D:\Apps</span>
+                    <button class="btn btn-sm" type="button">看计划</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">FanControl v213 <span class="tag tag-warn">高风险</span></div>
+                    <div class="detect-path">带 1 个内核驱动与 1 个自启动服务，迁移后必须重启</div>
+                  </div>
+                  <div class="detect-side">
+                    <button class="btn btn-sm" type="button">仍要迁移</button>
+                    <button class="btn btn-sm btn-quiet" type="button">放弃</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Everything 1.4.1 <span class="tag tag-danger">不可迁移</span></div>
+                    <div class="detect-path">MSI 安装，搬完 Windows Installer 找不到安装源</div>
+                  </div>
+                  <div class="detect-side">
+                    <button class="btn btn-sm" type="button">看原因</button>
+                  </div>
+                </div>
+
+              </div>
+              <div class="panel-foot">
+                <span class="small muted">6 个已评估，显示 5 个</span>
+                <a class="link-btn" href="all.html">回到全部软件<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a>
+              </div>
+            </section>
+
+            <div class="callout">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+              <div>搬完后会<strong>试启动一次目标程序</strong>（可关掉）。起不来就自动把文件和注册表退回原位，不会留一个半残的安装。</div>
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>Git 2.51.0 的迁移计划</h2>
+                <span class="card-note">评估通过 · 预计 1 分 20 秒</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>现在的位置</dt>
+                  <dd class="mono">C:\Program Files\Git</dd>
+                  <dt>迁到</dt>
+                  <dd>
+                    <div class="inline">
+                      <input class="input code-field" type="text" value="D:\Apps\Git" aria-label="迁移目标目录" style="flex:1;min-width:0">
+                      <button class="btn btn-sm" type="button">选</button>
+                    </div>
+                  </dd>
+                  <dt>要改的引用</dt>
+                  <dd class="mono">APP Paths、PATH 2 条、.lnk 4 个</dd>
+                  <dt>要停的东西</dt>
+                  <dd>无服务、无驱动、无占用进程</dd>
+                  <dt>权限</dt>
+                  <dd>需要管理员（写 HKLM 与 Program Files）</dd>
+                </dl>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>评估时逐项查过</h2>
+                <span class="card-note">任何一项红就不给搬</span>
+              </div>
+              <div class="card-body">
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不在运行<span class="hint">git-gui / 终端没开着</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有服务指向它<span class="hint">服务的 ImagePath 不含这个目录</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有装内核驱动</span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不是 MSI 安装</span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标盘空间够<span class="hint">D:\Apps 所在卷剩 412 GB，需要 348 MB</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录不存在同名程序</span></div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>迁移选项</h2>
+                <span class="card-note">默认值就是最稳的做法</span>
+              </div>
+              <div class="card-body">
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希 → 删源」<span class="hint">同卷才用原子改名</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径<span class="hint">兼容那些把路径写死的组件，卸载时一起清掉</span></span></div>
+                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后自动试启动</span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div>
+              </div>
+            </section>
+
+            <div class="callout is-warn">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+              <div>Git 的更新器会把新版本装回 <span class="mono">C:\Program Files\Git</span>。<strong>建议迁移后把它的自动更新关掉，改用 StackDeck 升级。</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

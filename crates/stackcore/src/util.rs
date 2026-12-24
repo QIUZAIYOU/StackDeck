@@ -1,0 +1,115 @@
+//! 小工具：字节格式化、哈希、进程、路径归一化
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+/// 启动子进程时不弹控制台窗口（GUI 程序里调 PowerShell / tasklist 必用）
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 建一个「不弹黑框」的命令
+pub fn quiet_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
+/// 静默执行一段 PowerShell，返回输出
+pub fn quiet_powershell(script: &str) -> std::process::Command {
+    let mut c = quiet_command("powershell");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    c
+}
+
+pub fn human_size(bytes: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut n = bytes as f64;
+    let mut i = 0;
+    while n >= 1024.0 && i < U.len() - 1 { n /= 1024.0; i += 1; }
+    if i == 0 { format!("{} {}", bytes, U[i]) }
+    else { format!("{:.1} {}", n, U[i]) }
+}
+
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 { break; }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
+pub fn sha256_bytes(b: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(b);
+    hex(&h.finalize())
+}
+
+fn hex(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len() * 2);
+    for x in b { s.push_str(&format!("{:02x}", x)); }
+    s
+}
+
+/// 目录大小（递归），失败时返回已累计的量
+pub fn dir_size(path: &Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(rd) = std::fs::read_dir(path) else { return 0 };
+    for e in rd.flatten() {
+        let p = e.path();
+        if let Ok(md) = e.metadata() {
+            if md.is_dir() {
+                total += dir_size(&p);
+            } else {
+                total += md.len();
+            }
+        }
+    }
+    total
+}
+
+pub fn norm_path(p: &str) -> String {
+    p.replace('/', "\\").trim_end_matches('\\').to_string()
+}
+
+pub fn path_starts_with(path: &str, root: &str) -> bool {
+    let a = norm_path(path).to_lowercase();
+    let b = norm_path(root).to_lowercase();
+    a == b || a.starts_with(&(b.clone() + "\\"))
+}
+
+pub fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 编制一个安全的文件名
+pub fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' { out.push(c); }
+        else if c == ' ' || c == '/' || c == '\\' || c == ':' { out.push('_'); }
+    }
+    if out.is_empty() { out.push('x'); }
+    out.chars().take(80).collect()
+}
+
+#[allow(dead_code)]
+pub fn touch_parent(p: &Path) -> std::io::Result<()> {
+    if let Some(par) = p.parent() { std::fs::create_dir_all(par)?; }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub fn canon(p: &Path) -> PathBuf {
+    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}

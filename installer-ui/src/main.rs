@@ -1,0 +1,156 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! StackDeck's branded setup window. The real installer engine is the signed Tauri NSIS package.
+use serde::Serialize;
+use std::fs;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::thread;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const DEFAULT_TARGET: &str = r"D:\QIAN\StackDeck";
+const PAYLOAD: &[u8] = include_bytes!("../assets/payload.exe");
+static BUSY: AtomicBool = AtomicBool::new(false);
+static PROGRESS: Mutex<Option<ProgressView>> = Mutex::new(None);
+
+#[derive(Clone, Serialize)]
+struct ProgressView { percent: u32, stage: String, title: String, caption: String, state: String, message: String }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool }
+
+fn installed() -> Option<(String, String)> {
+    let root = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck").ok()?;
+    let version: String = root.get_value("DisplayVersion").ok()?;
+    let location: String = root.get_value("InstallLocation").unwrap_or_default();
+    (!version.trim().is_empty()).then_some((version, location.trim_matches('"').to_string()))
+}
+
+fn parts(v: &str) -> (u64, u64, u64) {
+    let mut i = v.trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (i.next().unwrap_or(0), i.next().unwrap_or(0), i.next().unwrap_or(0))
+}
+
+fn running() -> bool {
+    Command::new("tasklist").args(["/FI", "IMAGENAME eq StackDeck.exe", "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("stackdeck.exe")).unwrap_or(false)
+}
+
+#[tauri::command]
+fn probe() -> SetupState {
+    let old = installed();
+    let mode = match old.as_ref().map(|x| x.0.as_str()) {
+        None => "install", Some(v) if parts(v) < parts(VERSION) => "update", Some(v) if parts(v) == parts(VERSION) => "repair", _ => "downgrade"
+    };
+    let target = old.as_ref().map(|x| x.1.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_TARGET.to_string());
+    SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst) }
+}
+
+fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &str, message: &str) {
+    let mut slot = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = Some(ProgressView { percent, stage: stage.into(), title: title.into(), caption: caption.into(), state: state.into(), message: message.into() });
+}
+
+#[tauri::command]
+fn poll_progress() -> Option<ProgressView> { PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+#[tauri::command]
+fn start_install(app: AppHandle, target: String, auto_launch: bool) -> Result<(), String> {
+    if BUSY.swap(true, Ordering::SeqCst) { return Err("安装正在进行中。".into()); }
+    let target = target.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
+    if target.len() < 4 || !target.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
+        BUSY.store(false, Ordering::SeqCst); return Err("请填写带盘符的完整安装目录，例如 D:\\QIAN\\StackDeck。".into());
+    }
+    if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) {
+        BUSY.store(false, Ordering::SeqCst); return Err("这台电脑上的版本比安装程序更新，不能通过它降级。".into());
+    }
+    set_progress(2, "prepare", "正在准备安装", "正在准备安装文件。", "running", "");
+    thread::spawn(move || {
+        let result = run_engine(&app, &target);
+        match result {
+            Ok(()) => {
+                if auto_launch { let _ = launch_app(target.clone()); }
+                set_progress(100, "done", "安装完成", "程序文件、快捷方式和卸载信息已经就位。", "complete", "");
+            }
+            Err(message) => set_progress(0, "failed", "安装没有完成", "现有安装没有被替换，可以重试或更换目录。", "failed", &message),
+        }
+        BUSY.store(false, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+fn run_engine(app: &AppHandle, target: &str) -> Result<(), String> {
+    let dir: PathBuf = std::env::temp_dir().join(format!("StackDeck-Setup-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建临时安装目录：{e}"))?;
+    let exe = dir.join(format!("StackDeck-{VERSION}-engine.exe"));
+    fs::write(&exe, PAYLOAD).map_err(|e| format!("无法准备安装引擎：{e}"))?;
+    let _ = Command::new("taskkill").args(["/IM", "StackDeck.exe", "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    set_progress(12, "replace", "正在写入程序文件", "正在安装 StackDeck 的程序与界面资源。", "running", "");
+    let mut child = Command::new(&exe)
+        .arg("/S").arg("/NS").arg(format!("/D={target}"))
+        .stdout(Stdio::null()).stderr(Stdio::null())
+        .creation_flags(0x08000000)
+        .spawn().map_err(|e| { let _ = fs::remove_dir_all(&dir); format!("无法启动安装引擎：{e}") })?;
+    let started = Instant::now();
+    let mut last_stage = "";
+    loop {
+        let finished = child.try_wait().map_err(|e| format!("无法读取安装引擎状态：{e}"))?.is_some();
+        let elapsed = started.elapsed().as_millis() as u32;
+        let percent = (16 + elapsed / 85).min(88);
+        let stage = if elapsed < 600 { "replace" } else if percent < 84 { "register" } else { "verify" };
+        if stage != last_stage {
+            let (title, caption) = match stage {
+                "replace" => ("正在写入程序文件", "正在安装 StackDeck 的程序与界面资源。"),
+                "register" => ("正在登记卸载信息", "正在创建快捷方式并写入当前用户的安装信息。"),
+                _ => ("正在核对安装结果", "即将核对版本与安装目录。"),
+            };
+            let _ = app;
+            set_progress(percent, stage, title, caption, "running", "");
+            last_stage = stage;
+        }
+        if finished { break; }
+        if elapsed > 120_000 {
+            let _ = child.kill(); let _ = fs::remove_dir_all(&dir);
+            return Err("安装引擎等待超时。请查看是否还有系统提示，然后重试。".into());
+        }
+        thread::sleep(Duration::from_millis(120));
+    }
+    let code = child.wait().map_err(|e| format!("无法读取安装引擎结果：{e}"))?.code().unwrap_or(1);
+    let _ = fs::remove_dir_all(&dir);
+    if code != 0 { return Err(format!("安装引擎返回错误 {code}。如果目录需要管理员权限，请选择当前用户可写的目录后重试。")); }
+    set_progress(94, "verify", "正在核对安装结果", "正在确认登记版本与目标目录。", "running", "");
+    match installed() {
+        Some((version, _location)) if version == VERSION => Ok(()),
+        Some((version, _)) => Err(format!("安装引擎已经退出，但登记版本仍是 {version}，没有核对到 v{VERSION}。原版本可以继续使用。")),
+        None => Err("安装引擎已经退出，但没有读到 StackDeck 的安装登记。请重试或更换目录。".into()),
+    }
+}
+
+#[tauri::command]
+fn launch_app(target: String) -> Result<(), String> {
+    let exe = PathBuf::from(target.trim_matches('"')).join("StackDeck.exe");
+    if !exe.is_file() { return Err("没有找到已安装的 StackDeck.exe。".into()); }
+    Command::new(&exe).spawn().map(|_| ()).map_err(|e| format!("无法启动 StackDeck：{e}"))
+}
+
+#[tauri::command]
+fn close_setup(app: AppHandle) { app.exit(0); }
+
+#[tauri::command]
+fn reset_gate() { BUSY.store(false, Ordering::SeqCst); PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take(); }
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![probe, start_install, poll_progress, launch_app, close_setup, reset_gate])
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("setup") { let _ = win.show(); let _ = win.set_focus(); }
+            Ok(())
+        })
+        .run(tauri::generate_context!()).expect("failed to run StackDeck Setup");
+}

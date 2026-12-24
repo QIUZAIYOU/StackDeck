@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>驱动与固件 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="drivers" />
+  <div class="workspace">
+    <c-topbar section="驱动与固件" meta="1 个设备缺驱动 · 2 个固件可升" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">硬件这一层</p>
+            <h1>驱动与固件</h1>
+            <p class="page-lede">驱动是内核的东西，卸载和升级的风险都比普通程序高。这一页只列硬件对应的驱动，动之前先做还原点。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>扫描硬件</span></button>
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span>创建还原点</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg>已安装驱动</div>
+            <div class="stat-value">184</div>
+            <div class="stat-foot">其中 9 个是厂商驱动包</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>可升级</div>
+            <div class="stat-value">3</div>
+            <div class="stat-foot">1 个来自 GitHub 更新源</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>缺驱动</div>
+            <div class="stat-value">1</div>
+            <div class="stat-foot">USB 转串口，设备管理器有感叹号</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>驱动还原点</div>
+            <div class="stat-value">4</div>
+            <div class="stat-foot">最近一次 12-14，动驱动前会自动建</div>
+          </div>
+        </div>
+
+        <div class="callout is-warn mt-2">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+          <div><strong>本地 4 个驱动没有经过微软 WHQL 签名。</strong>升级它们需要重启进入禁用驱动签名检查的模式，风险由你决定。默认不勾选。</div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜设备名、厂商或驱动文件" aria-label="搜索驱动">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">184</span></button>
+            <button class="chip" type="button">可升<span class="count">3</span></button>
+            <button class="chip" type="button">缺驱动<span class="count">1</span></button>
+            <button class="chip" type="button">无 WHQL 签名<span class="count">4</span></button>
+            <button class="chip" type="button">固件<span class="count">2</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按类别筛选" title="按类别筛选"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="library">
+          <section class="panel" aria-label="驱动列表">
+            <div class="list-toolbar">
+              <span>显示 <strong>6</strong> 个，需要处理的排在最前</span>
+              <span class="inline"><span class="muted">按设备类别</span><span class="muted-strong">显示适配器、声音、USB</span></span>
+            </div>
+            <div class="panel-body soft-list">
+
+              <article class="soft is-active">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">NVIDIA Graphics Driver</span><span class="tag tag-muted">显卡</span><span class="tag tag-ok">可升级</span></div>
+                  <div class="soft-sub"><span>NVIDIA Corporation</span><span class="dot"></span><span>1.2 GB</span><span class="dot"></span><span>576.12 → 580.44</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">576.12 → 580.44</span><span class="tag tag-warn">需重启</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">CH340 USB 转串口</span><span class="tag tag-danger">缺驱动</span></div>
+                  <div class="soft-sub"><span>WCH</span><span class="dot"></span><span>设备管理器有感叹号</span><span class="dot"></span><span>插着才看得到</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">未知</span><span class="tag tag-danger">未安装</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">FanControl 内核驱动</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-warn">无 WHQL 签名</span></div>
+                  <div class="soft-sub"><span>Rem0o</span><span class="dot"></span><span>与 FanControl 同一发布页</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">v213 → v216</span><span class="tag tag-warn">需确认</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Realtek High Definition Audio</span><span class="tag tag-muted">声音</span></div>
+                  <div class="soft-sub"><span>Realtek Semiconductor</span><span class="dot"></span><span>312 MB</span><span class="dot"></span><span>已最新，2026-10-22</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">6.0.9768.1</span><span class="tag tag-ok">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Bambu Lab 打印机固件</span><span class="tag tag-muted">固件</span></div>
+                  <div class="soft-sub"><span>Bambu Lab</span><span class="dot"></span><span>通过网络推送到设备</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">01.09.02 → 01.10.00</span><span class="tag tag-warn">推送到设备</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Realtek PCIe 网卡驱动</span><span class="tag tag-muted">网络</span></div>
+                  <div class="soft-sub"><span>Realtek</span><span class="dot"></span><span>86 MB</span><span class="dot"></span><span>从 Windows Update 更新</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">10.68.7921.1</span><span class="tag tag-ok">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+            </div>
+          </section>
+
+          <section class="panel detail" aria-label="驱动详情">
+            <div class="detail-head">
+              <div class="detail-id">
+                <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
+                <div>
+                  <div class="detail-name">NVIDIA Graphics Driver</div>
+                  <div class="detail-pub">NVIDIA Corporation · 显卡驱动包</div>
+                </div>
+              </div>
+              <div class="detail-tags"><span class="tag tag-muted">显示适配器</span><span class="tag tag-ok">有新版</span><span class="tag tag-warn">需重启</span></div>
+              <div class="detail-actions">
+                <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>升级到 580.44</span></button>
+                <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载</span></button>
+              </div>
+            </div>
+            <div class="detail-body">
+              <p class="block-title">版本</p>
+              <div class="update-card">
+                <div class="update-top">
+                  <span class="label"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg>可升级</span>
+                  <span class="tag tag-ok">WHQL 签名有效</span>
+                </div>
+                <div class="version-compare"><span class="from">576.12</span><span class="arrow">→</span><span class="to">580.44</span></div>
+                <div class="release-meta"><span>2026-12-15 发布</span><span class="dot-sep">·</span><span>1.2 GB</span><span class="dot-sep">·</span><span>需重启</span></div>
+              </div>
+
+              <p class="block-title">设备与文件</p>
+              <dl class="kv">
+                <dt>设备实例</dt><dd><span class="mono">PCI\VEN_10DE&amp;DEV_2684</span></dd>
+                <dt>驱动文件</dt><dd><span class="mono">nvlddmkm.sys</span></dd>
+                <dt>INF</dt><dd><span class="mono">nv_dispig.inf</span></dd>
+                <dt>安装时间</dt><dd>2026-09-02 走官方安装器</dd>
+              </dl>
+
+              <p class="block-title">升级前会做什么</p>
+              <div class="stack-sm">
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>创建驱动还原点<span class="hint">只记驱动与注册表，不占空间</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>关闭占用显卡的程序<span class="hint">现在有 3 个进程在用，会先提示你保存</span></span></div>
+                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>重启后自动继续<span class="hint">本次不重启，等你手动安排</span></span></div>
+              </div>
+
+              <div class="callout is-warn mt-2">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+                <div>这个驱动包来自厂商直链，不是 Windows Update 渠道。<strong>装完后可能覆盖系统自带的驱动版本。</strong></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>空态与异常 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="all" />
+  <div class="workspace">
+    <c-topbar section="空态与异常" meta="没内容、没网、没权限、出错时分别长什么样" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">边界情况</p>
+            <h1>空态与异常</h1>
+            <p class="page-lede">每个空状态都要说清为什么空、下一步点哪儿。异常态要带可复制的错误码和逃生路径。</p>
+          </div>
+        </header>
+
+        <div class="states-grid">
+
+          <div class="state-card">
+            <span class="state-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-check-circle"></use></svg></span>
+            <h3>全部已最新</h3>
+            <p>58 个更新源都核对过了，没有需要升级的程序。下次核对在 18:06。</p>
+            <div class="state-actions">
+              <button class="btn btn-sm" type="button">立即核对</button>
+              <a class="btn btn-sm btn-quiet" href="sources.html">看更新源</a>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+            <h3>还没发现任何 GitHub 源</h3>
+            <p>本机装的程序里没找到仓库信息。你可以手动填一个仓库地址，或者先扫一遍。</p>
+            <div class="state-actions">
+              <a class="btn btn-sm btn-signal" href="discover.html">开始扫描</a>
+              <button class="btn btn-sm" type="button">手动添加</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-amber"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+            <h3>仓库里还没有安装包</h3>
+            <p>升级或重装前要把安装包放进来。默认放在 D:\StackDeck\repo，也可以换成别的盘。</p>
+            <div class="state-actions">
+              <button class="btn btn-sm" type="button">选择仓库目录</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-x"></use></svg></span>
+            <h3>GitHub API 额度用完了</h3>
+            <p>匿名调用每小时只有 60 次，现在用完了。填一个个人令牌能提到 5,000 次。</p>
+            <div class="state-code">rate limit · reset in 22 min</div>
+            <div class="state-actions">
+              <a class="btn btn-sm btn-primary" href="settings.html">去填令牌</a>
+              <button class="btn btn-sm btn-quiet" type="button">等额度恢复</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-amber"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+            <h3>没有管理员权限</h3>
+            <p>卸载和内核驱动的操作需要提权。已经安装的用户级程序不受影响。</p>
+            <div class="state-actions">
+              <button class="btn btn-sm btn-primary" type="button">以管理员身份重启</button>
+              <button class="btn btn-sm btn-quiet" type="button">先看清单</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+            <h3>卸载被拒绝了</h3>
+            <p>Adobe Acrobat Reader 的卸载程序退出码 0x80070005，目录还剩 412 MB。</p>
+            <div class="state-code">EACCES · 12-24 11:41</div>
+            <div class="state-actions">
+              <button class="btn btn-sm" type="button">看完整日志</button>
+              <button class="btn btn-sm btn-danger" type="button">改为强制删除</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-amber"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
+            <h3>迁移评估没通过</h3>
+            <p>Everything 是 MSI 安装的，搬走之后 Windows Installer 会找不到安装源。</p>
+            <div class="state-code">MSIPROD · 不允许直接搬</div>
+            <div class="state-actions">
+              <button class="btn btn-sm" type="button">看原因</button>
+              <button class="btn btn-sm btn-quiet" type="button">改为重装到新目录</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-amber"><svg class="icon"><use href="icons.svg#ic-database"></use></svg></span>
+            <h3>目标盘空间不够</h3>
+            <p>把 Git 搬过去要 348 MB，D 盘只剩 210 MB。搬到 E 盘或者先清点东西。</p>
+            <div class="state-code">ENOSPC · 还差 138 MB</div>
+            <div class="state-actions">
+              <button class="btn btn-sm btn-primary" type="button">换个盘</button>
+              <button class="btn btn-sm btn-quiet" type="button">先不搬</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph"><svg class="icon"><use href="icons.svg#ic-play"></use></svg></span>
+            <h3>还没做过安装追踪</h3>
+            <p>装的这些程序都是之前装的。下次装东西时打开「带追踪安装」，之后卸载就有清单了。</p>
+            <div class="state-actions">
+              <button class="btn btn-sm btn-signal" type="button">打开带追踪安装</button>
+            </div>
+          </div>
+
+        </div>
+
+        <section class="callout mt-3">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+          <div>截图对比细节：空态卡片的图标底要够大，标题不超过两行，说明控制在 <strong>两组信息</strong>以内。错误态必须带错误码和至少一个能走通的按钮。</div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

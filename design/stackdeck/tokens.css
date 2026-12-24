@@ -1,0 +1,50 @@
+/* StackDeck · 栈台 — 设计变量
+   机柜深绿 + 冷灰纸面 + 信号绿。版本号一律等宽数字，是关键读数。 */
+:root {
+  --paper: #ECEFEF;
+  --surface: #FFFFFF;
+  --surface-2: #F4F6F6;
+  --surface-3: #E2E7E7;
+  --ink: #0F1A17;
+  --ink-2: #2B3A35;
+  --muted: #56655F;
+  --muted-2: #5F6E68;
+  --line: #D6DDDC;
+  --line-strong: #B7C3C0;
+
+  --rail: #0D1A16;
+  --rail-2: #13251E;
+  --rail-line: #1E3229;
+  --rail-text: #D9E6DF;
+  --rail-muted: #93ADA1;
+
+  --signal: #0F9B6E;
+  --signal-deep: #0A7554;
+  --signal-darker: #075C42;
+  --signal-bright: #35E0A4;
+  --signal-soft: #DFF3EB;
+  --ink-btn: #12352A;
+  --ink-btn-hi: #1A4A3A;
+
+  --amber: #935D12;
+  --amber-soft: #FAF0DB;
+  --red: #9E352B;
+  --red-soft: #F9E9E6;
+
+  --shadow-sm: 0 1px 2px rgba(13, 30, 24, .05), 0 2px 6px rgba(13, 30, 24, .04);
+  --shadow-md: 0 4px 14px rgba(11, 28, 22, .08), 0 14px 34px rgba(11, 28, 22, .07);
+  --shadow-lg: 0 2px 6px rgba(8, 22, 17, .10), 0 28px 64px -16px rgba(8, 22, 17, .36);
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+
+  --r-sm: 6px;
+  --r-md: 9px;
+  --r-lg: 13px;
+  --r-pill: 999px;
+
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --dur-fast: 110ms;
+  --dur: 190ms;
+}

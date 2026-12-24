@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>历史与回滚 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="history" />
+  <div class="workspace">
+    <c-topbar section="历史与回滚" meta="最近 90 天 · 86 次操作可回看" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">操作存根</p>
+            <h1>历史与回滚</h1>
+            <p class="page-lede">每次改动都留了清单：删了哪些文件、写了哪些注册表键、动了哪些服务。不满意就按原始记录退回去。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span>查看还原点</span></button>
+            <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg><span>创建系统还原点</span></button>
+          </div>
+        </header>
+
+        <div class="callout is-signal mt-2">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+          <div><strong>回滚只按当时的清单做逆操作。</strong>如果之后又装过同名的程序，回滚会先提示冲突，不会硬覆盖。</div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜程序名或操作类型" aria-label="搜索历史记录">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">86</span></button>
+            <button class="chip" type="button">可回滚<span class="count">79</span></button>
+            <button class="chip" type="button">已回滚<span class="count">4</span></button>
+            <button class="chip" type="button">不可回滚<span class="count">7</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按时间排序" title="按时间排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <section class="panel" aria-label="历史记录">
+            <div class="panel-head">
+              <h2>操作记录</h2>
+              <span class="small muted">显示最近 6 条</span>
+            </div>
+            <div class="panel-body">
+              <div class="soft is-active">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">升级 Visual Studio Code</span><span class="tag tag-ok">可回滚</span></div>
+                  <div class="soft-sub"><span>1.104.0 → 1.105.1</span><span class="dot"></span><span>12-24 14:22</span><span class="dot"></span><span>改了 1,204 个文件</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">1.105.1</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+              <div class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">强制删除旧版 Java 8</span><span class="tag tag-ok">可回滚</span></div>
+                  <div class="soft-sub"><span>删除 22 条注册表键、1 个目录</span><span class="dot"></span><span>12-24 13:58</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">8u411</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+              <div class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">升级 7-Zip</span><span class="tag tag-muted">已回滚</span></div>
+                  <div class="soft-sub"><span>24.09 → 25.01，回滚到 24.09</span><span class="dot"></span><span>12-22 19:40</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">24.09</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+              <div class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">卸载某厂商驱动助手</span><span class="tag tag-ok">可回滚</span></div>
+                  <div class="soft-sub"><span>含 14 条启动项与 1 个系统服务</span><span class="dot"></span><span>12-21 16:12</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">3.1.0</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+              <div class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">卸载 Discord</span><span class="tag tag-muted">不可回滚</span></div>
+                  <div class="soft-sub"><span>用户数据已按你的选择清掉</span><span class="dot"></span><span>12-19 09:31</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">1.0.9185</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+              <div class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-scan"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">捕获安装 FanControl</span><span class="tag tag-ok">可回滚</span></div>
+                  <div class="soft-sub"><span>写了 2,180 条路径</span><span class="dot"></span><span>12-19 09:12</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">v213</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </div>
+            </div>
+            <div class="panel-foot">
+              <span class="small muted">共 86 条，显示 6 条</span>
+              <button class="link-btn" type="button">看全部<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></button>
+            </div>
+          </section>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>选中这条改了什么</h2>
+                <span class="card-note">Visual Studio Code · 12-24 14:22</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>改动类型</dt>
+                  <dd>版本升级，替换程序目录</dd>
+                  <dt>文件</dt>
+                  <dd class="mono">1,204 个 · 净增 18 MB</dd>
+                  <dt>注册表</dt>
+                  <dd class="mono">14 条键值</dd>
+                  <dt>服务 / 启动项</dt>
+                  <dd>无变化</dd>
+                  <dt>可回滚</dt>
+                  <dd><span class="tag tag-ok">旧版本安装包在仓库</span></dd>
+                </dl>
+                <div class="inline mt-2">
+                  <button class="btn btn-sm btn-danger" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span>回滚到 1.104.0</span></button>
+                  <button class="btn btn-sm" type="button">看完整清单</button>
+                </div>
+              </div>
+            </section>
+
+            <div class="callout is-warn">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+              <div>回滚会关掉正在跑的程序再动手。没保存的文档会丢，<strong>先自己存一下。</strong></div>
+            </div>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>系统还原点</h2>
+                <span class="card-note">驱动器 C: 已开启</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>最近一次</dt>
+                  <dd class="mono">12-24 09:00 · 自动</dd>
+                  <dt>下次自动</dt>
+                  <dd class="mono">12-25 09:00 或驱动升级前</dd>
+                  <dt>已占用</dt>
+                  <dd class="mono">3.1 GB / 8 GB</dd>
+                </dl>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

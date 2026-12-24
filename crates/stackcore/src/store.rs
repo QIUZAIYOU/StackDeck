@@ -1,0 +1,281 @@
+//! 本地存储：应用状态、安装包仓库索引、历史记录
+use crate::model::*;
+use crate::util;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Db {
+    pub version: u32,
+    /// 程序 id → 附加信息（来源、GitHub 仓库、追踪 id）
+    pub meta: BTreeMap<String, ProgramMeta>,
+    pub sources: Vec<GithubSource>,
+    pub history: Vec<HistoryEntry>,
+    pub settings: Settings,
+    pub captures: Vec<CaptureEntry>,
+    pub repo: Vec<RepoItem>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ProgramMeta {
+    pub repo: Option<String>,
+    pub trace_id: Option<String>,
+    pub ignored_version: Option<String>,
+    pub pinned_version: Option<String>,
+    pub first_seen: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GithubSource {
+    pub id: String,
+    pub repo: String,
+    pub program: String,
+    pub local_version: String,
+    pub latest_version: String,
+    pub asset: String,
+    pub asset_url: String,
+    pub release_date: String,
+    pub prerelease: bool,
+    pub status: String, // ok | confirm | prerelease_only | paused | error
+    pub confidence: String, // high | low
+    pub reason: String,
+    pub checked_at: u64,
+    pub download_ready: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct HistoryEntry {
+    pub id: String,
+    pub created: u64,
+    pub title: String,
+    pub action: String, // install | uninstall | upgrade | migrate | capture | rollback
+    pub program: String,
+    pub result: String, // ok | warn | error
+    pub detail: String,
+    pub undo: Option<UndoSnapshot>,
+    pub rollback_state: String, // available | rolled_back | none
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct UndoSnapshot {
+    /// 被移动的文件：源 → 备份路径
+    pub moved: Vec<(String, String)>,
+    /// 被改的注册表值：ROOT\path|name → 旧值
+    pub regs: Vec<(String, String, String)>, // root\path, name, old value
+    pub created_dirs: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Settings {
+    pub autostart_tray: bool,
+    pub check_interval_hours: u32,
+    pub language: String,
+    pub scan_residual_after_uninstall: bool,
+    pub quarantine_days: u32,
+    pub keep_user_data: bool,
+    pub restore_point_before_reg: bool,
+    pub auto_discover: bool,
+    pub prerelease_policy: String,
+    pub github_token_set: bool,
+    pub repo_dir: String,
+    pub capture_default_on: bool,
+    #[serde(default)]
+    pub update: UpdatePreferences,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct UpdatePreferences {
+    /// 后台检查 StackDeck 自己的新版本。
+    pub auto_check: bool,
+    /// 后台发现新版本后先下载并验签，安装仍由用户确认。
+    pub auto_download: bool,
+    pub interval_hours: u32,
+    pub last_checked_at_ms: u64,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self { auto_check: true, auto_download: false, interval_hours: 24, last_checked_at_ms: 0 }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            autostart_tray: true,
+            check_interval_hours: 6,
+            language: "zh-CN".into(),
+            scan_residual_after_uninstall: true,
+            quarantine_days: 7,
+            keep_user_data: true,
+            restore_point_before_reg: true,
+            auto_discover: true,
+            prerelease_policy: "show".into(),
+            github_token_set: false,
+            repo_dir: crate::paths::repo_dir().to_string_lossy().to_string(),
+            capture_default_on: true,
+            update: UpdatePreferences::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CaptureEntry {
+    pub id: String,
+    pub created: u64,
+    pub installer: String,
+    pub program: String,
+    pub event_count: usize,
+    pub net_bytes: i64,
+    pub done: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RepoItem {
+    pub id: String,
+    pub program: String,
+    pub file: String,
+    pub version: String,
+    pub size: u64,
+    pub sha256: String,
+    pub signed: bool,
+    pub source: String,
+    pub added: u64,
+}
+
+pub fn load() -> Db {
+    let p = crate::paths::db_path();
+    if let Ok(s) = std::fs::read_to_string(&p) {
+        if let Ok(d) = serde_json::from_str::<Db>(&s) { return d; }
+    }
+    Db { version: 1, settings: Settings::default(), ..Default::default() }
+}
+
+pub fn save(db: &Db) -> std::result::Result<(), String> {
+    crate::paths::ensure().map_err(|e| e.to_string())?;
+    let p = crate::paths::db_path();
+    let s = serde_json::to_string_pretty(db).map_err(|e| e.to_string())?;
+    std::fs::write(p, s).map_err(|e| e.to_string())
+}
+
+pub fn add_history(db: &mut Db, entry: HistoryEntry) {
+    db.history.insert(0, entry);
+    db.history.truncate(200);
+}
+
+pub fn repo_path() -> PathBuf {
+    let db = load();
+    PathBuf::from(db.settings.repo_dir)
+}
+
+pub fn index_repo() -> Vec<RepoItem> {
+    let dir = repo_path();
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(&dir) else { return out };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() { continue; }
+        let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        if !is_installer(&name) { continue; }
+        out.push(RepoItem {
+            id: format!("repo-{}", name),
+            program: guess_program(&name),
+            version: guess_version(&name),
+            file: name,
+            size,
+            sha256: util::sha256_file(&p).unwrap_or_default(),
+            signed: false,
+            source: "本地".into(),
+            added: 0,
+        });
+    }
+    out
+}
+
+fn is_installer(name: &str) -> bool {
+    let l = name.to_lowercase();
+    l.ends_with(".exe") || l.ends_with(".msi") || l.ends_with(".zip") || l.ends_with(".msix")
+}
+
+fn guess_program(file: &str) -> String {
+    let base = file.rsplit('/').next().unwrap_or(file);
+    let stem = base.rsplit_once('.').map(|(a, _)| a).unwrap_or(base);
+    let cleaned = stem
+        .replace("Setup", "")
+        .replace("Installer", "")
+        .replace("UserSetup", "");
+    let mut words = Vec::new();
+    for w in cleaned.split(|c: char| c == '-' || c == '_' || c == ' ').filter(|s| !s.is_empty()) {
+        // 版本号串不要
+        if w.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) { continue; }
+        if w.eq_ignore_ascii_case("x64") || w.eq_ignore_ascii_case("x86") || w.eq_ignore_ascii_case("arm64") { continue; }
+        words.push(w);
+    }
+    if words.is_empty() { stem.to_string() } else { words.join(" ") }
+}
+
+fn guess_version(file: &str) -> String {
+    // 取文件名里最像版本号的那一段
+    for token in file.split(|c: char| !(c.is_ascii_digit() || c == '.')).filter(|s| !s.is_empty()) {
+        if token.contains('.') && token.len() >= 3 {
+            return token.trim_matches('.').to_string();
+        }
+    }
+    String::new()
+}
+
+pub fn copy_into_repo(src: &Path) -> std::result::Result<RepoItem, String> {
+    let dir = repo_path();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = src.file_name().ok_or("没有文件名")?.to_string_lossy().to_string();
+    let dst = dir.join(&name);
+    std::fs::copy(src, &dst).map_err(|e| e.to_string())?;
+    let size = std::fs::metadata(&dst).map(|m| m.len()).unwrap_or(0);
+    Ok(RepoItem {
+        id: format!("repo-{}", name),
+        program: guess_program(&name),
+        file: name.clone(),
+        version: guess_version(&name),
+        size,
+        sha256: util::sha256_file(&dst).map_err(|e| e.to_string())?,
+        signed: false,
+        source: "手动导入".into(),
+        added: util::now_unix(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_database_without_update_preferences_keeps_existing_values() {
+        let mut value = serde_json::to_value(Db { version: 1, settings: Settings::default(), ..Default::default() }).unwrap();
+        value["settings"].as_object_mut().unwrap().remove("update");
+        value["sources"] = serde_json::json!([{
+            "id":"src-a/b","repo":"a/b","program":"A","local_version":"1.0","latest_version":"",
+            "asset":"","asset_url":"","release_date":"","prerelease":false,"status":"error",
+            "confidence":"high","reason":"http 403","checked_at":1,"download_ready":false
+        }]);
+        let db: Db = serde_json::from_value(value).unwrap();
+        assert_eq!(db.sources.len(), 1);
+        assert!(db.settings.update.auto_check);
+        assert!(!db.settings.update.auto_download);
+        assert_eq!(db.settings.update.interval_hours, 24);
+        assert_eq!(db.settings.update.last_checked_at_ms, 0);
+        assert!(db.history.is_empty());
+    }
+
+    #[test]
+    fn missing_history_is_empty_not_seeded() {
+        let db: Db = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "meta": {}, "sources": [], "history": [], "settings": Settings::default(),
+            "captures": [], "repo": []
+        })).unwrap();
+        assert!(db.history.is_empty());
+    }
+}
+

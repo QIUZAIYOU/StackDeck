@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>正在安装 · 安装程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Setup · 第 3 步</span>
+      <p class="inst-rail-title">正在装，<br><span>别关这个窗口。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">正在安装</p>
+    <h1 class="inst-title">正在把 StackDeck 放到这台电脑上。</h1>
+
+    <div style="margin-top:16px">
+      <div class="progress-track"><i style="width:64%"></i></div>
+      <div class="progress-meta"><span>正在写入程序文件 · 还剩 4 步</span><span>64%</span></div>
+    </div>
+
+    <ul class="inst-steps">
+      <li class="step-item is-done"><span class="step-dot">1</span><span>检查磁盘与权限</span><span class="step-state">完成</span></li>
+      <li class="step-item is-done"><span class="step-dot">2</span><span>解压程序文件到 <span class="mono">C:\Program Files\StackDeck</span></span><span class="step-state">完成</span></li>
+      <li class="step-item is-current"><span class="step-dot">3</span><span>登记卸载信息与开始菜单</span><span class="step-state">进行中</span></li>
+      <li class="step-item"><span class="step-dot">4</span><span>注册文件关联与外壳扩展</span><span class="step-state">等待</span></li>
+      <li class="step-item"><span class="step-dot">5</span><span>装好卸载程序</span><span class="step-state">等待</span></li>
+    </ul>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <span class="opt-hint">安装过程中不要关机。中途取消会按已完成的部分回滚。</span>
+      <a class="inst-secondary" href="installer-error.html" style="margin-left:auto">取消安装</a>
+    </div>
+  </main>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

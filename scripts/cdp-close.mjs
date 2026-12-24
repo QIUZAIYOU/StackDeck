@@ -1,0 +1,10 @@
+const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+const page = list.find((t) => t.type === "page");
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+const send = (m, p = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
+ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result || m.error); pending.delete(m.id); } });
+await new Promise((r) => ws.addEventListener("open", r));
+const r = await send("Runtime.evaluate", { expression: "window.__TAURI__.core.invoke('win_close').then(x=>JSON.stringify(x))", awaitPromise: true, returnByValue: true });
+console.log("win_close:", r?.result?.value);
+ws.close();

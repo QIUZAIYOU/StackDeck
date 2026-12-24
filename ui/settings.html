@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>设置 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="settings">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">设置</span></div>
+  <div class="topmeta">仅保存在本机 · 配置目录 D:\StackDeck\config</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">首选项</p>
+            <h1>设置</h1>
+            <p class="page-lede">决定它多勤快地去核对更新、卸载时问不问、安装包放哪、以及能用哪些网络入口。</p>
+          </div>
+          <div class="heading-actions">
+            <span class="status-chip"><span class="live-dot"></span>改动即时生效</span>
+          </div>
+        </header>
+
+        <div class="settings-layout">
+          <nav class="side-nav" aria-label="设置分组">
+            <p class="side-label">分组</p>
+            <a class="side-link is-active" href="#general"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>常规</span></a>
+            <a class="side-link" href="#uninstall"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载与残留</span></a>
+            <a class="side-link" href="#sources"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span>更新与发现</span></a>
+            <a class="side-link" href="#repo"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg><span>安装包仓库</span></a>
+            <a class="side-link" href="#security"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg><span>权限与安全</span></a>
+            <a class="side-link is-warn" href="#network"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span>网络</span></a>
+          </nav>
+
+          <div class="settings-col">
+
+            <section class="settings-card" id="general">
+              <h3>常规</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">开机时在托盘驻留</div>
+                  <div class="setting-desc">只启动后台核对，不弹出主窗口。关闭后每次都要手动打开。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="开机时在托盘驻留"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">检查更新的间隔</div>
+                  <div class="setting-desc">GitHub 每小时只给 5,000 次 API 调用，源多了会排队。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="检查更新的间隔">
+                    <option>每 6 小时</option>
+                    <option>每 12 小时</option>
+                    <option>每天一次</option>
+                    <option>只手动检查</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">关闭窗口时</div>
+                  <div class="setting-desc">正在升级或卸载时不会退出，会等操作结束。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="关闭窗口时">
+                    <option>退回托盘</option>
+                    <option>直接退出</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">界面语言</div>
+                  <div class="setting-desc">日志与报告跟着界面语言走。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="界面语言">
+                    <option>简体中文</option>
+                    <option>English</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="uninstall">
+              <h3>卸载与残留</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">卸载后扫描残留</div>
+                  <div class="setting-desc">按追踪记录和快照比对列出残留项，逐项给出来源再让你勾。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="卸载后扫描残留"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">删除前先移到待删区</div>
+                  <div class="setting-desc">删掉的文件先放 7 天，期间可从历史里捞回来；占用的空间会显示。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="删除前先移到待删区"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">没有卸载程序的条目</div>
+                  <div class="setting-desc">这类只能靠追踪记录删。默认先让你看一眼清单再决定。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="没有卸载程序的条目">
+                    <option>先列清单再确认</option>
+                    <option>直接走强制删除</option>
+                    <option>不显示</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">默认保留用户数据</div>
+                  <div class="setting-desc">文档、存档、配置这些勾选项默认不勾，需要你手动选。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="默认保留用户数据"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">动注册表前创建还原点</div>
+                  <div class="setting-desc">写系统还原点需要几秒到十几秒，批量卸载时只建一次。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="动注册表前创建还原点"></button></div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="sources">
+              <h3>更新与发现</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">自动发现 GitHub 更新源</div>
+                  <div class="setting-desc">从本机程序的安装信息里找仓库。找到后只列出来，不会自动装。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="自动发现 GitHub 更新源"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">预发布版本</div>
+                  <div class="setting-desc">勾上也不会默认选中，只在更新队列里标出来。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="预发布版本">
+                    <option>显示但不默认勾选</option>
+                    <option>完全忽略</option>
+                    <option>一起勾选</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">GitHub 个人访问令牌</div>
+                  <div class="setting-desc">不填就用匿名额度（每小时 60 次）。令牌存进系统凭据管理器，不进配置文件。</div>
+                </div>
+                <div class="setting-ctl">
+                  <input class="input code-field" type="password" value="ghp_••••••••••••••••••••" aria-label="GitHub 个人访问令牌" style="width:210px">
+                  <button class="btn btn-sm" type="button">验证</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">同时核对多少个源</div>
+                  <div class="setting-desc">太高容易被限流，太低一次检查要跑很久。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="同时核对多少个源">
+                    <option>4 个（推荐）</option>
+                    <option>8 个</option>
+                    <option>串行，一次一个</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="repo">
+              <h3>安装包仓库</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">仓库位置</div>
+                  <div class="setting-desc">装过的程序、下载的新版本都放这里，断网也能重装。</div>
+                </div>
+                <div class="setting-ctl">
+                  <input class="input code-field" type="text" value="D:\StackDeck\repo" aria-label="仓库位置" style="width:230px">
+                  <button class="btn btn-sm" type="button">更改</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">数据目录</div>
+                  <div class="setting-desc">追踪记录、快照、日志都放这里。默认在安装目录下的 data；改到别处时会把现有数据一起搬过去。</div>
+                </div>
+                <div class="setting-ctl">
+                  <input class="input code-field" type="text" id="data-dir-input" aria-label="数据目录" style="width:230px">
+                  <button class="btn btn-sm" type="button" id="data-dir-save">保存并迁移</button>
+                  <button class="btn btn-sm btn-quiet" type="button" id="data-dir-reset">恢复默认</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">每个程序保留几个版本</div>
+                  <div class="setting-desc">超出的旧版本自动清理，回滚时要用到的那一版不会删。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="每个程序保留几个版本">
+                    <option>最近 3 个</option>
+                    <option>最近 2 个</option>
+                    <option>只留当前版本</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">仓库上限</div>
+                  <div class="setting-desc">到上限时先提示清理，不会自己动手删。</div>
+                </div>
+                <div class="setting-ctl"><span class="mono muted">当前 2.4 GB / 10 GB</span></div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="security">
+              <h3>权限与安全</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">管理员权限</div>
+                  <div class="setting-desc">卸载系统级程序、写 HKLM 需要管理员。关闭后只在必要时临时提升。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="管理员权限">
+                    <option>需要时才提升</option>
+                    <option>启动就提升</option>
+                    <option>从不提升</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">校验下载签名</div>
+                  <div class="setting-desc">对不上的安装包一律不装，并在更新队列里标红。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="校验下载签名"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">无签名安装包</div>
+                  <div class="setting-desc">GitHub 上的小工具常常不签名。默认拦下来让你决定。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="无签名安装包">
+                    <option>每次询问</option>
+                    <option>直接拒绝</option>
+                    <option>放行</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="network">
+              <h3>网络</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">下载代理</div>
+                  <div class="setting-desc">只影响安装包下载和 API 核对，不影响本机扫描。</div>
+                </div>
+                <div class="setting-ctl">
+                  <input class="input code-field" type="text" value="http://127.0.0.1:7890" aria-label="下载代理" style="width:210px">
+                  <button class="btn btn-sm" type="button">测试</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">GitHub 镜像</div>
+                  <div class="setting-desc">只用来下载资产，API 核对仍然走 github.com。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" aria-label="GitHub 镜像">
+                    <option>直连 github.com</option>
+                    <option>使用加速镜像</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

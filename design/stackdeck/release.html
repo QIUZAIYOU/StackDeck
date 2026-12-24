@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>发布说明 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="sources" />
+  <div class="workspace">
+    <div class="topbar-quiet">
+      <a class="back-link" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-arrow-back"></use></svg><span>GitHub 更新源</span></a>
+      <span class="small muted">microsoft/PowerToys · 发布页</span>
+      <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+      <div class="winctl">
+        <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+        <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+        <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+      </div>
+    </div>
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">发布说明与资产</p>
+            <h1>PowerToys 0.95.0</h1>
+            <p class="page-lede">先看清这个版本改了什么、给了哪些资产、签名是谁签的，再决定升不升。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg><span>打开发布页</span></button>
+            <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>下载并升级</span></button>
+          </div>
+        </header>
+
+        <div class="wizard">
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>版本差异</h2>
+                <span class="card-note">本地已装的版本 0.92.1</span>
+              </div>
+              <div class="card-body">
+                <div class="version-compare"><span class="from">0.92.1</span><span class="arrow">→</span><span class="to">0.95.0</span></div>
+                <div class="release-meta"><span>发布于 2026-12-18</span><span class="dot-sep">·</span><span>稳定版</span><span class="dot-sep">·</span><span>累计跨越 3 个版本</span></div>
+                <div class="release-note">
+                  <ul>
+                    <li>命令面板响应更快，一次搜索能带回更多结果。</li>
+                    <li>窗口管理器支持按屏摆放，多显示器换位置后记得住。</li>
+                    <li>修复了启动时偶发的 PowerToys Run 卡顿。</li>
+                    <li>更新了若干本地化文案，其中包含简体中文。</li>
+                  </ul>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>这版会给哪些资产</h2>
+                <span class="card-note">仓库里已缓存 1 个</span>
+              </div>
+              <div class="panel-body">
+                <table class="reg-table">
+                  <thead>
+                    <tr><th class="chk"></th><th>文件名</th><th>大小</th><th>签名</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="chk"><span class="check is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span></td>
+                      <td><span class="k">PowerToysUserSetup-0.95.0-x64.exe</span></td>
+                      <td><span class="v">412 MB</span></td>
+                      <td><span class="tag tag-ok">Microsoft</span></td>
+                    </tr>
+                    <tr>
+                      <td class="chk"><span class="check"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span></td>
+                      <td><span class="k">PowerToysUserSetup-0.95.0-arm64.exe</span></td>
+                      <td><span class="v">398 MB</span></td>
+                      <td><span class="tag tag-ok">Microsoft</span></td>
+                    </tr>
+                    <tr>
+                      <td class="chk"><span class="check"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span></td>
+                      <td><span class="k">PowerToys-0.95.0-win-x64.msi</span></td>
+                      <td><span class="v">421 MB</span></td>
+                      <td><span class="tag tag-warn">无签名</span></td>
+                    </tr>
+                    <tr>
+                      <td class="chk"><span class="check"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span></td>
+                      <td><span class="k">PowerToys-x64.zip</span></td>
+                      <td><span class="v">389 MB</span></td>
+                      <td><span class="tag tag-muted">便携包</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="panel-foot">
+                <span class="small muted">本机是 Windows x64，默认只勾 x64 安装包</span>
+                <button class="link-btn" type="button">只看匹配本机的<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></button>
+              </div>
+            </section>
+          </div>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>这个更新源</h2>
+                <span class="card-note">自动发现于 2026-08-14</span>
+              </div>
+              <div class="card-body">
+                <div class="source-card">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>
+                  <div class="src-main">
+                    <div class="src-repo">microsoft/PowerToys</div>
+                    <div class="src-sub">匹配方式：安装目录名 + 发布者一致</div>
+                  </div>
+                  <span class="tag tag-ok">高置信</span>
+                </div>
+                <dl class="kv mt-2">
+                  <dt>本地程序</dt>
+                  <dd>PowerToys · <span class="mono">C:\Program Files\PowerToys</span></dd>
+                  <dt>源上版本</dt>
+                  <dd class="mono">0.95.0（2026-12-18）</dd>
+                  <dt>API 核对</dt>
+                  <dd>14:06 成功，剩余额度 4,213</dd>
+                  <dt>需要权限</dt>
+                  <dd>管理员 · 装完要重启</dd>
+                </dl>
+              </div>
+            </section>
+
+            <div class="callout is-signal">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+              <div>安装包的签名主体是 <strong>Microsoft Corporation</strong>，与仓库发布者一致。升级前还会再校验一次 SHA-256。</div>
+            </div>
+
+            <div class="callout is-warn">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+              <div>这一版含内核驱动更新，<strong>升级后要重启</strong>。不重启的话旧驱动还在用，功能可能是半新半旧。</div>
+            </div>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>升级会做什么</h2>
+                <span class="card-note">按这个顺序执行</span>
+              </div>
+              <div class="card-body">
+                <div class="steps" style="flex-direction:column;align-items:flex-start;gap:9px">
+                  <div class="step is-done"><span class="step-num">1</span><span>从仓库取出 0.95.0 安装包</span></div>
+                  <div class="step is-done"><span class="step-num">2</span><span>校验 SHA-256 与代码签名</span></div>
+                  <div class="step is-current"><span class="step-num">3</span><span>静默安装，替换旧版本</span></div>
+                  <div class="step"><span class="step-num">4</span><span>按追踪记录比对差异</span></div>
+                  <div class="step"><span class="step-num">5</span><span>提示重启，旧版本留作回滚</span></div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>安装选项 · 安装程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Setup · 第 2 步</span>
+      <p class="inst-rail-title">装之前问几句，<br><span>之后少问几句。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">安装选项</p>
+    <h1 class="inst-title">这三件事现在定，之后能在设置里改。</h1>
+
+    <div class="opt-list">
+      <label class="opt"><input type="checkbox" checked><span>创建桌面快捷方式</span></label>
+      <label class="opt"><input type="checkbox" checked><span>安装后在开始菜单里出现<span class="opt-hint">系统「程序和功能」里的条目也会登记</span></span></label>
+      <label class="opt"><input type="checkbox" checked><span>登录 Windows 后在托盘常驻<span class="opt-hint">只跑后台的更新核对与安装追踪，不弹窗</span></span></label>
+    </div>
+
+    <div class="opt-card">
+      <div class="opt-card-head">
+        <strong>安装追踪</strong>
+        <span class="badge badge-ok">已开启</span>
+      </div>
+      <p>之后你装别的程序时，会先拍一份快照再运行安装程序。这份记录就是卸载和迁移时的清单。可以随时关掉。</p>
+    </div>
+
+    <div class="inst-note">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/><path d="M12 9h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M11 12h1v4h1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>安装过程中会向你要一次管理员权限，用来写程序目录和登记卸载信息。装完就不会常驻管理员。</span>
+    </div>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <a class="inst-primary" href="installer-progress.html">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.7v8.2M4.8 8.1 8 11.3l3.2-3.2M3 13.3h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        开始安装
+      </a>
+      <a class="inst-secondary" href="installer-welcome.html">上一步</a>
+      <a class="inst-link" href="installer-finish.html">跳过这步</a>
+    </div>
+  </main>
+</div>
+</body>
+</html>

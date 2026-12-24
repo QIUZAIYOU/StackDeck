@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>全部软件 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="all">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">全部软件</span></div>
+  <div class="topmeta">上次核对 14:06 · 412 个程序</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner fill-col">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">程序清单</p>
+            <h1>全部软件</h1>
+            <p class="page-lede">本机上装了什么、装在哪、从哪里来的。选一行看详情，更新和卸载都在这里。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>核对更新</span></button>
+            <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加程序</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg>已安装程序</div>
+            <div class="stat-value">412</div>
+            <div class="stat-foot">来自 6 个来源，已全部登记</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg>可更新</div>
+            <div class="stat-value">14</div>
+            <div class="stat-foot">其中 9 个来自 GitHub 更新源</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg>卸载后可能留残留</div>
+            <div class="stat-value">23</div>
+            <div class="stat-foot">未做安装追踪，共 1.8 GB</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>本地安装包仓库</div>
+            <div class="stat-value">37<small>个</small></div>
+            <div class="stat-foot">占 2.4 GB，断网也能重装</div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="按名称、发布者、安装路径搜索" aria-label="搜索程序">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">412</span></button>
+            <button class="chip" type="button">GitHub 源<span class="count">58</span></button>
+            <button class="chip" type="button">MSI<span class="count">96</span></button>
+            <button class="chip" type="button">商店<span class="count">41</span></button>
+            <button class="chip" type="button">未追踪<span class="count">23</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按名称排序" title="按名称排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+            <button class="icon-btn" type="button" aria-label="刷新清单" title="刷新清单"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="library">
+          <section class="panel" aria-label="程序列表">
+            <div class="list-toolbar">
+              <span>共 <strong>412</strong> 个程序，显示 <strong>11</strong> 个</span>
+              <span class="inline"><span class="muted">排序</span><span class="muted-strong">名称 A→Z</span></span>
+            </div>
+            <div class="panel-body soft-list">
+
+              <article class="soft is-active">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">PowerToys</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span></div>
+                  <div class="soft-sub"><span>Microsoft Corporation</span><span class="dot"></span><span>412 MB</span><span class="dot"></span><span>C:\Program Files\PowerToys</span></div>
+                </div>
+                <div class="soft-side">
+                  <span class="version-chip is-update">0.92.1 → 0.95.0</span>
+                  <span class="tag tag-ok">有更新</span>
+                </div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Git</span><span class="tag tag-msi">MSI</span></div>
+                  <div class="soft-sub"><span>The Git Development Community</span><span class="dot"></span><span>348 MB</span><span class="dot"></span><span>追踪自 2026-08-14 安装</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">2.51.0</span><span class="tag tag-muted">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Visual Studio Code</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span></div>
+                  <div class="soft-sub"><span>Microsoft Corporation</span><span class="dot"></span><span>382 MB</span><span class="dot"></span><span>用户级安装</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">1.104.0 → 1.105.1</span><span class="tag tag-ok">有更新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">7-Zip</span><span class="tag tag-winget">winget</span></div>
+                  <div class="soft-sub"><span>Igor Pavlov</span><span class="dot"></span><span>6 MB</span><span class="dot"></span><span>升级源与本地版本不一致</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">24.09 → 25.01</span><span class="tag tag-warn">待核对</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Notepad++</span><span class="tag tag-msi">MSI</span></div>
+                  <div class="soft-sub"><span>Notepad++ Team</span><span class="dot"></span><span>18 MB</span><span class="dot"></span><span>已做安装追踪</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">8.7.1</span><span class="tag tag-muted">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-search"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Everything</span><span class="tag tag-untraced">未追踪</span></div>
+                  <div class="soft-sub"><span>voidtools</span><span class="dot"></span><span>9 MB</span><span class="dot"></span><span>无卸载记录，可能留残留</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">1.4.1</span><span class="tag tag-warn">残留待清</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">MusicBee</span><span class="tag tag-store">商店</span></div>
+                  <div class="soft-sub"><span>Steven Mayall</span><span class="dot"></span><span>41 MB</span><span class="dot"></span><span>已做安装追踪</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">3.5.8447</span><span class="tag tag-muted">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-link"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Clash Verge</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span></div>
+                  <div class="soft-sub"><span>Clash Verge Rev</span><span class="dot"></span><span>128 MB</span><span class="dot"></span><span>自动发现，来自远程列表</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip is-update">2.0.3 → 2.2.0</span><span class="tag tag-ok">有更新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-database"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">PostgreSQL 16</span><span class="tag tag-msi">MSI</span></div>
+                  <div class="soft-sub"><span>PostgreSQL Global Dev Group</span><span class="dot"></span><span>1.2 GB</span><span class="dot"></span><span>包含服务，卸载前需先停</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">16.4</span><span class="tag tag-muted">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">NVIDIA App</span><span class="tag tag-store">商店</span></div>
+                  <div class="soft-sub"><span>NVIDIA Corporation</span><span class="dot"></span><span>612 MB</span><span class="dot"></span><span>关联驱动 580.88</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">11.0.1</span><span class="tag tag-ok">源可用</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-folder"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Bandizip</span><span class="tag tag-msi">MSI</span></div>
+                  <div class="soft-sub"><span>Bandisoft</span><span class="dot"></span><span>36 MB</span><span class="dot"></span><span>注册表项 3 处</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">7.39</span><span class="tag tag-muted">已最新</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+            </div>
+          </section>
+
+          <section class="panel detail" aria-label="程序详情">
+            <div class="detail-head">
+              <div class="detail-id">
+                <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div>
+                  <div class="detail-name">PowerToys</div>
+                  <div class="detail-pub">Microsoft Corporation · 412 MB</div>
+                </div>
+              </div>
+              <div class="detail-tags">
+                <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub Release</span>
+                <span class="tag tag-ok">已做安装追踪</span>
+                <span class="tag tag-muted">x64</span>
+              </div>
+              <div class="detail-actions">
+                <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>更新到 0.95.0</span></button>
+                <button class="btn btn-danger" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载</span></button>
+                <button class="icon-btn" type="button" aria-label="更多操作"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-dots"></use></svg></button>
+              </div>
+            </div>
+
+            <div class="detail-body">
+              <div class="update-card">
+                <div class="update-top">
+                  <span class="label"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg>可更新</span>
+                  <span class="tag tag-ok">已核对</span>
+                </div>
+                <div class="version-compare"><span class="from">0.92.1</span><span class="arrow">→</span><span class="to">0.95.0</span></div>
+                <div class="release-note">
+                  <ul>
+                    <li>命令面板支持按最近使用排序</li>
+                    <li>修复 FancyZones 在多显示器热插拔后布局丢失</li>
+                    <li>新增简体中文的辅助说明文案</li>
+                  </ul>
+                </div>
+                <div class="release-meta">
+                  <svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span>发布于 2026-12-18</span>
+                  <span class="dot-sep">·</span>
+                  <span>安装包 148 MB</span>
+                  <span class="dot-sep">·</span>
+                  <span>SHA-256 已校验</span>
+                </div>
+              </div>
+
+              <p class="block-title">更新源</p>
+              <div class="source-card">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>
+                <div class="src-main">
+                  <div class="src-repo">microsoft/PowerToys</div>
+                  <div class="src-sub">资产匹配 PowerToysUserSetup-*x64.exe · 规则「UserSetup 优先」</div>
+                </div>
+                <a class="link-btn" href="sources.html"><span>详情</span><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></a>
+              </div>
+
+              <p class="block-title">安装信息</p>
+              <dl class="kv">
+                <dt>当前版本</dt>
+                <dd class="mono">0.92.1（用户级）</dd>
+                <dt>安装时间</dt>
+                <dd>2026-09-02 21:14</dd>
+                <dt>安装目录</dt>
+                <dd class="mono">C:\Program Files\PowerToys</dd>
+                <dt>卸载命令</dt>
+                <dd class="mono">PowerToysUserSetup-0.92.1-x64.exe /uninstall</dd>
+                <dt>注册表项</dt>
+                <dd>HKCU\Software\Microsoft\PowerToys · 2 处</dd>
+                <dt>开机自启</dt>
+                <dd>已登记，随开机启动托盘</dd>
+                <dt>服务 / 驱动</dt>
+                <dd>无</dd>
+              </dl>
+
+              <p class="block-title">清理范围（卸载时）</p>
+              <div class="callout is-signal">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+                <div><strong>已记录 3 处可回收位置。</strong>卸载时会同时清掉开始菜单快捷方式、开机自启条目和这 2 处注册表项，清理前先把清单列给你确认。</div>
+              </div>
+
+              <p class="block-title">最近动作</p>
+              <div class="timeline">
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">核对到新版本 0.95.0</span><span class="tl-time">今天 14:06</span></div>
+                  <p class="tl-desc">源 microsoft/PowerToys 返回 release，资产与规则匹配。</p>
+                </div>
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">安装 0.92.1</span><span class="tl-time">09-02 21:14</span></div>
+                  <p class="tl-desc">通过安装包仓库执行，已做安装追踪，全程耗时 47 秒。</p>
+                </div>
+                <div class="tl-item">
+                  <span class="tl-dot"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">绑定更新源</span><span class="tl-time">09-02 21:13</span></div>
+                  <p class="tl-desc">从安装包元数据识别出仓库地址，自动建立 GitHub 源。</p>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+[package]
+name = "stackdeck"
+version.workspace = true
+edition.workspace = true
+description = "StackDeck 软件管家"
+default-run = "stackdeck"
+
+[lib]
+name = "stackdeck_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+stackcore = { path = "../crates/stackcore" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+
+[features]
+# 默认启用内嵌资源协议：不带它编译出来的 exe 会去连 dev 服务器，双击就是白屏
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

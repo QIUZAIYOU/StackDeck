@@ -1,0 +1,24 @@
+const port = process.env.QA_PORT || 9224;
+let list;
+for (let i=0;i<40;i++){ try { list=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json(); if(list.some(t=>t.type==="page")) break; } catch(_){} await new Promise(r=>setTimeout(r,250)); }
+const page=list.find(t=>t.type==="page");
+const ws=new WebSocket(page.webSocketDebuggerUrl); let id=0; const pending=new Map();
+const send=(method,params={})=>new Promise(res=>{const i=++id;pending.set(i,res);ws.send(JSON.stringify({id:i,method,params}));});
+ws.addEventListener("message",e=>{const m=JSON.parse(e.data);if(m.id&&pending.has(m.id)){pending.get(m.id)(m.result||m.error);pending.delete(m.id);}});
+await new Promise(r=>ws.addEventListener("open",r)); await send("Runtime.enable"); await send("Page.enable");
+const ev=async x=>(await send("Runtime.evaluate",{expression:x,awaitPromise:true,returnByValue:true})).result?.value;
+const go=async(hash,wait=2500)=>{await send("Page.navigate",{url:"http://tauri.localhost/"+hash});await new Promise(r=>setTimeout(r,wait));};
+await go("index.html",3500);
+console.log("all",JSON.stringify(await ev("({title:document.title,meta:document.querySelector('.topmeta')?.textContent,rows:document.querySelectorAll('.soft-list .soft').length,nav:[...document.querySelectorAll('.nav-count')].map(x=>x.textContent)})")));
+await go("sources.html");
+console.log("sources",JSON.stringify(await ev("({meta:document.querySelector('.topmeta')?.textContent,stats:[...document.querySelectorAll('.stats .stat-value')].map(x=>x.textContent),labels:[...document.querySelectorAll('.stats .stat-label')].map(x=>x.textContent.trim()),rows:document.querySelectorAll('.gh-card').length,chips:[...document.querySelectorAll('.chips .chip')].map(x=>x.textContent.trim()),nav:document.querySelector('.n-sources .nav-count')?.textContent,body:document.querySelector('.gh-grid')?.innerText.slice(0,300)})")));
+await go("discover.html",9000);
+console.log("discover",JSON.stringify(await ev("({meta:document.querySelector('.topmeta')?.textContent,rows:document.querySelectorAll('.panel-body .detect-row').length,chips:[...document.querySelectorAll('.chips .chip')].map(x=>x.textContent.trim()),foot:document.querySelector('.panel-foot')?.textContent.trim(),nav:document.querySelector('.n-discover .nav-count')?.textContent,hasAll:[...document.querySelectorAll('button')].some(b=>b.textContent.includes('看全部'))})")));
+await go("activity.html");
+console.log("activity",JSON.stringify(await ev("({timeline:document.querySelector('.timeline')?.innerText.trim(),items:document.querySelectorAll('.timeline .tl-item').length,side:!!document.querySelector('.split-2 > .stack-sm'),toolbarHidden:document.querySelector('.toolbar')?.hidden})")));
+await go("history.html");
+console.log("history",JSON.stringify(await ev("({items:document.querySelectorAll('.split-2 > .panel .soft').length,note:document.querySelector('.split-2 > .panel .panel-head .small')?.textContent,body:document.querySelector('.split-2 > .panel .panel-body')?.innerText.trim().slice(0,120)})")));
+await go("settings.html",3000);
+console.log("settings",JSON.stringify(await ev("({meta:document.querySelector('.topmeta')?.textContent,hasUpdate:!!document.querySelector('#update'),hasAbout:!!document.querySelector('#about'),update:document.querySelector('#update-region')?.innerText.slice(0,500),about:document.querySelector('#about')?.innerText.slice(0,500),side:[...document.querySelectorAll('.side-link')].map(x=>x.textContent.trim())})")));
+console.log("updateState",JSON.stringify(await ev("window.__TAURI__.core.invoke('get_update_state')")));
+ws.close();

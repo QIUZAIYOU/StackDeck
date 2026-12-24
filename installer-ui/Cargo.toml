@@ -1,0 +1,19 @@
+[package]
+name = "stackdeck-setup"
+version = "0.10.0"
+edition = "2021"
+description = "StackDeck branded installer"
+
+[[bin]]
+name = "stackdeck-setup"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+winreg = "0.56"
+
+[workspace]

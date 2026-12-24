@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>自动发现 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="discover">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">自动发现</span></div>
+  <div class="topmeta">上次扫描 13:51 · 12 个待确认</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">特色功能</p>
+            <h1>自动发现</h1>
+            <p class="page-lede">从本机程序的安装信息里找 GitHub 仓库，找到的都列在这里等你确认。没确认前不会下载、不会升级。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新扫描</span></button>
+            <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg><span>全部加入</span></button>
+          </div>
+        </header>
+
+        <div class="callout is-signal mt-3">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+          <div>扫描只看本机的注册表、安装目录和程序里的元数据，不读你的文件内容。<strong>匹配到仓库后只显示本地版本与仓库最新版本，确认之前什么都不装。</strong></div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜程序名或仓库名" aria-label="搜索待确认发现项">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">待确认<span class="count">12</span></button>
+            <button class="chip" type="button">高置信<span class="count">8</span></button>
+            <button class="chip" type="button">低置信<span class="count">4</span></button>
+            <button class="chip" type="button">已忽略<span class="count">3</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="筛选" title="筛选"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="wizard">
+          <div class="stack-sm">
+            <section class="panel" aria-label="发现结果">
+              <div class="panel-head">
+                <h2>扫描结果</h2>
+                <span class="small muted">按置信度排序</span>
+              </div>
+              <div class="panel-body">
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">PowerToys <span class="tag tag-ok">高置信</span></div>
+                    <div class="detect-path">microsoft/PowerToys · 安装目录、发布者、版本号都对得上</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">0.92.1 → 0.95.0</span>
+                    <button class="btn btn-sm btn-signal" type="button">加入</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Visual Studio Code <span class="tag tag-ok">高置信</span></div>
+                    <div class="detect-path">microsoft/vscode · 发布者与代码签名一致</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">1.104.0 → 1.105.1</span>
+                    <button class="btn btn-sm btn-signal" type="button">加入</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">FanControl <span class="tag tag-warn">低置信</span></div>
+                    <div class="detect-path">Rem0o/FanControl.Releases · 只在文件夹里找到 GitHub 链接</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">v213 → v216</span>
+                    <button class="btn btn-sm" type="button">确认</button>
+                    <button class="btn btn-sm btn-quiet" type="button">忽略</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">Clash Verge <span class="tag tag-ok">高置信</span></div>
+                    <div class="detect-path">clash-verge-rev/clash-verge-rev · 程序文件名与仓库名一致</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">2.2.3 → 2.3.0</span>
+                    <button class="btn btn-sm btn-signal" type="button">加入</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">ShareX <span class="tag tag-ok">高置信</span></div>
+                    <div class="detect-path">ShareX/ShareX · 安装包内嵌仓库地址</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="mono small">17.1 → 17.2</span>
+                    <button class="btn btn-sm btn-signal" type="button">加入</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">某驱动助手 <span class="tag tag-warn">低置信</span></div>
+                    <div class="detect-path">找到 3 个同名仓库，都不像官方发布页</div>
+                  </div>
+                  <div class="detect-side">
+                    <button class="btn btn-sm" type="button">挑一个</button>
+                    <button class="btn btn-sm btn-quiet" type="button">忽略</button>
+                  </div>
+                </div>
+
+              </div>
+              <div class="panel-foot">
+                <span class="small muted">共 12 个待确认，显示 6 个</span>
+                <button class="link-btn" type="button">看全部 12 个<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></button>
+              </div>
+            </section>
+          </div>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>扫描怎么找</h2>
+                <span class="card-note">按线索强度排序</span>
+              </div>
+              <div class="card-body stack-sm">
+                <div class="source-card">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                  <div class="src-main">
+                    <div class="src-repo">程序里的元数据</div>
+                    <div class="src-sub">版本资源、签名主体、内嵌链接</div>
+                  </div>
+                  <span class="tag tag-ok">最准</span>
+                </div>
+                <div class="source-card">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg>
+                  <div class="src-main">
+                    <div class="src-repo">安装目录与安装包</div>
+                    <div class="src-sub">更新配置、readme、仓库地址文件</div>
+                  </div>
+                  <span class="tag tag-ok">准</span>
+                </div>
+                <div class="source-card">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+                  <div class="src-main">
+                    <div class="src-repo">仓库名模糊匹配</div>
+                    <div class="src-sub">命中就只给「低置信」，要你手点确认</div>
+                  </div>
+                  <span class="tag tag-warn">参考</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>这次扫描</h2>
+                <span class="card-note">13:51 · 用时 46 秒</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>扫过的程序</dt>
+                  <dd class="mono">412</dd>
+                  <dt>匹配到源</dt>
+                  <dd class="mono">12</dd>
+                  <dt>已绑定</dt>
+                  <dd class="mono">58</dd>
+                  <dt>网络请求</dt>
+                  <dd class="mono">0 次，纯本地</dd>
+                </dl>
+              </div>
+            </section>
+
+            <div class="callout">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg>
+              <div>确认加入后，这个仓库就进了更新源清单，以后每 6 小时自动核对。<strong>随时可以在「GitHub 更新源」里解除绑定。</strong></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

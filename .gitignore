@@ -1,0 +1,15 @@
+# build output
+target/
+installer-ui/target/
+dist/
+*.log
+/installer-shot.png
+/window.png
+.qa/
+
+# local data and secrets
+data/
+.env
+*.key
+*.key.pub
+installer-ui/assets/payload.exe

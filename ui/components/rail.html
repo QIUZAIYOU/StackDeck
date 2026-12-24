@@ -1,0 +1,45 @@
+<aside class="rail" data-active="{{active}}">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>

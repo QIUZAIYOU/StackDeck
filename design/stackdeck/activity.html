@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>活动记录 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="activity" />
+  <div class="workspace">
+    <c-topbar section="活动记录" meta="今天 12 条 · 最近一条 14:22" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">运行记录</p>
+            <h1>活动记录</h1>
+            <p class="page-lede">升级、卸载、录制、核对都在这里留痕。每条记录写清动了什么、结果如何、能不能撤销。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-upload"></use></svg><span>导出日志</span></button>
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg><span>只看失败</span></button>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜程序名、路径或退出码" aria-label="搜索活动记录">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">12</span></button>
+            <button class="chip" type="button">升级<span class="count">5</span></button>
+            <button class="chip" type="button">卸载<span class="count">3</span></button>
+            <button class="chip" type="button">录制<span class="count">2</span></button>
+            <button class="chip" type="button">失败<span class="count">2</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按时间排序" title="按时间排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="split-2">
+          <section class="card">
+            <div class="card-head">
+              <h2>今天</h2>
+              <span class="card-note">2026-12-24</span>
+            </div>
+            <div class="card-body">
+              <div class="timeline">
+
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">升级 Visual Studio Code 到 1.105.1</span><span class="tl-time">14:22</span></div>
+                  <p class="tl-desc">来自 GitHub 更新源 microsoft/vscode，安装包已校验签名，用户级安装未申请管理员权限。</p>
+                  <div class="tl-actions"><a class="link-btn" href="history.html">看这次改了什么</a><button class="link-btn" type="button">回滚</button></div>
+                </div>
+
+                <div class="tl-item is-warn">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">PowerToys 升级停在等待重启</span><span class="tl-time">14:19</span></div>
+                  <p class="tl-desc">0.95.0 已装好，但内核驱动部分要重启才会替换。重启前旧驱动还在用。</p>
+                  <div class="tl-actions"><button class="link-btn" type="button">现在重启</button><button class="link-btn" type="button">稍后提醒</button></div>
+                </div>
+
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">卸载旧版 Java 8 运行环境</span><span class="tl-time">13:58</span></div>
+                  <p class="tl-desc">官方卸载程序未找到，走强制删除。清掉注册表 22 条、目录 1 个，回收 208 MB。</p>
+                  <div class="tl-actions"><a class="link-btn" href="history.html">看删除清单</a><button class="link-btn" type="button">恢复</button></div>
+                </div>
+
+                <div class="tl-item is-danger">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-x"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">Adobe Acrobat Reader 卸载失败</span><span class="tl-time">11:41</span></div>
+                  <p class="tl-desc">官方卸载程序退出码 <span class="mono">0x80070005</span>（拒绝访问），目录还剩 412 MB。已暂停删除，等你确认。</p>
+                  <div class="tl-actions"><a class="link-btn" href="uninstall.html">回到卸载页处理</a><button class="link-btn" type="button">看完整日志</button></div>
+                </div>
+
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">核对 58 个 GitHub 更新源</span><span class="tl-time">10:05</span></div>
+                  <p class="tl-desc">41 个成功，9 个有新版本，3 个需要确认，5 个因为 API 额度不足排队到下次。</p>
+                  <div class="tl-actions"><a class="link-btn" href="sources.html">看源清单</a></div>
+                </div>
+
+                <div class="tl-item is-ok">
+                  <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span>
+                  <div class="tl-head"><span class="tl-title">自动发现扫描完成</span><span class="tl-time">09:51</span></div>
+                  <p class="tl-desc">从 412 个已安装程序里扫出 12 个待确认的 GitHub 源，其中 8 个高置信。</p>
+                  <div class="tl-actions"><a class="link-btn" href="discover.html">去确认</a></div>
+                </div>
+
+              </div>
+            </div>
+          </section>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>统计</h2>
+                <span class="card-note">最近 30 天</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>升级成功</dt>
+                  <dd class="mono">38 次</dd>
+                  <dt>卸载成功</dt>
+                  <dd class="mono">41 次</dd>
+                  <dt>失败</dt>
+                  <dd class="mono">5 次 · 均为权限或重启问题</dd>
+                  <dt>回收空间</dt>
+                  <dd class="mono">6.2 GB</dd>
+                  <dt>自动发现</dt>
+                  <dd class="mono">42 个源已加入</dd>
+                </dl>
+              </div>
+            </section>
+
+            <div class="callout is-signal">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+              <div>每条升级和卸载都会先写进<strong>可撤销的操作记录</strong>。失败的操作不会留下半截状态，能退就退。</div>
+            </div>
+
+            <div class="callout">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg>
+              <div>日志默认保留 90 天，删除清单和回滚快照单独存放，不受日志清理影响。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

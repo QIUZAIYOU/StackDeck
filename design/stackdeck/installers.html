@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>安装包仓库 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="installers" />
+  <div class="workspace">
+    <c-topbar section="安装包仓库" meta="37 个安装包 · 2.4 GB · D:\StackDeck\repo" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">来源与还原</p>
+            <h1>安装包仓库</h1>
+            <p class="page-lede">每个装过的程序都留一份安装包和校验值。断网、换机器、想退回旧版本，都从这里拿。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-upload"></use></svg><span>导入安装包</span></button>
+            <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>校验全部</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>仓库占用</div>
+            <div class="stat-value">2.4<small>GB</small></div>
+            <div class="stat-foot">37 个安装包，按月份归档</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>从 GitHub 下载</div>
+            <div class="stat-value">29</div>
+            <div class="stat-foot">发布页直链，自动校验 SHA-256</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>签名有效</div>
+            <div class="stat-value">34</div>
+            <div class="stat-foot">3 个无签名，已单独标记</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg>可直接重装</div>
+            <div class="stat-value">37</div>
+            <div class="stat-foot">保留最近 3 个版本</div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="按名称或文件名搜索安装包" aria-label="搜索安装包">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">37</span></button>
+            <button class="chip" type="button">GitHub 源<span class="count">29</span></button>
+            <button class="chip" type="button">手动导入<span class="count">8</span></button>
+            <button class="chip" type="button">无签名<span class="count">3</span></button>
+            <button class="chip" type="button">可清理<span class="count">11</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按大小排序" title="按大小排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="library">
+          <section class="panel" aria-label="安装包列表">
+            <div class="list-toolbar">
+              <span>仓库 <strong>37</strong> 个文件，显示 <strong>7</strong> 个</span>
+              <span class="inline"><span class="muted">保留策略</span><span class="muted-strong">每程序 3 个版本</span></span>
+            </div>
+            <div class="panel-body soft-list">
+
+              <article class="soft is-active">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">PowerToys</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">PowerToysUserSetup-0.95.0-x64.exe</span><span class="dot"></span><span>412 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">0.95.0</span><span class="tag tag-muted">2026-12-18</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Visual Studio Code</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">VSCodeUserSetup-x64-1.105.1.exe</span><span class="dot"></span><span>102 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">1.105.1</span><span class="tag tag-muted">2026-12-11</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Git for Windows</span><span class="tag tag-msi">MSI</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">Git-2.51.0-64-bit.exe</span><span class="dot"></span><span>74 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">2.51.0</span><span class="tag tag-muted">2026-12-06</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">FanControl</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-warn">无签名</span></div>
+                  <div class="soft-sub"><span class="mono">FanControl_net_4_8.zip</span><span class="dot"></span><span>18 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">v216</span><span class="tag tag-warn">需确认</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">7-Zip</span><span class="tag tag-winget">winget</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">7z2501-x64.msi</span><span class="dot"></span><span>1.8 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">25.01</span><span class="tag tag-muted">2026-11-29</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Notepad++</span><span class="tag tag-msi">MSI</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">npp.8.7.1.Installer.x64.exe</span><span class="dot"></span><span>5.6 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">8.7.1</span><span class="tag tag-muted">2026-11-20</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-link"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Clash Verge</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">签名有效</span></div>
+                  <div class="soft-sub"><span class="mono">Clash.Verge_2.4.3_x64-setup.exe</span><span class="dot"></span><span>68 MB</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">2.4.3</span><span class="tag tag-muted">2026-12-19</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+            </div>
+          </section>
+
+          <section class="panel detail" aria-label="安装包详情">
+            <div class="detail-head">
+              <div class="detail-id">
+                <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div>
+                  <div class="detail-name">PowerToys 0.95.0</div>
+                  <div class="detail-pub">Microsoft Corporation · 412 MB · 2026-12-18 下载</div>
+                </div>
+              </div>
+              <div class="detail-tags">
+                <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub 发布页</span>
+                <span class="tag tag-ok">签名有效</span>
+                <span class="tag tag-muted">x64</span>
+              </div>
+              <div class="detail-actions">
+                <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>用它重装</span></button>
+                <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>打开所在目录</span></button>
+              </div>
+            </div>
+
+            <div class="detail-body">
+              <p class="block-title">校验与签名</p>
+              <dl class="kv">
+                <dt>SHA-256</dt>
+                <dd class="mono">4f1c9a0d…7e2b</dd>
+                <dt>文件签名</dt>
+                <dd>CN=Microsoft Corporation，时间戳 2026-12-18</dd>
+                <dt>比对结果</dt>
+                <dd><span class="tag tag-ok">与发布页摘要一致</span></dd>
+                <dt>下载来源</dt>
+                <dd class="mono">github.com/microsoft/PowerToys</dd>
+              </dl>
+
+              <p class="block-title">留档版本</p>
+              <div class="source-card">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                <div class="src-main">
+                  <div class="src-repo">PowerToysUserSetup-0.95.0-x64.exe</div>
+                  <div class="src-sub">当前 · 412 MB</div>
+                </div>
+                <span class="tag tag-ok">在用</span>
+              </div>
+              <div class="source-card mt-1">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                <div class="src-main">
+                  <div class="src-repo">PowerToysUserSetup-0.92.1-x64.exe</div>
+                  <div class="src-sub">上一版 · 398 MB</div>
+                </div>
+                <span class="tag tag-muted">可回退</span>
+              </div>
+              <div class="source-card mt-1">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                <div class="src-main">
+                  <div class="src-repo">PowerToysUserSetup-0.91.0-x64.exe</div>
+                  <div class="src-sub">更早 · 390 MB · 超过保留数，可清理</div>
+                </div>
+                <button class="link-btn" type="button">清理</button>
+              </div>
+
+              <p class="block-title">装这个包带进来的东西</p>
+              <div class="callout">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+                <div>这个包有完整的安装追踪记录：<strong>1,204 条文件路径、38 条注册表键、1 个服务</strong>。重装或卸载都会对照这份记录。</div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

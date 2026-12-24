@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>安装中心 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="install">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">安装中心</span></div>
+  <div class="topmeta">仓库待装 3 个 · 安装追踪已开启</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">装进来</p>
+            <h1>安装中心</h1>
+            <p class="page-lede">从本地仓库或刚下载的安装包开始装。装之前先拍快照，装完比对出改动，这份记录就是以后卸载和迁移的依据。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选本地安装包</span></button>
+            <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>开始安装（带追踪）</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg>待安装</div>
+            <div class="stat-value">3</div>
+            <div class="stat-foot">2 个来自仓库，1 个是本地 exe</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>仓库可直接安装</div>
+            <div class="stat-value">37</div>
+            <div class="stat-foot">断网也能装，签名已校验</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg>带追踪安装</div>
+            <div class="stat-value">开启</div>
+            <div class="stat-foot">装完自动比对，写入追踪记录</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg>最近一次安装</div>
+            <div class="stat-value">2<small>小时前</small></div>
+            <div class="stat-foot">FanControl v216 · 追踪记录 2,180 条</div>
+          </div>
+        </div>
+
+        <div class="steps mt-3">
+          <div class="step is-done"><span class="step-num">1</span><span>选安装包</span></div>
+          <i class="step-line is-done"></i>
+          <div class="step is-done"><span class="step-num">2</span><span>校验签名与哈希</span></div>
+          <i class="step-line"></i>
+          <div class="step is-current"><span class="step-num">3</span><span>拍安装前快照</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">4</span><span>运行安装程序</span></div>
+          <i class="step-line"></i>
+          <div class="step"><span class="step-num">5</span><span>比对并写追踪</span></div>
+        </div>
+
+        <div class="wizard">
+          <div class="stack-sm">
+            <section class="panel" aria-label="待安装的包">
+              <div class="panel-head">
+                <h2>待安装的包</h2>
+                <span class="small muted">按来源分组</span>
+              </div>
+              <div class="panel-body">
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">PowerToys 0.95.0 <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">签名有效</span></div>
+                    <div class="detect-path">PowerToysUserSetup-0.95.0-x64.exe · 412 MB · 管理员安装 · 装完需重启</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="version-chip">0.95.0</span>
+                    <button class="btn btn-sm" type="button">移除</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">FanControl v216 <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-warn">无签名</span></div>
+                    <div class="detect-path">FanControl_net_4_8.zip · 18 MB · 便携包，解压到指定目录 · 需先停旧服务</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="version-chip">v216</span>
+                    <button class="btn btn-sm" type="button">移除</button>
+                  </div>
+                </div>
+
+                <div class="detect-row">
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div class="detect-main">
+                    <div class="detect-name">本地安装包 · Setup_BambuStudio_02.4.1.exe <span class="tag tag-muted">未登记</span></div>
+                    <div class="detect-path">D:\Downloads · 268 MB · 发布者未知 · 未在仓库里出现过</div>
+                  </div>
+                  <div class="detect-side">
+                    <span class="version-chip">02.4.1</span>
+                    <button class="btn btn-sm btn-quiet" type="button">移除</button>
+                  </div>
+                </div>
+
+              </div>
+              <div class="panel-foot">
+                <span class="small muted">3 个待装，1 个未验签</span>
+                <a class="link-btn" href="installers.html">去仓库挑<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a>
+              </div>
+            </section>
+
+            <div class="callout">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+              <div>安装追踪靠<strong>安装前后两份快照比对</strong>。安装程序自己清理掉的临时文件看不见，所以记录里只会有留下来的改动。这一条写在帮助里，不藏着。</div>
+            </div>
+          </div>
+
+          <div class="stack-sm">
+            <section class="card">
+              <div class="card-head">
+                <h2>这次怎么装</h2>
+                <span class="card-note">针对待装的第 1 个包</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv">
+                  <dt>安装方式</dt>
+                  <dd>
+                    <select class="select" aria-label="安装方式" style="width:100%">
+                      <option>静默安装（推荐）</option>
+                      <option>交互安装，我手动点</option>
+                      <option>只解压，不运行安装程序</option>
+                    </select>
+                  </dd>
+                  <dt>目标目录</dt>
+                  <dd>
+                    <div class="inline">
+                      <input class="input code-field" type="text" value="C:\Program Files\PowerToys" aria-label="目标目录" style="flex:1;min-width:0">
+                      <button class="btn btn-sm" type="button">选</button>
+                    </div>
+                  </dd>
+                  <dt>权限</dt>
+                  <dd>需要管理员 · 安装时会请求提权</dd>
+                  <dt>装完</dt>
+                  <dd>提示重启，旧版本留作回滚</dd>
+                </dl>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <h2>安装时要做的事</h2>
+                <span class="card-note">每一项都写日志</span>
+              </div>
+              <div class="card-body">
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>校验安装包 SHA-256 与代码签名<span class="hint">对不上就停下，不装</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库<span class="hint">以后重装、回滚不用再下载</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>动注册表前创建系统还原点<span class="hint">批量安装时只建一次</span></span></div>
+                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>装完自动加入 GitHub 更新源<span class="hint">发现到同名仓库时会先让你确认</span></span></div>
+              </div>
+            </section>
+
+            <div class="callout is-signal">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+              <div>安装包来自仓库且签名有效，<strong>已经核对过 SHA-256</strong>。安装过程中可以随时停止，已做的改动会回滚。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

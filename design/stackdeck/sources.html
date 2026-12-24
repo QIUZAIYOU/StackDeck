@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>GitHub 更新源 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="sources" />
+  <div class="workspace">
+    <c-topbar section="GitHub 更新源" meta="58 个源 · 41 个已核对 · 下次 18:06" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">更新源清单</p>
+            <h1>GitHub 更新源</h1>
+            <p class="page-lede">每个源对应一个仓库的发布页。它说本地版本旧了，就下载资产、校验签名，再决定升不升。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>全部核对</span></button>
+            <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加源</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>已绑定源</div>
+            <div class="stat-value">58</div>
+            <div class="stat-foot">42 个来自自动发现，16 个手动添加</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg>有新版本</div>
+            <div class="stat-value">9</div>
+            <div class="stat-foot">安装包已下载到本地仓库</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>需要人工确认</div>
+            <div class="stat-value">3</div>
+            <div class="stat-foot">资产匹配不到，或只有预发布</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg>API 剩余额度</div>
+            <div class="stat-value">4,213<small>/ 5000</small></div>
+            <div class="stat-foot">每小时重置，超了会排队等</div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜仓库名、程序名或发布者" aria-label="搜索更新源">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">58</span></button>
+            <button class="chip" type="button">稳定版<span class="count">51</span></button>
+            <button class="chip" type="button">预发布<span class="count">7</span></button>
+            <button class="chip" type="button">需确认<span class="count">3</span></button>
+            <button class="chip" type="button">已暂停<span class="count">2</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="按更新时间排序" title="按更新时间排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="gh-grid">
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">microsoft/PowerToys</div>
+                <div class="gh-sub">本地 PowerToys 0.92.1 · 匹配方式：安装目录名</div>
+              </div>
+              <span class="status-chip"><span class="live-dot"></span>正常</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">0.92.1 → 0.95.0</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm btn-signal" type="button">升级</button>
+              <button class="btn btn-sm" type="button">看发布说明</button>
+              <a class="link-btn" href="all.html">打开程序</a>
+            </div>
+          </article>
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">microsoft/vscode</div>
+                <div class="gh-sub">本地 Visual Studio Code 1.104.0 · 匹配方式：发布者</div>
+              </div>
+              <span class="status-chip"><span class="live-dot"></span>正常</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">1.104.0 → 1.105.1</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm btn-signal" type="button">升级</button>
+              <button class="btn btn-sm" type="button">看发布说明</button>
+            </div>
+          </article>
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">Rem0o/FanControl.Releases</div>
+                <div class="gh-sub">本地 FanControl v213 · 只有预发布 v216</div>
+              </div>
+              <span class="status-chip"><span class="live-dot is-amber"></span>需确认</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">v213 → v216</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>只有预发布</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm" type="button">仍要升级预发布</button>
+              <button class="btn btn-sm btn-quiet" type="button">等稳定版</button>
+            </div>
+          </article>
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">ShareX/ShareX</div>
+                <div class="gh-sub">本地 ShareX 17.1 · 匹配方式：程序文件名</div>
+              </div>
+              <span class="status-chip"><span class="live-dot"></span>正常</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">17.1 → 17.2</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm btn-signal" type="button">升级</button>
+              <button class="btn btn-sm" type="button">看发布说明</button>
+            </div>
+          </article>
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">clash-verge-rev/clash-verge-rev</div>
+                <div class="gh-sub">本地 Clash Verge 2.2.3 · 匹配方式：程序文件名</div>
+              </div>
+              <span class="status-chip"><span class="live-dot"></span>正常</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">2.2.3 → 2.3.0</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm btn-signal" type="button">升级</button>
+              <button class="btn btn-sm" type="button">看发布说明</button>
+            </div>
+          </article>
+
+          <article class="gh-card">
+            <div class="gh-top">
+              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+              <div style="flex:1;min-width:0">
+                <div class="gh-repo">SomeCorp/DeployTool</div>
+                <div class="gh-sub">本地 DeployTool 3.4.0 · API 返回 404</div>
+              </div>
+              <span class="status-chip"><span class="live-dot is-red"></span>源不可达</span>
+            </div>
+            <div class="gh-body">
+              <span class="mono">3.4.0 → ?</span>
+              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>仓库可能已私有</span>
+            </div>
+            <div class="inline">
+              <button class="btn btn-sm" type="button">填访问令牌</button>
+              <button class="btn btn-sm btn-quiet" type="button">暂停这个源</button>
+            </div>
+          </article>
+
+        </div>
+
+        <div class="callout mt-3">
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+          <div><strong>资产怎么挑：</strong>先看文件名里的架构标记，再比安装包类型，最后按发布者签名挑。挑不出来就挂到「需确认」，不会自己乱选一个。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

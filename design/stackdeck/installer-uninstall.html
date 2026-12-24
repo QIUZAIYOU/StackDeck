@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>卸载 StackDeck · 卸载程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Uninstall</span>
+      <p class="inst-rail-title">要走了，<br><span>把自己的东西也收干净。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">卸载 StackDeck</p>
+    <h1 class="inst-title">卸载前，先看看会删掉什么。</h1>
+    <p class="inst-lede">程序文件、数据目录、追踪记录、日志都在下面。逐项决定留还是删。</p>
+
+    <ul class="finish-list">
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>程序文件 <span class="mono">C:\Program Files\StackDeck</span><span class="hint">86 MB，会删掉</span></span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>卸载登记与快捷方式<span class="hint">系统「程序和功能」里的条目、桌面与开始菜单快捷方式</span></span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>后台托盘程序、开机自启项、安装包仓库的索引</span>
+      </li>
+    </ul>
+
+    <div class="opt-list" style="margin-top:2px">
+      <label class="opt"><input type="checkbox"><span>同时删掉数据目录 <span class="mono">%LOCALAPPDATA%\StackDeck</span><span class="opt-hint">共 1.4 GB。不勾就留着，重装能接着用</span></span></label>
+    </div>
+
+    <div class="inst-note is-warn" style="margin-top:8px">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10.4 3.6 2.3 17.1a1.9 1.9 0 0 0 1.6 2.9h16.2a1.9 1.9 0 0 0 1.6-2.9L13.6 3.6a1.9 1.9 0 0 0-3.2 0z" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span>删掉追踪记录之后，靠记录才能清干净的残留就再也查不到了。</span>
+    </div>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <a class="inst-primary" href="installer-byebye.html">
+        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4 7h8M10 4.2 13 7l-3 2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 10v3h6v-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        卸载
+      </a>
+      <a class="inst-secondary" href="settings.html">取消</a>
+      <a class="inst-link" href="history.html">看这些记录</a>
+    </div>
+  </main>
+</div>
+</body>
+</html>

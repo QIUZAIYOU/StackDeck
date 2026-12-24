@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows 640x440">
+  <title>卸载完成 · 卸载程序</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="installer.css">
+</head>
+<body>
+<div class="installer">
+  <aside class="inst-rail">
+    <span class="inst-brand">
+      <span class="inst-brand-mark"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg></span>
+      <span><span class="inst-brand-name">StackDeck</span><span class="inst-brand-sub">栈台 · 软件管家</span></span>
+    </span>
+    <div class="inst-rail-copy">
+      <span class="inst-rail-kicker">Uninstall · 完成</span>
+      <p class="inst-rail-title">收拾干净了。<br><span>会再见的。</span></p>
+    </div>
+    <div class="inst-art" aria-hidden="true">
+      <span class="art-slab s1"><i></i></span>
+      <span class="art-slab s2"><i></i></span>
+      <span class="art-slab s3"><i></i></span>
+    </div>
+    <div class="inst-rail-foot"><span>Windows · v0.9.3</span><span class="mono">SETUP</span></div>
+  </aside>
+
+  <main class="inst-stage">
+    <p class="inst-eyebrow">卸载完成</p>
+    <h1 class="inst-title">StackDeck 已经从这台电脑上移走了。</h1>
+    <p class="inst-lede">按卸载前的勾选，下面这些已经处理好了。</p>
+
+    <ul class="finish-list">
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>删掉了程序目录 <span class="mono">C:\Program Files\StackDeck</span>（86 MB）</span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>收回了 3 条注册表登记、2 个快捷方式、1 个开机自启项</span>
+      </li>
+      <li>
+        <span class="tick"><svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2 4.8 8.5l4.7-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>后台托盘程序已退出，不再开机启动</span>
+      </li>
+    </ul>
+
+    <div class="inst-note" style="margin-top:12px">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/><path d="M12 9h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M11 12h1v4h1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>数据目录 <span class="mono">%LOCALAPPDATA%\StackDeck</span> 按你的选择保留着。想彻底清掉，直接删这个文件夹就行。</span>
+    </div>
+
+    <div class="inst-grow"></div>
+
+    <div class="inst-actions">
+      <a class="inst-primary" href="all.html">关闭</a>
+      <a class="inst-secondary" href="installer-welcome.html">重新安装</a>
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>对话框集 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" data-active="uninstall">
+  <a class="brand" href="all.html" aria-label="StackDeck 栈台 · 全部软件">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v10l8 4 8-4V7z" stroke="#06231A" stroke-width="1.9" stroke-linejoin="round"/><path d="M4 7l8 4 8-4" stroke="#06231A" stroke-width="1.9"/><path d="M12 11v10" stroke="#06231A" stroke-width="1.9"/></svg>
+    </span>
+    <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
+  </a>
+
+  <p class="nav-label">桌面程序</p>
+  <nav class="nav" aria-label="程序清单">
+    <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
+    <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
+    <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
+    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
+    <a class="nav-item n-capture" data-nav="capture" href="capture.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span class="label">捕获安装</span></a>
+    <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
+  </nav>
+
+  <p class="nav-label">更新源</p>
+  <nav class="nav" aria-label="更新源">
+    <a class="nav-item n-sources" data-nav="sources" href="sources.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span class="label">GitHub 更新源</span><span class="nav-count">58</span></a>
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span class="label">自动发现</span><span class="nav-count">12</span></a>
+    <a class="nav-item n-activity" data-nav="activity" href="activity.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg><span class="label">活动记录</span></a>
+    <a class="nav-item n-history" data-nav="history" href="history.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg><span class="label">历史与回滚</span></a>
+  </nav>
+
+  <div class="rail-spacer"></div>
+
+  <div class="rail-status">
+    <div class="rail-status-title"><span class="live-dot"></span><span>正在核对更新</span></div>
+    <p>自动检查开着：每 6 小时问一遍 58 个源，<br>新版本直接落地到本地仓库。</p>
+    <div class="rail-sync">
+      <div class="rail-sync-bar"><i style="width:71%"></i></div>
+      <div class="rail-sync-meta"><span>GitHub API 核对</span><span>41 / 58</span></div>
+    </div>
+    <button class="rail-pause" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-pause"></use></svg><span>暂停检查</span></button>
+  </div>
+
+  <div class="rail-foot">
+    <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
+    <span class="rail-version">v0.9.3</span>
+  </div>
+</aside>
+
+  <div class="workspace">
+    <header class="topbar" data-tone="normal">
+  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">对话框集</span></div>
+  <div class="topmeta">卸载、安装、迁移、回滚里的 12 个关键弹层</div>
+  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
+  <div class="winctl">
+    <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
+    <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
+    <button class="winbtn is-close" type="button" data-win="close" aria-label="关闭" title="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>
+  </div>
+</header>
+
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">弹层与确认</p>
+            <h1>对话框集</h1>
+            <p class="page-lede">凡是会删文件、写注册表、装内核驱动的地方，都先走一个能看清后果的确认框。</p>
+          </div>
+        </header>
+
+        <div class="board">
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">01</span>卸载前确认 · 已追踪</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span>
+                <div>
+                  <h3>卸载 PowerToys？</h3>
+                  <p>先跑官方卸载程序，装完再按追踪记录清残留。这一过程需要管理员权限。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note">会删除 <span class="mono">C:\Program Files\PowerToys</span> 下 1,842 个文件，共 412 MB。注册表 38 条键值和 1 个系统服务一并移除。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>同时删除残留<span class="hint">按 2026-08-14 的追踪记录</span></span></div>
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>删除用户配置与存档<span class="hint">Documents\PowerToys\settings.json，默认保留</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>删除前移到待删区<span class="hint">保留 7 天，可从这里恢复</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看完整清单</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-danger" type="button">卸载</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">02</span>卸载后 · 残留确认</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph"><svg class="icon"><use href="icons.svg#ic-scan"></use></svg></span>
+                <div>
+                  <h3>Adobe Acrobat Reader 还有 412 MB 没清掉</h3>
+                  <p>官方卸载程序退出码 0，但目录还在。下面这些是扫描判断的残留，默认不勾。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note is-warn">这个程序没有安装追踪记录，残留是按规则猜的。你确认过的部分才会删。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span><span class="mono">C:\Program Files\Adobe\Acrobat</span> · 412 MB<span class="hint">卸载程序的注册路径指向它，可信</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span><span class="mono">HKLM\SOFTWARE\Adobe\Acrobat</span> · 6 条<span class="hint">发布者目录，无其它程序引用</span></span></div>
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span><span class="mono">%APPDATA%\Adobe\Acrobat</span> · 28 MB<span class="hint">可能是你手动保存的偏好设置</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">全部保留</button>
+                <button class="btn" type="button">稍后再说</button>
+                <button class="btn btn-primary" type="button">删除勾选的</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">03</span>没有卸载程序 · 强制删除</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+                <div>
+                  <h3>强制删除“某厂商驱动助手”？</h3>
+                  <p>它没有注册卸载程序，只能按追踪记录和登记路径硬删。删错了可能要重装系统组件。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note is-danger">这个程序装了 1 个内核驱动和 14 条开机启动项。删除前会先停服务、卸驱动，可能需要重启。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>先创建一个系统还原点<span class="hint">预计 12 秒，出问题可用它退回</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把删除清单写进历史<span class="hint">含注册表 63 条，之后可逐条恢复</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看删除清单</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-danger" type="button">创建还原点并删除</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">04</span>批量升级 · 需要重启</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
+                <div>
+                  <h3>升级这 2 个程序？</h3>
+                  <p>安装包都在本地仓库，签名已校验。升级过程中别关机。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note">Visual Studio Code <span class="mono">1.104.0 → 1.105.1</span> · 用户级安装，不需要管理员。<br>PowerToys <span class="mono">0.92.1 → 0.95.0</span> · 含驱动，装完需要重启。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>一个失败就停<span class="hint">默认关掉，单个失败继续装下一个</span></span></div>
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>装完自动重启电脑<span class="hint">不勾就等你点确认</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">逐个确认</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-signal" type="button">开始升级</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">05</span>添加 GitHub 更新源</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-neutral"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+                <div>
+                  <h3>手动添加更新源</h3>
+                  <p>填仓库地址，我们读它的发布页，把资产和本地版本对上。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <label class="block-title" for="repo">仓库</label>
+                <input class="input code-field" id="repo" type="text" value="ShareX/ShareX" style="width:100%">
+                <div class="mt-2">
+                  <label class="block-title" for="ver">对应的本机程序</label>
+                  <select class="select" id="ver" style="width:100%">
+                    <option>ShareX · 17.1 · 已安装</option>
+                    <option>不关联，只订阅更新</option>
+                  </select>
+                </div>
+                <div class="callout mt-2">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+                  <div>不填令牌时，GitHub 每小时只给 60 次请求。源多了建议在设置里加令牌。</div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">先测试连通</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-primary" type="button">添加</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">06</span>回滚确认</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph"><svg class="icon"><use href="icons.svg#ic-history"></use></svg></span>
+                <div>
+                  <h3>回滚 Visual Studio Code 到 1.104.0？</h3>
+                  <p>按当时记下的清单做逆操作，旧版本安装包在仓库里。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note is-warn">回滚会覆盖这之后对该目录的改动。回滚前会先拍一份当前状态，回滚本身也能撤销。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>保留现在的用户设置<span class="hint">回滚只换程序目录，不动配置</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看差异</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-primary" type="button">回滚</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">07</span>GitHub 令牌失效</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+                <div>
+                  <h3>GitHub 令牌被拒绝</h3>
+                  <p>API 返回 401，更新源核对停了。你可以换令牌，也可以先用匿名额度。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note is-warn">匿名额度每小时 60 次请求。58 个源一次核对就要 58 次，几乎用光。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把令牌存进系统凭据管理器<span class="hint">不进配置文件，导出时也不带出去</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">先用匿名额度</button>
+                <button class="btn" type="button">稍后处理</button>
+                <button class="btn btn-primary" type="button">打开设置</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">08</span>等待操作结束</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-neutral"><svg class="icon"><use href="icons.svg#ic-loader"></use></svg></span>
+                <div>
+                  <h3>正在卸载旧版 Java 8</h3>
+                  <p>还剩 3 步：删目录 → 清注册表 → 复核。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="progress"><i style="width:64%"></i></div>
+                <div class="progress-meta"><span>正在删除 <span class="mono">C:\Program Files\Java\jre8</span></span><span>64%</span></div>
+                <div class="mt-2">
+                  <div class="log-line"><span class="log-time">13:58</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">已停止 <span class="mono">JavaQuickStart</span> 服务。</span></div>
+                  <div class="log-line"><span class="log-time">13:58</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">移走 1,204 个文件，回收 208 MB。</span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">收起，后台继续</button>
+                <button class="btn btn-danger" type="button">中止</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">09</span>安装 · 带追踪开始</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-arrow-up-circle"></use></svg></span>
+                <div>
+                  <h3>安装 PowerToys 0.95.0？</h3>
+                  <p>先拍安装前快照，再运行安装程序，装完比对改动并写进追踪记录。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note">安装包 <span class="mono">PowerToysUserSetup-0.95.0-x64.exe</span> · 412 MB · 签名主体 Microsoft Corporation，与仓库发布者一致。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">快照耗时约 38 秒，安装过程中不要停止</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>静默安装，不需要我点界面<span class="hint">关掉后改用交互安装</span></span></div>
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>装完立刻再拍一次快照<span class="hint">不勾则等你手动点「比对」</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">换安装方式</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-signal" type="button">开始安装</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">10</span>迁移前确认 · 可迁移</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
+                <div>
+                  <h3>把 Git 2.51.0 迁到 D:\Apps\Git？</h3>
+                  <p>评估通过：无服务、无驱动、不是 MSI 安装。搬完会改 4 处引用并试启动一次。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note"><span class="mono">C:\Program Files\Git</span> → <span class="mono">D:\Apps\Git</span> · 348 MB · 预计 1 分 20 秒。</div>
+                <div class="mt-2">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>停掉正在运行的相关进程<span class="hint">git.exe、git-remote-https：2 个</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>搬完试启动一次<span class="hint">起不来就自动退回原位</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结<span class="hint">兼容还在找旧路径的脚本</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看要改的 4 处引用</button>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-signal" type="button">开始迁移</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">11</span>迁移不可行 · 说清原因</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-package-off"></use></svg></span>
+                <div>
+                  <h3>Everything 1.4.1 不能这样搬</h3>
+                  <p>它是 MSI 安装的。搬走之后 Windows Installer 找不到安装源，修复和卸载都会失败。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note is-warn">它登记了 1 项 MSI 产品信息和 1 个系统服务。硬搬会让「程序和功能」里的修复按钮失效。</div>
+                <div class="dialog-stack mt-2">
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>改为卸载后用新目录重装<span class="hint">配置与索引会丢，需要重新建</span></span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看它的注册信息</button>
+                <button class="btn" type="button">知道了</button>
+                <button class="btn btn-primary" type="button">去重装</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">12</span>迁移失败 · 已自动回滚</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+                <div>
+                  <h3>Notepad++ 迁移未完成，已退回原位</h3>
+                  <p>目标程序试启动失败：进程在 2 秒内退出，退出码 0xC0000135（缺依赖库）。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="dialog-note">文件已经搬回 <span class="mono">C:\Program Files\Notepad++</span>，4 处注册表引用已按记录改回原值。当前状态与迁移前一致。</div>
+                <div class="mt-2">
+                  <div class="log-line"><span class="log-time">15:07</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">回滚文件：1,204 个，校验哈希一致。</span></div>
+                  <div class="log-line"><span class="log-time">15:07</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">回滚注册表：Uninstall 键 2 项、App Paths 1 项、快捷方式 1 个。</span></div>
+                  <div class="log-line"><span class="log-time">15:08</span><span class="log-i is-warn"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><span class="log-text">旧路径的目录联结已删除。</span></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-quiet left" type="button">看完整日志</button>
+                <button class="btn" type="button">关闭</button>
+                <button class="btn btn-primary" type="button">再评估一次</button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+  <script src="runtime.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+const list = await (await fetch("http://127.0.0.1:9222/json/list")).json();
+const page = list.find((t) => t.type === "page");
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+let id = 0; const pending = new Map();
+const send = (m, p = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method: m, params: p })); });
+ws.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m.result || m.error); pending.delete(m.id); } });
+await new Promise((r) => ws.addEventListener("open", r));
+await send("Runtime.enable");
+await send("Page.enable");
+await send("Page.navigate", { url: "http://tauri.localhost/settings.html" });
+await new Promise((r) => setTimeout(r, 4000));
+const ev = async (x) => (await send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true }))?.result?.value;
+console.log("data-dir-input 值:", await ev("document.querySelector('#data-dir-input')?.value"));
+console.log("关闭行为选中:", await ev("document.querySelector('select[aria-label=\"关闭窗口时\"]')?.value"));
+console.log("is-admin:", await ev("document.documentElement.classList.contains('is-admin')"));
+ws.close();

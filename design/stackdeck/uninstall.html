@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>卸载与残留 · StackDeck</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app">
+  <c-rail active="uninstall" />
+  <div class="workspace">
+    <c-topbar section="卸载与残留" meta="扫描完成 14:02 · 发现 23 个未追踪程序" />
+    <div class="page">
+      <div class="page-inner fill-col">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">卸载引擎</p>
+            <h1>卸载与残留</h1>
+            <p class="page-lede">先跑一遍官方卸载程序，再把追踪和快照比对出来的残留列给你勾。删除前每一条都写清来源。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新扫描残留</span></button>
+            <button class="btn btn-danger" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>强制删除</span></button>
+          </div>
+        </header>
+
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>有官方卸载程序</div>
+            <div class="stat-value">389</div>
+            <div class="stat-foot">走 MSI / Windows Installer / 厂商 setup</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg>已做安装追踪</div>
+            <div class="stat-value">58</div>
+            <div class="stat-foot">安装前后快照，残留判定最准</div>
+          </div>
+          <div class="stat is-signal">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>无追踪记录</div>
+            <div class="stat-value">23</div>
+            <div class="stat-foot">只能靠规则推测残留，默认不勾选</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>已回收空间</div>
+            <div class="stat-value">6.2<small>GB</small></div>
+            <div class="stat-foot">近 90 天 41 次卸载</div>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" placeholder="搜索待卸载程序" aria-label="搜索待卸载程序">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="chips">
+            <button class="chip is-on" type="button">全部<span class="count">412</span></button>
+            <button class="chip" type="button">有追踪<span class="count">58</span></button>
+            <button class="chip" type="button">无追踪<span class="count">23</span></button>
+            <button class="chip" type="button">无卸载程序<span class="count">6</span></button>
+            <button class="chip" type="button">可疑残留<span class="count">9</span></button>
+          </div>
+          <div class="toolbar-right">
+            <button class="icon-btn" type="button" aria-label="导出清单" title="导出清单"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-upload"></use></svg></button>
+          </div>
+        </div>
+
+        <div class="library">
+          <section class="panel" aria-label="待卸载列表">
+            <div class="list-toolbar">
+              <span>按卸载风险排序，显示前 <strong>5</strong> 个（共 23 个）</span>
+              <span class="inline"><span class="muted">最近卸载</span><span class="muted-strong">2 小时前</span></span>
+            </div>
+            <div class="panel-body soft-list">
+
+              <article class="soft is-active">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Adobe Acrobat Reader</span><span class="tag tag-untraced">未追踪</span><span class="tag tag-warn">疑似残留</span></div>
+                  <div class="soft-sub"><span>Adobe Inc.</span><span class="dot"></span><span>1.2 GB</span><span class="dot"></span><span>卸载程序退出码 0，但目录仍在</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">24.002.20857</span><span class="tag tag-warn">残留 412 MB</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">火绒安全软件</span><span class="tag tag-msi">MSI</span><span class="tag tag-ok">已追踪</span></div>
+                  <div class="soft-sub"><span>Beijing Huorong</span><span class="dot"></span><span>86 MB</span><span class="dot"></span><span>有系统服务，卸载前需要停止</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">6.0.3.1</span><span class="tag tag-ok">可完整清除</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">某厂商驱动助手</span><span class="tag tag-muted">无卸载程序</span><span class="tag tag-danger">强制删除</span></div>
+                  <div class="soft-sub"><span>发布者未知</span><span class="dot"></span><span>32 MB</span><span class="dot"></span><span>注册表有 14 条开机启动项</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">3.1.0</span><span class="tag tag-danger">需手工确认</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">Discord</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">已追踪</span></div>
+                  <div class="soft-sub"><span>Discord Inc.</span><span class="dot"></span><span>486 MB</span><span class="dot"></span><span>用户级安装，无系统服务</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">1.0.9185</span><span class="tag tag-ok">可完整清除</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              <article class="soft">
+                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                <div class="soft-main">
+                  <div class="soft-title"><span class="soft-name">旧版 Java 8 运行环境</span><span class="tag tag-muted">无卸载程序</span></div>
+                  <div class="soft-sub"><span>Oracle</span><span class="dot"></span><span>208 MB</span><span class="dot"></span><span>注册表项已失效，指向不存在的卸载程序</span></div>
+                </div>
+                <div class="soft-side"><span class="version-chip">8u411</span><span class="tag tag-warn">注册表残留</span></div>
+                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+              </article>
+
+              </div>
+            <div class="panel-foot">
+              <span class="inline"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span>未追踪残留一律留给你确认，默认不勾。</span></span>
+              <span class="mono">23</span>
+            </div>
+          </section>
+
+          <aside class="panel detail" aria-label="卸载详情">
+            <div class="detail-head">
+              <div class="detail-id">
+                <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div>
+                  <h2 class="detail-name">Adobe Acrobat Reader</h2>
+                  <div class="detail-pub">Adobe Inc. · 安装于 2024-11-08 · 1.2 GB</div>
+                </div>
+              </div>
+              <div class="detail-tags">
+                <span class="tag tag-untraced">未追踪</span>
+                <span class="tag tag-warn">疑似残留</span>
+                <span class="tag tag-msi">MSI</span>
+              </div>
+              <div class="detail-actions">
+                <button class="btn btn-primary" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>卸载并清理</span></button>
+                <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>打开目录</span></button>
+              </div>
+            </div>
+
+            <div class="detail-body">
+              <p class="block-title">卸载方式</p>
+              <div class="source-card">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+                <div class="src-main">
+                  <div class="src-repo">MsiExec.exe /X{A3F2C1D4-…}</div>
+                  <div class="src-sub">产品代码已校验，静默参数 /qn /norestart</div>
+                </div>
+                <span class="tag tag-ok">可用</span>
+              </div>
+
+              <p class="block-title">卸载后残留（快照比对 + 规则）</p>
+              <div class="tree">
+                <div class="tree-row is-dir">
+                  <span class="caret"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-chevron-down"></use></svg></span>
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg>
+                  <span class="name">C:\Program Files (x86)\Adobe</span>
+                  <span class="size">318 MB</span>
+                  <span class="check is-on" role="checkbox" aria-checked="true" aria-label="勾选此目录"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+                <div class="tree-row tree-l1">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg>
+                  <span class="name">Acrobat Reader\DC</span>
+                  <span class="size">286 MB</span>
+                  <span class="check is-on" role="checkbox" aria-checked="true" aria-label="勾选此目录"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+                <div class="tree-row tree-l2">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                  <span class="name">AcroAppCache.dat</span>
+                  <span class="size">32 MB</span>
+                  <span class="check is-on" role="checkbox" aria-checked="true" aria-label="勾选此文件"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+                <div class="tree-row is-dir">
+                  <span class="caret"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></span>
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>
+                  <span class="name">注册表 HKLM\SOFTWARE\Adobe\Acrobat</span>
+                  <span class="size">94 项</span>
+                  <span class="check is-on" role="checkbox" aria-checked="true" aria-label="勾选此注册表项"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+                <div class="tree-row is-dir">
+                  <span class="caret"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></span>
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>
+                  <span class="name">注册表 HKCU\Software\Adobe\Acrobat Reader</span>
+                  <span class="size">21 项</span>
+                  <span class="check is-on" role="checkbox" aria-checked="true" aria-label="勾选此注册表项"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+                <div class="tree-row is-keep">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg>
+                  <span class="name">…\Acrobat\distill\user_prefs</span>
+                  <span class="size">18 KB</span>
+                  <span class="check" role="checkbox" aria-checked="false" aria-label="不勾选用户配置"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>
+                </div>
+              </div>
+              <p class="small muted mt-1">划掉的条目是用户配置和换机同步文件，默认保留。删除后无法找回，执行前会再列一次。</p>
+
+              <p class="block-title">追踪与来源</p>
+              <dl class="kv">
+                <dt>来源</dt><dd>Microsoft Store 之外的 exe 安装，2024-11-08</dd>
+                <dt>安装追踪</dt><dd class="muted">没有记录（该程序安装时追踪未开启）</dd>
+                <dt>卸载程序</dt><dd class="mono">C:\Windows\Installer\{A3F2…}\setup.exe</dd>
+                <dt>上次扫描</dt><dd class="mono">2026-12-24 14:02</dd>
+              </dl>
+
+              <p class="block-title">相关服务与启动项</p>
+              <div class="stack-sm">
+                <div class="callout">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg>
+                  <div>服务 <span class="mono">AcrobatUpdate</span> 会在卸载后由官方程序移除，本工具不再单独处理。</div>
+                </div>
+                <div class="callout is-warn">
+                  <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
+                  <div>注册表项 <span class="mono">HKCU\...\Run\AcrobatAssistant</span> 可能被其他 Adobe 程序共用，勾选前请确认。</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

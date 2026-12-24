@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "StackDeck Setup",
+  "version": "0.10.0",
+  "identifier": "com.stackdeck.setup",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "setup", "title": "StackDeck 安装", "width": 640, "height": 440,
+      "resizable": false, "maximizable": false, "minimizable": true, "center": true,
+      "decorations": false, "visible": false
+    }],
+    "security": { "csp": null }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
