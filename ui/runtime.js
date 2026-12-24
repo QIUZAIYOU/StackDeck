@@ -23,7 +23,7 @@
       $$(".stats .stat-value").forEach((e) => { e.textContent = "—"; });
       $$(".stats .stat-foot").forEach((e) => { e.textContent = ""; });
       $$(".chips").forEach((e) => { e.innerHTML = ""; });
-      const add = $$(".heading-actions .btn-primary")[0]; if (add) add.hidden = true;
+      const add = $$(".heading-actions .btn-primary")[0]; if (add) add.style.display = "none";
     }
     if (page === "discover") {
       const panel = $(".panel-body"); if (panel) panel.innerHTML = loadingText("正在查看已安装程序并匹配仓库…");
@@ -33,13 +33,13 @@
     if (page === "activity") {
       const tl = $(".timeline"); if (tl) tl.innerHTML = loadingText("正在读取活动记录…");
       const side = $(".split-2 > .stack-sm"); if (side) side.remove();
-      $$(".heading-actions, .toolbar").forEach((e) => { e.hidden = true; });
+      $$(".heading-actions, .toolbar").forEach((e) => { e.remove(); });
     }
     if (page === "history") {
       const list = $(".split-2 > .panel .panel-body"); if (list) list.innerHTML = loadingText("正在读取历史记录…");
       const side = $(".split-2 > .stack-sm"); if (side) side.remove();
       const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = "";
-      $$(".heading-actions, .toolbar").forEach((e) => { e.hidden = true; });
+      $$(".heading-actions, .toolbar").forEach((e) => { e.remove(); });
     }
   }
 
@@ -374,7 +374,7 @@
       chips.onclick = (e) => { const b = e.target.closest("[data-source-filter]"); if (!b) return; filter = b.dataset.sourceFilter; $$("[data-source-filter]", chips).forEach((x) => x.classList.toggle("is-on", x === b)); paint(); };
     }
     const search = $(".toolbar .search input"); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
-    const sort = $(".toolbar-right .icon-btn"); if (sort) sort.hidden = true;
+    const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
     paint();
     const check = $$(".heading-actions .btn")[0];
     if (check) check.onclick = async () => {
@@ -456,7 +456,7 @@
       toast(`已加入 ${high.length} 个高置信更新源`); paint();
     };
     const search = $(".toolbar .search input"); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
-    const sort = $(".toolbar-right .icon-btn"); if (sort) sort.hidden = true;
+    const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
     await scan();
   }
 
@@ -472,6 +472,7 @@
           <div class="soft-sub"><span>${esc(h.program)}</span><span class="dot"></span><span>${timeText(h.created)}</span></div>
         </div></div>`).join("") || emptyHtml("还没有历史记录", "卸载、迁移和回滚真正执行之后，记录会出现在这里。");
     }
+    setTopMeta(`共 ${hist.length} 条历史记录`);
     const note = $(".split-2 > .panel .panel-head .small"); if (note) note.textContent = `共 ${hist.length} 条`;
     const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = hist.length ? `<span class="small muted">共 ${hist.length} 条，已全部列出</span>` : "";
   }
@@ -486,6 +487,7 @@
         <div class="tl-head"><span class="tl-title">${esc(h.title)}</span><span class="tl-time">${timeText(h.created)}</span></div>
         <p class="tl-desc">${esc(h.detail || "")}</p></div>`).join("") || emptyHtml("还没有活动记录", "卸载、迁移或回滚完成后，这里会留下真实记录。");
     }
+    setTopMeta(`共 ${hist.length} 条活动记录`);
     const note = $(".split-2 .card-head .card-note"); if (note) note.textContent = hist.length ? `${hist.length} 条` : "暂无记录";
   }
 
@@ -519,6 +521,14 @@
     const r = await invoke("app_info");
     if (r && r.ok) setTopMeta(`v${r.version} · 数据目录 ${r.data_dir}`);
     const info = (r && r.ok) ? r : { version: "FIELD_UNKNOWN", data_dir: "", repo_dir: "" };
+    // 这些卡片的设计稿控件还没有后端。保留说明，去除假令牌、假代理和会误导当前状态的开关值。
+    $$(".settings-card").forEach((card) => {
+      $$(".setting-row", card).forEach((row) => {
+        const keep = row.querySelector("#data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
+        const ctl = $(".setting-ctl", row);
+        if (!keep && ctl && $(".switch, select, input, button", ctl)) ctl.innerHTML = '<span class="tag tag-muted">尚未接入</span>';
+      });
+    });
     const nav = $(".side-nav");
     if (nav && !$("#update")) nav.insertAdjacentHTML("beforeend", '<a class="side-link" href="#update"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>更新</span></a><a class="side-link" href="#about"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span>关于</span></a>');
     const col = $(".settings-col");
@@ -643,29 +653,135 @@
     });
   }
 
+  function ready() { document.documentElement.removeAttribute("data-booting"); }
+  function bootError(error) {
+    const boot = $("#sd-boot");
+    const message = esc((error && error.message) || error || "请稍后重试。");
+    if (boot) boot.innerHTML = `<div class="box" style="display:block"><strong>这一页没有读出来</strong><small style="margin:8px 0 12px;white-space:pre-wrap">${message}</small><button type="button" onclick="location.reload()" style="height:32px;padding:0 14px;border-radius:8px;border:0;background:#35E0A4;color:#06231A;font-weight:600;cursor:pointer">重试</button></div>`;
+    document.documentElement.setAttribute("data-booting", "1");
+  }
+  function pageHeader(eyebrow, title, lede) {
+    return `<header class="page-heading"><div><p class="eyebrow">${esc(eyebrow)}</p><h1>${esc(title)}</h1><p class="page-lede">${esc(lede)}</p></div></header>`;
+  }
+  function statCard(label, value, foot, signal) {
+    return `<div class="stat${signal ? " is-signal" : ""}"><div class="stat-label">${esc(label)}</div><div class="stat-value">${esc(value)}</div><div class="stat-foot">${esc(foot)}</div></div>`;
+  }
+  function resultError(r, fallback) { if (!r || !r.ok) throw new Error((r && r.error) || fallback || "读取失败"); return r; }
+
+  async function renderAllPage() {
+    const root = $(".page-inner");
+    const r = resultError(await invoke("list_programs"), "程序清单读取失败");
+    const progs = r.items || [];
+    const running = progs.filter((p) => p.running).length;
+    const traced = progs.filter((p) => p.traced).length;
+    const setCount = (sel, n) => { const e = $(sel); if (e) e.textContent = n; };
+    setCount(".n-all .nav-count", progs.length); setCount(".n-uninstall .nav-count", progs.length);
+    setTopMeta(`共 ${progs.length} 个程序 · 刚刚读取`);
+    root.innerHTML = pageHeader("本机清单", "全部软件", "只列这台电脑当前登记的程序。点一行查看它实际登记的发布者、版本、安装目录和卸载命令。")
+      + `<div class="stats">${statCard("已安装", progs.length, "来自本机注册表与安装登记")}${statCard("正在运行", running, "当前有进程在运行", running > 0)}${statCard("已追踪", traced, "带有追踪记录的程序")}${statCard("未追踪", progs.length - traced, "没有追踪记录")}</div>`
+      + `<div class="library" style="margin-top:14px"><section class="panel" aria-label="程序清单"><div class="list-toolbar"><span>已安装程序 <strong>${progs.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list"></div></section><aside class="panel detail" aria-label="程序详情"><div class="detail-body"></div></aside></div>`;
+    const list = $(".soft-list", root); const detail = $(".detail-body", root);
+    const show = (p) => {
+      detail.innerHTML = p ? `<div class="block-title">程序信息</div><dl class="kv"><dt>名称</dt><dd>${esc(p.name)}</dd><dt>发布者</dt><dd>${esc(p.publisher || "未登记")}</dd><dt>当前版本</dt><dd class="mono">${esc(p.version || "未登记")}</dd><dt>安装日期</dt><dd>${esc(p.install_date || "未登记")}</dd><dt>安装目录</dt><dd class="mono" style="overflow-wrap:anywhere">${esc(p.install_location || "未登记")}</dd><dt>卸载命令</dt><dd class="mono" style="overflow-wrap:anywhere">${esc(p.uninstall_string || "未登记")}</dd><dt>位数</dt><dd>${p.is_64 ? "64 位" : "32 位"}</dd></dl>` : emptyHtml("还没有程序", "本机登记的程序会出现在这里。");
+    };
+    list.innerHTML = progs.map((p, i) => rowSoft(p, i === 0, null)).join("") || emptyHtml("没有读到已安装程序", "注册表和安装登记里暂时没有可列出的程序。");
+    $$(".soft", list).forEach((el) => { el.addEventListener("click", () => { $$(".soft", list).forEach((x) => x.classList.remove("is-active")); el.classList.add("is-active"); show(progs.find((p) => p.id === el.dataset.id)); }); });
+    show(progs[0]);
+  }
+
+  async function renderUpdates() {
+    const root = $(".page-inner");
+    const r = resultError(await invoke("list_github_sources"), "更新源读取失败");
+    const progs = resultError(await invoke("list_programs"), "程序清单读取失败").items || [];
+    const byName = new Map(progs.map((p) => [String(p.name).toLowerCase(), p]));
+    const ready = (r.items || []).filter((s) => hasNewer(s));
+    const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = ready.length;
+    setTopMeta(`${ready.length} 个待升级`);
+    root.innerHTML = pageHeader("更新队列", "可更新", "只列已经核对到更高版本、且本机确实装着的程序。还没核对的源不在这里冒充更新。")
+      + `<div class="library" style="margin-top:14px"><section class="panel"><div class="list-toolbar"><span>待升级 <strong>${ready.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list"></div></section><aside class="panel detail"><div class="detail-body">${emptyHtml("先核对更新源", "到「GitHub 更新源」完成核对后，确实有新版本的程序会进入这里。")}</div></aside></div>`;
+    const list = $(".soft-list", root);
+    list.innerHTML = ready.map((s) => {
+      const p = byName.get(String(s.program).toLowerCase()) || { name: s.program, version: s.local_version, publisher: s.repo, traced: true, id: s.id };
+      return rowSoft(p, false, s.latest_version);
+    }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。");
+  }
+
+  async function renderUninstall() {
+    const root = $(".page-inner");
+    const r = resultError(await invoke("list_programs"), "程序清单读取失败");
+    const progs = r.items || [];
+    const nav = $(".n-uninstall .nav-count"); if (nav) nav.textContent = progs.length;
+    setTopMeta(`共 ${progs.length} 个程序可查看`);
+    root.innerHTML = pageHeader("卸载与残留", "卸载与残留", "列出本机实际登记的程序。卸载会调用它自己的卸载程序；没有登记卸载命令的条目不会在这里假装能一键卸载。")
+      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>本机程序 <strong>${progs.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
+    const list = $(".soft-list", root);
+    list.innerHTML = progs.map((p, i) => rowSoft(p, i === 0, null)).join("") || emptyHtml("没有可列出的程序", "注册表和安装登记里暂时没有程序。");
+  }
+
+  async function renderInstall() {
+    const root = $(".page-inner");
+    const r = resultError(await invoke("index_repo"), "安装包仓库读取失败");
+    const items = r.items || [];
+    for (const sel of [".n-install .nav-count", ".n-installers .nav-count"]) { const e = $(sel); if (e) e.textContent = items.length; }
+    setTopMeta(`仓库里有 ${items.length} 个安装包`);
+    root.innerHTML = pageHeader("安装中心", "安装中心", "这里只显示扫描到的本地安装包，不会把还没有下载到仓库的程序列成可安装。")
+      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>仓库就绪 <strong>${items.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
+    const list = $(".soft-list", root);
+    list.innerHTML = items.map((it) => `<article class="soft"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">${esc(it.program)}</span><span class="tag tag-ok">本地仓库</span></div><div class="soft-sub"><span class="mono">${esc(it.file)}</span><span class="dot"></span><span>${human(it.size)}</span></div></div><div class="soft-side"><span class="version-chip">${esc(it.version || "未识别版本")}</span></div></article>`).join("") || emptyHtml("仓库还是空的", "下载或放入安装包后，这里会列出真实文件。");
+  }
+
+  async function renderInstallers() {
+    const root = $(".page-inner");
+    const r = resultError(await invoke("index_repo"), "安装包仓库读取失败");
+    const items = r.items || [];
+    const nav = $(".n-installers .nav-count"); if (nav) nav.textContent = items.length;
+    setTopMeta(`仓库里有 ${items.length} 个安装包`);
+    root.innerHTML = pageHeader("本地仓库", "安装包仓库", "安装包实际存放在这里。每一行对应磁盘上的一个文件，版本只从文件名里能确认的部分提取。")
+      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>安装包 <strong>${items.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
+    const list = $(".soft-list", root);
+    list.innerHTML = items.map((it) => `<article class="soft"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">${esc(it.program)}</span><span class="tag tag-ok">本地仓库</span></div><div class="soft-sub"><span class="mono">${esc(it.file)}</span><span class="dot"></span><span>${human(it.size)}</span></div></div><div class="soft-side"><span class="version-chip">${esc(it.version || "未识别版本")}</span></div></article>`).join("") || emptyHtml("仓库还是空的", "这个目录里目前没有安装包文件。");
+  }
+
+  async function renderCapture() {
+    const root = $(".page-inner");
+    root.innerHTML = pageHeader("安装前后", "捕获安装", "这里显示一次实际快照预览读到的文件、注册表键和服务数量。") + '<div class="stats"><div class="stat"><div class="stat-label">文件</div><div class="stat-value">…</div><div class="stat-foot">正在读取真实快照</div></div></div>';
+    const r = resultError(await invoke("capture_preview"), "快照读取失败");
+    setTopMeta(`快照可读 ${r.files} 个文件 · ${r.keys} 个注册表键 · ${r.services} 个服务`);
+    root.innerHTML = pageHeader("安装前后", "捕获安装", "下面的数字来自刚刚实际拍到的快照预览，不是示例会话。")
+      + `<div class="stats">${statCard("文件", r.files, "本次快照实际读到的文件", true)}${statCard("注册表键", r.keys, "本次快照实际读到的键")}${statCard("服务", r.services, "本次快照实际读到的服务")}</div><div class="callout mt-2"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><div>当前版本只提供快照预览，完整的录制会话与回滚流程尚未接入，因此这里不显示示例会话或未实现的操作。</div></div>`;
+  }
+
+  function renderUnavailable(eyebrow, title, lede, reason) {
+    const root = $(".page-inner");
+    root.innerHTML = pageHeader(eyebrow, title, lede) + `<div class="state-card" style="margin-top:20px"><div class="state-glyph"><svg class="icon"><use href="icons.svg#ic-info"></use></svg></div><h3>这一页还没有接入真实数据</h3><p>${esc(reason)}</p></div>`;
+  }
+  async function renderDrivers() {
+    setTopMeta("驱动与固件尚未接入");
+    renderUnavailable("驱动与固件", "驱动与固件", "这里不会显示设计稿里的示例硬件。", "当前后端还没有读取驱动和固件信息的接口。接入真实读取后才会显示本机设备。");
+  }
+  async function renderMigrate() {
+    setTopMeta("无损迁移尚未接入完整流程");
+    renderUnavailable("无损迁移", "无损迁移", "这里不会显示示例迁移对象或模拟结果。", "当前版本只有迁移评估命令，还没有完整的候选列表、执行记录与回滚界面，因此暂不提供操作入口。");
+  }
+
   /* ── 启动 ─────────────────────────────────────── */
   (async function boot() {
     // 标题栏和窗口按钮先接上，不等程序清单（清单要花一两秒）
     wireChrome();
     markAdmin();
     try {
-      // 这几屏只取自己需要的数据，不再等整套程序清单、仓库哈希和更新源。
-      const direct = { sources: pageSources, discover: pageDiscover, history: pageHistory, activity: pageActivity, settings: pageSettings };
-      if (direct[page]) { await direct[page](); return; }
-      const state = await invoke("app_state");
-      if (!state || !state.ok) return;
-      setNavCounts(state);
-      const map = {
-        all: pageAll, updates: pageUpdates, uninstall: pageUninstall,
-        installers: pageInstallers, migrate: pageMigrate, install: pageInstall, capture: pageCapture,
+      // 每页只取自己需要的真实数据；首次完整渲染后才揭开加载壳，样例永远不是可见回退。
+      const routes = {
+        all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,
+        installers: renderInstallers, capture: renderCapture, migrate: renderMigrate, drivers: renderDrivers,
+        sources: pageSources, discover: pageDiscover, history: pageHistory, activity: pageActivity, settings: pageSettings,
       };
-      if (map[page]) await map[page](state);
-      // 顶部刷新按钮
-      $$(".icon-btn").forEach((b) => {
-        if ((b.getAttribute("title") || "").includes("刷新")) b.onclick = () => location.reload();
-      });
+      if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
+      await routes[page]();
+      ready();
     } catch (e) {
       console.warn("StackDeck runtime:", e);
+      bootError(e);
     }
   })();
 })();

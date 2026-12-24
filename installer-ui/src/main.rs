@@ -15,6 +15,7 @@ use tauri::{AppHandle, Manager};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_TARGET: &str = r"D:\QIAN\StackDeck";
 const PAYLOAD: &[u8] = include_bytes!("../assets/payload.exe");
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static BUSY: AtomicBool = AtomicBool::new(false);
 static PROGRESS: Mutex<Option<ProgressView>> = Mutex::new(None);
 
@@ -39,7 +40,7 @@ fn parts(v: &str) -> (u64, u64, u64) {
 }
 
 fn running() -> bool {
-    Command::new("tasklist").args(["/FI", "IMAGENAME eq StackDeck.exe", "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("stackdeck.exe")).unwrap_or(false)
+    Command::new("tasklist").creation_flags(CREATE_NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).args(["/FI", "IMAGENAME eq StackDeck.exe", "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("stackdeck.exe")).unwrap_or(false)
 }
 
 #[tauri::command]
@@ -90,7 +91,7 @@ fn run_engine(app: &AppHandle, target: &str) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建临时安装目录：{e}"))?;
     let exe = dir.join(format!("StackDeck-{VERSION}-engine.exe"));
     fs::write(&exe, PAYLOAD).map_err(|e| format!("无法准备安装引擎：{e}"))?;
-    let _ = Command::new("taskkill").args(["/IM", "StackDeck.exe", "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new("taskkill").creation_flags(CREATE_NO_WINDOW).args(["/IM", "StackDeck.exe", "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     set_progress(12, "replace", "正在写入程序文件", "正在安装 StackDeck 的程序与界面资源。", "running", "");
     let mut child = Command::new(&exe)
         .arg("/S").arg("/NS").arg(format!("/D={target}"))

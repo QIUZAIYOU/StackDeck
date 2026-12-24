@@ -47,7 +47,8 @@ pub fn run_official(p: &Program, silent: bool) -> (Option<i32>, String) {
         return (None, "没有登记卸载程序".into());
     }
     let (exe, args) = split_command(&cmd);
-    let mut c = std::process::Command::new(&exe);
+    // 静默卸载不能额外弹一个控制台；用户主动打开交互式卸载界面时保留它自己的窗口。
+    let mut c = if silent { util::quiet_command(&exe) } else { std::process::Command::new(&exe) };
     for a in args { c.arg(a); }
     match c.output() {
         Ok(o) => {

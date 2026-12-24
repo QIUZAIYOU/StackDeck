@@ -393,7 +393,7 @@ pub fn execute(a: &Assessment, start_probe: bool) -> MigrateResult {
     // 3) 试启动（可关）
     if start_probe {
         if let Some(exe) = exe_of_for(&dst) {
-            let out = std::process::Command::new(&exe).arg("--version").output();
+            let out = util::quiet_command(&exe).arg("--version").output();
             let ok = out.map(|o| o.status.success()).unwrap_or(false);
             if !ok {
                 res.log.push("试启动失败，正在回滚".into());

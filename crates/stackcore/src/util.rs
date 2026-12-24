@@ -24,6 +24,21 @@ pub fn quiet_powershell(script: &str) -> std::process::Command {
     c
 }
 
+/// 用系统 shell 打开固定网页。ShellExecuteW 直接调默认浏览器，不经过 cmd 或 PowerShell。
+#[cfg(windows)]
+pub fn open_url(url: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let op: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().chain(Some(0)).collect();
+    let target: Vec<u16> = std::ffi::OsStr::new(url).encode_wide().chain(Some(0)).collect();
+    let result = unsafe { ShellExecuteW(null_mut(), op.as_ptr(), target.as_ptr(), null(), null(), 1) };
+    result as isize > 32
+}
+
+#[cfg(not(windows))]
+pub fn open_url(_url: &str) -> bool { false }
+
 pub fn human_size(bytes: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut n = bytes as f64;

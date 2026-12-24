@@ -57,20 +57,23 @@ fn reset_data_dir() -> Value {
 }
 
 #[tauri::command]
-fn list_programs() -> Value {
-    match inventory::list_programs() {
-        Ok(mut v) => {
-            let procs = inventory::running_processes();
-            for p in v.iter_mut() {
-                p.running = procs.iter().any(|n| {
-                    let s = n.to_lowercase();
-                    !s.is_empty() && p.uninstall_string.to_lowercase().contains(&s.replace(".exe", ""))
-                });
+async fn list_programs() -> Value {
+    let joined = tokio::task::spawn_blocking(|| {
+        match inventory::list_programs() {
+            Ok(mut v) => {
+                let procs = inventory::running_processes();
+                for p in v.iter_mut() {
+                    p.running = procs.iter().any(|n| {
+                        let s = n.to_lowercase();
+                        !s.is_empty() && p.uninstall_string.to_lowercase().contains(&s.replace(".exe", ""))
+                    });
+                }
+                json!({"ok": true, "items": v})
             }
-            json!({"ok": true, "items": v})
+            Err(e) => json!({"ok": false, "error": e}),
         }
-        Err(e) => json!({"ok": false, "error": e}),
-    }
+    }).await;
+    joined.unwrap_or_else(|e| json!({"ok": false, "error": format!("程序清单读取任务失败: {e}")}))
 }
 
 #[tauri::command]
@@ -232,9 +235,11 @@ fn add_source(repo: String, program: String, local_version: String) -> Value {
 }
 
 #[tauri::command]
-fn capture_preview() -> Value {
-    let s = stackcore::snapshot::capture(3);
-    json!({"ok": true, "files": s.files.len(), "keys": s.keys.len(), "services": s.services.len()})
+async fn capture_preview() -> Value {
+    match tokio::task::spawn_blocking(|| stackcore::snapshot::capture(3)).await {
+        Ok(s) => json!({"ok": true, "files": s.files.len(), "keys": s.keys.len(), "services": s.services.len()}),
+        Err(e) => json!({"ok": false, "error": format!("快照任务失败: {e}")}),
+    }
 }
 
 #[tauri::command]
@@ -251,8 +256,11 @@ fn list_traces() -> Value {
 }
 
 #[tauri::command]
-fn index_repo() -> Value {
-    json!({"ok": true, "items": store::index_repo()})
+async fn index_repo() -> Value {
+    match tokio::task::spawn_blocking(store::index_repo).await {
+        Ok(items) => json!({"ok": true, "items": items}),
+        Err(e) => json!({"ok": false, "error": format!("仓库索引任务失败: {e}")}),
+    }
 }
 
 #[tauri::command]
@@ -290,7 +298,7 @@ fn open_project_link(kind: String) -> Value {
         "issues" => "https://github.com/QIUZAIYOU/StackDeck/issues",
         _ => return json!({"ok": false, "error": "未知链接"}),
     };
-    let ok = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn().is_ok();
+    let ok = stackcore::util::open_url(url);
     json!({"ok": ok})
 }
 
