@@ -526,7 +526,7 @@
       $$(".setting-row", card).forEach((row) => {
         const keep = row.querySelector("#data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
         const ctl = $(".setting-ctl", row);
-        if (!keep && ctl && $(".switch, select, input, button", ctl)) ctl.innerHTML = '<span class="tag tag-muted">尚未接入</span>';
+        if (!keep && ctl && $(".switch, select, input, button", ctl)) row.style.display = "none";
       });
     });
     const nav = $(".side-nav");
@@ -711,57 +711,145 @@
     const r = resultError(await invoke("list_programs"), "程序清单读取失败");
     const progs = r.items || [];
     const nav = $(".n-uninstall .nav-count"); if (nav) nav.textContent = progs.length;
-    setTopMeta(`共 ${progs.length} 个程序可查看`);
-    root.innerHTML = pageHeader("卸载与残留", "卸载与残留", "列出本机实际登记的程序。卸载会调用它自己的卸载程序；没有登记卸载命令的条目不会在这里假装能一键卸载。")
-      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>本机程序 <strong>${progs.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
-    const list = $(".soft-list", root);
-    list.innerHTML = progs.map((p, i) => rowSoft(p, i === 0, null)).join("") || emptyHtml("没有可列出的程序", "注册表和安装登记里暂时没有程序。");
+    setTopMeta("共 " + progs.length + " 个程序");
+    root.innerHTML = pageHeader("卸载与残留", "卸载与残留", "调用程序自己登记的卸载器，退出后立即按追踪记录、登记路径和规则扫描残留。文件进入隔离区，可从历史恢复；注册表删除只勾选有依据的项。")
+      + '<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>本机程序 <strong>' + progs.length + '</strong> 个</span><span class="small muted">全部列出</span></div><div id="un-body" class="panel-body" style="max-height:none"></div></div><div id="un-residuals" class="mt-2"></div>';
+    const body = $("#un-body"); const resWrap = $("#un-residuals");
+    const paint = () => {
+      body.innerHTML = progs.map((p) => {
+        const has = !!(p.uninstall_string || "").trim();
+        return '<div class="detect-row"><span class="detect-ico"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span></div><div class="detect-path">' + esc(p.publisher || "未登记发布者") + ' · ' + esc(p.install_location || "无安装目录") + '</div></div><div class="detect-side"><button class="btn btn-sm" data-un-scan="' + esc(p.id) + '" type="button">扫描残留</button>' + (has || p.provenance === "store" ? '<button class="btn btn-sm btn-danger" data-un-run="' + esc(p.id) + '" type="button">卸载</button>' : '<span class="small muted">没有登记卸载器</span>') + '</div></div>';
+      }).join("") || emptyHtml("没有可列出的程序", "注册表和安装登记里暂时没有程序。");
+      $$("[data-un-run]", body).forEach((b) => { b.onclick = async () => {
+        const p = progs.find((x) => x.id === b.dataset.unRun); if (!p || !confirm("卸载 " + p.name + "？\n会先关闭占用该目录的进程并调用程序登记的卸载器，是否成功以退出码和实际残留为准。")) return;
+        b.disabled = true; toast("正在卸载 " + p.name + "…");
+        try { const rr = await invoke("run_uninstall", { programId: p.id, silent: true }); const ok = rr.ok && (rr.code === 0 || rr.code === 3010 || rr.code === 1641); toast(ok ? "卸载程序已退出，正在扫描残留" : ("卸载返回 " + (rr.code == null ? "失败" : rr.code)), !ok); await scan(p.id); }
+        catch (e) { toast(String(e), true); } finally { b.disabled = false; }
+      }; });
+      $$("[data-un-scan]", body).forEach((b) => { b.onclick = () => { const p = progs.find((x) => x.id === b.dataset.unScan); if (p) scan(p.id); }; });
+    };
+    const scan = async (id) => {
+      const p = progs.find((x) => x.id === id); resWrap.innerHTML = loadingText("正在扫描 " + (p ? p.name : "") + " 的残留…");
+      try {
+        const rr = await invoke("scan_residuals", { programId: id }); if (!rr.ok) throw new Error(rr.error || "扫描失败"); const items = rr.items || [];
+        resWrap.innerHTML = '<div class="panel"><div class="list-toolbar"><span>' + esc(p ? p.name : "") + ' · 残留 <strong>' + items.length + '</strong> 项</span><span class="small muted">规则推测项默认不勾</span></div><div class="panel-body" style="max-height:420px">' + (items.map((x) => {
+          const conf = x.confidence === "traced" ? "追踪记录" : x.confidence === "derived" ? "登记路径" : "规则推测"; const can = x.kind === "file" || x.kind === "dir";
+          return '<label class="checkline" style="display:flex;padding:8px 12px"><input type="checkbox" data-res="' + esc(x.id) + '" ' + (x.checked && x.confidence !== "guessed" && can ? "checked" : "") + ' ' + (!can ? "disabled" : "") + '><span style="flex:1"><strong>' + esc(conf) + '</strong> · ' + esc(x.kind) + ' · ' + esc(x.reason) + '<span class="mono" style="display:block;overflow-wrap:anywhere">' + esc(x.path) + '</span></span><span class="mono small">' + human(x.size) + '</span></label>';
+        }).join("") || '<p class="small muted" style="padding:14px">没有发现这个程序的残留文件或登记项。</p>') + '</div>' + (items.some((x) => x.kind === "file" || x.kind === "dir") ? '<div class="panel-foot"><span class="small muted">文件会移入隔离区，注册表与服务项保留人工核对</span><button class="btn btn-sm btn-danger" id="res-clean" type="button">清理选中的文件残留</button></div>' : "") + '</div>';
+        const clean = $("#res-clean");
+        if (clean) clean.onclick = async () => { const ids = $$("[data-res]:checked", resWrap).map((x) => x.dataset.res); if (!ids.length) return toast("没有选中可清理的残留", true); if (!confirm("把选中的文件/目录移入隔离区？历史里会保留恢复记录。")) return; clean.disabled = true; try { const out = await invoke("cleanup_residuals", { programId: id, ids }); toast(out.ok ? "已隔离 " + out.cleaned.length + " 项" : (out.error || "清理失败"), !out.ok); if (out.ok) await scan(id); } finally { clean.disabled = false; } };
+      } catch (e) { resWrap.innerHTML = emptyHtml("残留扫描失败", String(e)); }
+    };
+    paint();
   }
 
-  async function renderInstall() {
+  async function renderRepoPage(center) {
     const root = $(".page-inner");
-    const r = resultError(await invoke("index_repo"), "安装包仓库读取失败");
-    const items = r.items || [];
-    for (const sel of [".n-install .nav-count", ".n-installers .nav-count"]) { const e = $(sel); if (e) e.textContent = items.length; }
-    setTopMeta(`仓库里有 ${items.length} 个安装包`);
-    root.innerHTML = pageHeader("安装中心", "安装中心", "这里只显示扫描到的本地安装包，不会把还没有下载到仓库的程序列成可安装。")
-      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>仓库就绪 <strong>${items.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
-    const list = $(".soft-list", root);
-    list.innerHTML = items.map((it) => `<article class="soft"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">${esc(it.program)}</span><span class="tag tag-ok">本地仓库</span></div><div class="soft-sub"><span class="mono">${esc(it.file)}</span><span class="dot"></span><span>${human(it.size)}</span></div></div><div class="soft-side"><span class="version-chip">${esc(it.version || "未识别版本")}</span></div></article>`).join("") || emptyHtml("仓库还是空的", "下载或放入安装包后，这里会列出真实文件。");
+    const title = center ? "安装中心" : "安装包仓库";
+    const lede = center ? "从本地仓库里实际存在的安装包开始带追踪安装：先拍快照，再运行安装器，退出后比对并留下记录。" : "导入、校验和管理磁盘上真实的安装包。每次校验重新计算哈希并验证 Authenticode 签名；清理只移出超出保留数量的旧包。";
+    root.innerHTML = pageHeader(center ? "装进来" : "来源与还原", title, lede) + '<div class="inline mt-2"><button id="repo-import" class="btn btn-sm btn-signal" type="button">导入安装包</button><button id="repo-verify" class="btn btn-sm" type="button">校验全部</button><button id="repo-prune" class="btn btn-sm" type="button">清理旧版本</button></div><div id="repo-body" class="mt-2"></div>';
+    const body = $("#repo-body"); let sigs = {};
+    const paint = async () => {
+      try {
+        const r = resultError(await invoke("index_repo"), "仓库读取失败"); const items = r.items || [];
+        for (const sel of [".n-install .nav-count", ".n-installers .nav-count"]) { const e = $(sel); if (e) e.textContent = items.length; }
+        setTopMeta("仓库里有 " + items.length + " 个安装包"); window.__sdRepo = items;
+        body.innerHTML = items.length ? '<div class="panel"><div class="list-toolbar"><span>全部安装包 <strong>' + items.length + '</strong> 个</span><span class="small muted">哈希来自本次索引</span></div><div class="panel-body soft-list" style="max-height:none">' + items.map((it) => {
+          const sig = sigs[it.file]; const sigText = sig ? (sig.signed ? "签名有效" : "签名 " + esc(sig.signature_status)) : "尚未校验签名"; const sigCls = sig ? (sig.signed ? "tag-ok" : "tag-warn") : "";
+          return '<article class="soft"><span class="soft-icon"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(it.program) + '</span><span class="tag ' + sigCls + '">' + esc(sigText) + '</span></div><div class="soft-sub"><span class="mono">' + esc(it.file) + '</span><span class="dot"></span><span>' + human(it.size) + '</span><span class="dot"></span><span>版本 ' + esc(it.version || "未识别") + '</span></div><div class="small muted mono" style="margin-top:4px;overflow-wrap:anywhere">SHA-256 ' + esc(it.sha256) + '</div>' + (sig && sig.signature_detail ? '<div class="small muted" style="overflow-wrap:anywhere">' + esc(sig.signature_detail) + '</div>' : "") + '</div><div class="soft-side"><button class="btn btn-sm ' + (center ? "btn-signal" : "") + '" data-reinstall="' + esc(it.file) + '" type="button">' + (center ? "带追踪安装" : "用它重装") + '</button></div></article>';
+        }).join("") + '</div></div>' : emptyHtml("仓库还是空的", "点「导入安装包」把真实存在的安装文件复制进仓库。");
+        $$("[data-reinstall]", body).forEach((b) => { b.onclick = async () => {
+          const info = await invoke("app_info"); const path = (info.repo_dir || "").replace(/[\\/]+$/, "") + "\\" + b.dataset.reinstall;
+          if (!confirm("运行 " + b.dataset.reinstall + " 并捕获安装前后变化？")) return; b.disabled = true; toast("正在录制安装，请在安装器里完成操作…");
+          try { const rr = await invoke("capture_install", { installer: path }); toast(rr && rr.id ? "安装完成，追踪已保存" : ((rr && rr.error) || "未完成"), !(rr && rr.id)); if (rr && rr.id) await paint(); } finally { b.disabled = false; }
+        }; });
+      } catch (e) { body.innerHTML = emptyHtml("仓库读取失败", String(e)); }
+    };
+    $("#repo-import").onclick = async () => { const path = prompt("输入要导入的安装包完整路径："); if (!path) return; try { const r = await invoke("import_repo", { path }); toast(r.ok ? "已导入 " + r.item.file : (r.error || "导入失败"), !r.ok); if (r.ok) await paint(); } catch (e) { toast(String(e), true); } };
+    $("#repo-verify").onclick = async () => { const b = $("#repo-verify"); b.disabled = true; b.textContent = "校验中…"; try { const r = await invoke("verify_repo"); if (!r.ok) throw new Error(r.error || "校验失败"); sigs = {}; for (const it of r.items || []) sigs[it.file] = it; toast("已校验 " + r.items.length + " 个安装包"); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = "校验全部"; } };
+    $("#repo-prune").onclick = async () => { const keepText = prompt("每个程序保留最近几个版本？当前正在安装的版本会保留。", "3"); if (!keepText) return; const keep = Number(keepText); if (!Number.isInteger(keep) || keep < 1 || keep > 20) return toast("保留数量应为 1 到 20 的整数", true); if (!confirm("将清理超出保留数量的旧安装包，确定继续？")) return; try { const r = await invoke("prune_repo", { keep }); toast(r.ok ? "移出 " + r.removed.length + " 个旧版本，保留 " + r.retained.length + " 个" : (r.error || "清理失败"), !r.ok); if (r.ok) await paint(); } catch (e) { toast(String(e), true); } };
+    await paint();
   }
+  async function renderInstall() { await renderRepoPage(true); }
+  async function renderInstallers() { await renderRepoPage(false); }
 
-  async function renderInstallers() {
-    const root = $(".page-inner");
-    const r = resultError(await invoke("index_repo"), "安装包仓库读取失败");
-    const items = r.items || [];
-    const nav = $(".n-installers .nav-count"); if (nav) nav.textContent = items.length;
-    setTopMeta(`仓库里有 ${items.length} 个安装包`);
-    root.innerHTML = pageHeader("本地仓库", "安装包仓库", "安装包实际存放在这里。每一行对应磁盘上的一个文件，版本只从文件名里能确认的部分提取。")
-      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>安装包 <strong>${items.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list" style="max-height:none"></div></div>`;
-    const list = $(".soft-list", root);
-    list.innerHTML = items.map((it) => `<article class="soft"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">${esc(it.program)}</span><span class="tag tag-ok">本地仓库</span></div><div class="soft-sub"><span class="mono">${esc(it.file)}</span><span class="dot"></span><span>${human(it.size)}</span></div></div><div class="soft-side"><span class="version-chip">${esc(it.version || "未识别版本")}</span></div></article>`).join("") || emptyHtml("仓库还是空的", "这个目录里目前没有安装包文件。");
-  }
 
   async function renderCapture() {
     const root = $(".page-inner");
-    root.innerHTML = pageHeader("安装前后", "捕获安装", "这里显示一次实际快照预览读到的文件、注册表键和服务数量。") + '<div class="stats"><div class="stat"><div class="stat-label">文件</div><div class="stat-value">…</div><div class="stat-foot">正在读取真实快照</div></div></div>';
-    const r = resultError(await invoke("capture_preview"), "快照读取失败");
-    setTopMeta(`快照可读 ${r.files} 个文件 · ${r.keys} 个注册表键 · ${r.services} 个服务`);
-    root.innerHTML = pageHeader("安装前后", "捕获安装", "下面的数字来自刚刚实际拍到的快照预览，不是示例会话。")
-      + `<div class="stats">${statCard("文件", r.files, "本次快照实际读到的文件", true)}${statCard("注册表键", r.keys, "本次快照实际读到的键")}${statCard("服务", r.services, "本次快照实际读到的服务")}</div><div class="callout mt-2"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><div>当前版本只提供快照预览，完整的录制会话与回滚流程尚未接入，因此这里不显示示例会话或未实现的操作。</div></div>`;
+    root.innerHTML = pageHeader("安装追踪", "捕获安装", "路线 A：先拍程序目录与卸载登记的快照，再运行你选的安装程序，退出后重新拍快照并逐项比对。安装器自建又自删的临时对象看不见，其余真实新增、改写和删除都会写入追踪记录。")
+      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><input id="cap-path" class="input code-field" style="flex:1" placeholder="安装包完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="panel-body"></div></div><div class="panel mt-2"><div class="list-toolbar"><span>追踪记录 <strong id="cap-count">0</strong> 条</span><span class="small muted">保存在本机 traces 目录</span></div><div id="cap-list" class="panel-body" style="max-height:none"></div></div>`;
+    const traces = async () => {
+      const wrap = $("#cap-list"); const st = $("#cap-status");
+      try {
+        const r = await invoke("list_traces"); const items = (r && r.items) || []; $("#cap-count").textContent = items.length; setTopMeta(`${items.length} 条安装追踪记录`);
+        wrap.innerHTML = items.map((t) => `<div class="soft"><span class="soft-icon"><svg class="icon"><use href="icons.svg#ic-activity"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">${esc(t.installer.split(/[\\/]/).pop())}</span><span class="tag tag-ok">${t.events.length} 条变化</span></div><div class="soft-sub"><span>${timeText(t.created)}</span><span class="dot"></span><span>${human(Math.abs(t.net_bytes))} 净变化</span><span class="dot"></span><span>${esc(t.note || "")}</span></div></div><div class="soft-side"><button class="btn btn-sm" data-trace="${esc(t.id)}" type="button">查看清单</button></div></div>`).join("") || emptyHtml("还没有追踪记录", "录制一次安装后，新增、改写和删除的文件与注册表会出现在这里。");
+        $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr.ok) return toast(rr.error || "读取失败", true); st.innerHTML = `<div class="small muted" style="padding:10px">追踪 ${esc(rr.trace.id)} · ${rr.trace.events.length} 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;padding:0 12px 14px;font-size:12px">${esc(JSON.stringify(rr.trace.events, null, 2))}</pre>`; st.scrollIntoView({ behavior: "smooth", block: "nearest" }); }; });
+      } catch (e) { wrap.innerHTML = emptyHtml("追踪记录读取失败", String(e)); }
+    };
+    $("#cap-go").onclick = async () => {
+      const path = $("#cap-path").value.trim(); const st = $("#cap-status"); const go = $("#cap-go");
+      if (!path) return toast("先填写安装程序路径", true);
+      if (!confirm("将运行所选安装程序。安装前后的全盘约定目录和注册表快照会用于比对，过程可能需要一段时间。继续吗？")) return;
+      go.disabled = true; st.innerHTML = loadingText("正在拍安装前快照，然后会启动安装程序。请在安装界面完成操作；安装器退出后会自动比对。");
+      try { const r = await invoke("capture_install", { installer: path }); if (!r || r.ok === false && r.error) throw new Error(r.error || "捕获失败"); st.innerHTML = emptyHtml("捕获完成", `${r.events.length} 条变化 · 安装包 SHA-256 已记录 · ${r.note || ""}`); toast("追踪记录已保存"); await traces(); }
+      catch (e) { st.innerHTML = emptyHtml("捕获没有完成", String(e)); toast("捕获没有完成", true); } finally { go.disabled = false; }
+    };
+    await traces();
   }
 
-  function renderUnavailable(eyebrow, title, lede, reason) {
-    const root = $(".page-inner");
-    root.innerHTML = pageHeader(eyebrow, title, lede) + `<div class="state-card" style="margin-top:20px"><div class="state-glyph"><svg class="icon"><use href="icons.svg#ic-info"></use></svg></div><h3>这一页还没有接入真实数据</h3><p>${esc(reason)}</p></div>`;
-  }
   async function renderDrivers() {
-    setTopMeta("驱动与固件尚未接入");
-    renderUnavailable("驱动与固件", "驱动与固件", "这里不会显示设计稿里的示例硬件。", "当前后端还没有读取驱动和固件信息的接口。接入真实读取后才会显示本机设备。");
+    const root = $(".page-inner");
+    root.innerHTML = pageHeader("驱动与固件", "驱动与固件", "读取 Windows 当前实际登记的 PnP 驱动、签名状态和有问题的设备。驱动更新由 Windows Update 管理，避免用不明来源的内核文件替换系统驱动。")
+      + '<div class="inline mt-2"><button class="btn btn-sm btn-signal" id="drv-scan" type="button">重新扫描</button><button class="btn btn-sm" id="drv-rp" type="button">创建系统还原点</button><button class="btn btn-sm" id="drv-update" type="button">打开 Windows 更新</button></div><div id="drv-body" class="mt-2"></div>';
+    const body = $("#drv-body");
+    const load = async () => {
+      body.innerHTML = loadingText("正在读取设备与驱动签名…");
+      $("#drv-scan").disabled = true;
+      try {
+        const r = await invoke("scan_drivers");
+        if (!r || !r.ok) throw new Error((r && r.error) || "驱动扫描失败");
+        const data = r.data || {}; const drivers = data.drivers || []; const problems = data.problems || [];
+        const unsigned = drivers.filter((d) => !d.signed).length;
+        setTopMeta(`${drivers.length} 个驱动 · ${problems.length} 个设备需要处理`);
+        body.innerHTML = `<div class="stats">${statCard("已登记驱动", drivers.length, "Windows PnP 驱动")}${statCard("签名未通过", unsigned, "没有有效 Authenticode 签名", unsigned > 0)}${statCard("问题设备", problems.length, "设备状态不是 OK", problems.length > 0)}</div>`
+          + (problems.length ? `<div class="callout mt-2"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg><div><strong>需要处理的设备：</strong>${problems.map((p) => esc(p.name || p.instance) + "（" + esc(p.status) + "）").join("、")}</div></div>` : "")
+          + `<div class="panel mt-2"><div class="list-toolbar"><span>驱动清单 <strong>${drivers.length}</strong> 条</span><span class="small muted">全部列出</span></div><div class="panel-body" style="max-height:none"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr><th style="text-align:left;padding:8px">设备 / 驱动</th><th style="text-align:left">厂商</th><th style="text-align:left">版本</th><th style="text-align:left">签名</th><th style="text-align:left">INF</th></tr></thead><tbody>${drivers.map((d) => `<tr style="border-top:1px solid var(--line)"><td style="padding:8px">${esc(d.name || "未命名设备")}<div class="small muted">${esc(d.class || "")}</div></td><td>${esc(d.provider || "未登记")}</td><td class="mono">${esc(d.version || "—")}</td><td><span class="tag ${d.signed ? "tag-ok" : "tag-warn"}">${d.signed ? "有效" : "未通过"}</span></td><td class="mono">${esc(d.inf || "—")}</td></tr>`).join("")}</tbody></table></div></div>`;
+      } catch (e) { body.innerHTML = emptyHtml("驱动读取失败", String(e)); } finally { const b = $("#drv-scan"); if (b) b.disabled = false; }
+    };
+    $("#drv-scan").onclick = load;
+    $("#drv-rp").onclick = async () => { const b = $("#drv-rp"); b.disabled = true; try { const r = await invoke("create_restore_point", { description: "StackDeck 驱动操作前备份" }); toast(r.ok ? r.message : (r.error || "还原点创建失败"), !r.ok); } finally { b.disabled = false; } };
+    $("#drv-update").onclick = async () => { const r = await invoke("open_system_page", { kind: "windows_update" }); if (!r || !r.ok) toast("系统没有打开 Windows 更新", true); };
+    await load();
   }
+
   async function renderMigrate() {
-    setTopMeta("无损迁移尚未接入完整流程");
-    renderUnavailable("无损迁移", "无损迁移", "这里不会显示示例迁移对象或模拟结果。", "当前版本只有迁移评估命令，还没有完整的候选列表、执行记录与回滚界面，因此暂不提供操作入口。");
+    const root = $(".page-inner");
+    root.innerHTML = pageHeader("无损迁移", "无损迁移", "选择已安装程序，先评估服务、驱动、MSI、运行状态和目标盘空间。只有评估没有阻断项的程序才能开始迁移，过程写入历史。")
+      + `<div class="panel" style="margin-top:14px"><div class="list-toolbar"><label for="mig-target" class="small">目标根目录</label><input id="mig-target" class="input code-field" style="flex:1;max-width:420px" value="D:\\StackDeckMoved" spellcheck="false"><button id="mig-scan" class="btn btn-sm" type="button">读取候选程序</button></div><div id="mig-body" class="panel-body" style="max-height:none"></div></div>`;
+    const body = $("#mig-body");
+    const load = async () => {
+      body.innerHTML = loadingText("正在读取已安装程序…");
+      try {
+        const r = resultError(await invoke("list_programs"), "程序读取失败");
+        const progs = (r.items || []).filter((p) => p.install_location);
+        setTopMeta(`${progs.length} 个带安装目录的程序可评估`);
+        body.innerHTML = progs.map((p) => `<div class="detect-row" data-mig-row="${esc(p.id)}"><span class="detect-ico"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">${esc(p.name)} <span class="mono small">${esc(p.version || "")}</span></div><div class="detect-path">${esc(p.install_location)}</div><div class="small muted" data-mig-result></div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="${esc(p.name)}" type="button">评估</button><button class="btn btn-sm btn-signal" data-mig-run="${esc(p.name)}" type="button" disabled>迁移</button></div></div>`).join("") || emptyHtml("没有可评估的程序", "本机程序没有登记可用的安装目录。");
+        $$("[data-mig-assess]", body).forEach((b) => { b.onclick = async () => {
+          const row = b.closest("[data-mig-row]"); const out = $("[data-mig-result]", row); const run = $("[data-mig-run]", row);
+          b.disabled = true; out.textContent = "正在评估…";
+          const targetRoot = $("#mig-target").value.trim().replace(/[\\/]+$/, "") + "\\" + b.dataset.migAssess.replace(/[<>:"/\\|?*]/g, "_");
+          try { const r = await invoke("assess_migration", { program: b.dataset.migAssess, target: targetRoot }); const a = r.assessment; if (!r.ok) { out.textContent = r.error || "评估失败"; return; } const blocked = a.blockers || []; out.textContent = (blocked.length ? "不能迁移：" + blocked.join("；") : "可以迁移") + (a.reasons && a.reasons.length ? " · " + a.reasons.join("；") : "") + (a.needs_restart ? " · 需要重启" : ""); run.disabled = blocked.length > 0; run.dataset.target = targetRoot; }
+          catch (e) { out.textContent = String(e); } finally { b.disabled = false; }
+        }; });
+        $$("[data-mig-run]", body).forEach((b) => { b.onclick = async () => {
+          const name = b.dataset.migRun; const target = b.dataset.target; if (!target || !confirm(`把 ${name} 迁移到 ${target}？\n程序会先停止相关进程，修改引用并试启动；失败时按记录回滚。`)) return;
+          b.disabled = true; const out = $("[data-mig-result]", b.closest("[data-mig-row]")); out.textContent = "正在迁移，请保持程序运行…";
+          try { const r = await invoke("run_migration", { program: name, target, probe: true }); out.textContent = r.ok ? "迁移完成，记录已写入历史" : (r.error || (r.result && r.result.error) || "迁移失败"); toast(r.ok ? "迁移完成" : "迁移未完成", !r.ok); }
+          catch (e) { out.textContent = String(e); } finally { b.disabled = false; }
+        }; });
+      } catch (e) { body.innerHTML = emptyHtml("候选程序读取失败", String(e)); }
+    };
+    $("#mig-scan").onclick = load; await load();
   }
 
   /* ── 启动 ─────────────────────────────────────── */

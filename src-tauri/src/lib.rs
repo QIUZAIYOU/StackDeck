@@ -264,18 +264,83 @@ async fn index_repo() -> Value {
 }
 
 #[tauri::command]
+async fn verify_repo() -> Value {
+    match tokio::task::spawn_blocking(stackcore::features::verify_repo).await {
+        Ok(Ok(items)) => json!({"ok": true, "items": items}),
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("仓库校验失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn import_repo(path: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::import_repo(&path)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("导入失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn prune_repo(keep: u32) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::prune_repo(keep as usize)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("清理失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn capture_install(installer: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::capture_install(&installer)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("捕获任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn scan_drivers() -> Value {
+    match tokio::task::spawn_blocking(stackcore::features::scan_drivers).await {
+        Ok(Ok(v)) => json!({"ok": true, "data": v}),
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("驱动扫描失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn create_restore_point(description: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::restore_point(&description)).await {
+        Ok(Ok(message)) => json!({"ok": true, "message": message}),
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("还原点任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+fn list_history_detailed() -> Value {
+    json!({"ok": true, "items": stackcore::features::history_list()})
+}
+
+#[tauri::command]
 fn get_settings() -> Value {
     json!({"ok": true, "settings": store::load().settings})
 }
 
 #[tauri::command]
 fn save_settings(s: Value) -> Value {
+    let ns: store::Settings = match serde_json::from_value(s) {
+        Ok(v) => v,
+        Err(e) => return json!({"ok": false, "error": format!("设置内容不完整或类型不正确：{e}")}),
+    };
+    if ![1, 6, 12, 24, 168].contains(&ns.check_interval_hours) { return json!({"ok":false,"error":"更新源核对间隔无效"}); }
+    if ns.quarantine_days == 0 || ns.quarantine_days > 365 { return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}); }
     let mut db = store::load();
-    if let Ok(ns) = serde_json::from_value(s) {
-        db.settings = ns;
-        let _ = store::save(&db);
-    }
-    json!({"ok": true})
+    let mut next = ns;
+    // 自有更新器的偏好走独立命令；这里保留原值，避免旧设置页覆盖它。
+    next.update = db.settings.update.clone();
+    db.settings = next;
+    match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
 }
 
 #[tauri::command]
@@ -300,6 +365,26 @@ fn open_project_link(kind: String) -> Value {
     };
     let ok = stackcore::util::open_url(url);
     json!({"ok": ok})
+}
+
+#[tauri::command]
+async fn cleanup_residuals(program_id: String, ids: Vec<String>) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::cleanup_residuals(&program_id, ids)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("清理任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+fn open_system_page(kind: String) -> Value {
+    let target = match kind.as_str() {
+        "windows_update" => "ms-settings:windowsupdate",
+        "device_manager" => "devmgmt.msc",
+        "restore_points" => "rstrui.exe",
+        _ => return json!({"ok": false, "error": "未知系统页面"}),
+    };
+    json!({"ok": stackcore::util::open_url(target)})
 }
 
 /// 是否以管理员身份运行（自绘标题栏上显示「管理员模式」）
@@ -346,8 +431,9 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals,
             index_repo, get_settings, save_settings, app_info,
-            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link,
+            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
         ])

@@ -3,6 +3,7 @@ pub mod model;
 pub mod paths;
 pub mod registry;
 pub mod inventory;
+pub mod features;
 pub mod snapshot;
 pub mod trace;
 pub mod uninstall;
