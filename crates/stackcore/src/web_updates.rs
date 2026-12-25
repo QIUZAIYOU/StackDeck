@@ -160,13 +160,14 @@ fn fetch_text_with_referer(url: &str, referer: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-fn collect_json_strings(v: &serde_json::Value, out: &mut Vec<(String, String)>) {
+fn collect_json_strings(v: &serde_json::Value, path: &str, out: &mut Vec<(String, String)>) {
     match v {
         serde_json::Value::Object(map) => for (k, val) in map {
-            if let Some(s) = val.as_str() { out.push((k.to_lowercase(), s.to_string())); }
-            else { collect_json_strings(val, out); }
+            let np = if path.is_empty() { k.clone() } else { format!("{}.{}", path, k) };
+            if let Some(s) = val.as_str() { out.push((np.to_lowercase(), s.to_string())); }
+            else { collect_json_strings(val, &np, out); }
         },
-        serde_json::Value::Array(arr) => for val in arr { collect_json_strings(val, out); },
+        serde_json::Value::Array(arr) => for val in arr { collect_json_strings(val, path, out); },
         _ => {}
     }
 }
@@ -180,27 +181,33 @@ fn origin_of(url: &str) -> String {
     String::new()
 }
 
+/// 从配置 JSON 里选 Windows 安装包：优先官方顶层字段（winInstallerUrl 等），避免误选 packages/backup_packages 里的其他通道或架构版本。
 fn pick_installer_from_json(v: &serde_json::Value) -> Option<(String, String)> {
-    let mut strs = Vec::new(); collect_json_strings(v, &mut strs);
+    let mut strs = Vec::new(); collect_json_strings(v, "", &mut strs);
+    let official_keys = ["wininstallerurl", "wininstaller", "windowsinstallerurl", "windowsdownloadurl", "pcinstallerurl", "downloadurl"];
     let mut best: Option<(i32, String)> = None;
-    for (k, s) in &strs {
+    for (path, s) in &strs {
         let l = s.to_lowercase();
         if !(l.starts_with("http://") || l.starts_with("https://")) { continue; }
         if l.contains(".dmg") || l.contains(".apk") || l.contains(".zip") || l.contains("mac") { continue; }
+        let last = path.rsplit('.').next().unwrap_or(path);
+        let depth = path.split('.').count();
         let mut score = if l.contains(".exe") || l.contains(".msi") { 100 } else if l.contains("download") || l.contains("installer") { 5 } else { continue; };
-        if k.contains("win") || l.contains("win") { score += 40; }
-        if k.contains("installer") { score += 20; }
-        if k.contains("download") { score += 10; }
-        if k.contains("origin") { score -= 15; }
-        if k.contains("package") { score += 5; }
+        if official_keys.contains(&last) { score += 150; }
+        if depth <= 2 { score += 80; }
+        if path.contains("win") || l.contains("win") { score += 40; }
+        if path.contains("installer") { score += 20; }
+        if path.contains("download") { score += 10; }
+        if path.contains("origin") { score -= 20; }
+        if path.contains("package") || path.contains("backup") || path.contains("parallel") || path.contains("preinstall") { score -= 50; }
         if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) { best = Some((score, s.clone())); }
     }
     let url = best?.1;
     let clean = url.split(['?', '#']).next().unwrap_or(&url);
     let mut ver = version_from_filename(clean.rsplit('/').next().unwrap_or(clean));
     if ver.is_empty() {
-        for (k, s) in &strs {
-            let kl = k.to_lowercase();
+        for (path, s) in &strs {
+            let kl = path.to_lowercase();
             if kl.contains("version") && !kl.contains("fe") && !kl.contains("mac") && !kl.contains("tv") && !kl.contains("origin") && !kl.contains("need") && !kl.contains("min") {
                 let val = s.trim().trim_start_matches(['v', 'V']);
                 if val.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && val.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') { ver = val.to_string(); break; }
@@ -456,6 +463,13 @@ mod tests {
         assert_eq!(auto_version(html), "");
         let c = auto_download_candidates(html, "https://music.163.com/#/download");
         assert_eq!(c.first().map(String::as_str), Some("https://music.163.com/download/pc/latest"));
+    }
+    #[test]
+    fn prefers_official_top_level_win_installer_over_channel_packages() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"data":{"winInstallerUrl":"https://umcdn.quark.cn/x/QuarkCloudDrivePC_V7.7.5.841_pc_mini.exe","clouddrive_backup_packages":{"1":{"winInstallerUrl":"https://pdds.quark.cn/x/QuarkCloudDrive_v3.24.0_release.exe"}},"packages":[{"url":"https://umcdn.quark.cn/x/QuarkCloudDrivePC_v3.24.0_pc.exe","version":"3.24.0"}]}}"#).unwrap();
+        let (url, ver) = pick_installer_from_json(&v).expect("installer");
+        assert_eq!(url, "https://umcdn.quark.cn/x/QuarkCloudDrivePC_V7.7.5.841_pc_mini.exe");
+        assert_eq!(ver, "7.7.5.841");
     }
     #[test]
     fn picks_windows_installer_from_config_json() {
