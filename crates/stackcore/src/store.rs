@@ -34,6 +34,10 @@ pub struct WebSource {
     pub id: String,
     #[serde(default)] pub name: String,
     #[serde(default)] pub program: String,
+    /// 用户显式绑定的已安装程序 id（registry_key）；非空时优先用它读取本地版本
+    #[serde(default)] pub bound_program_id: String,
+    /// URL 本身是带版本号的固定直链（不会自动发现未来新版本）
+    #[serde(default)] pub fixed_link: bool,
     #[serde(default)] pub url: String,
     #[serde(default)] pub version_regex: String,
     #[serde(default)] pub download_regex: String,

@@ -82,12 +82,18 @@ fn list_web_sources() -> Value {
     let mut changed = false;
     for s in db.web_sources.iter_mut() {
         if !programs.is_empty() {
-            let target = s.program.trim().to_string();
-            // 用与更新源一致的安装程序匹配刷新本地版本
-            if let Some(p) = programs.iter().find(|p| {
-                let a = p.name.trim().to_lowercase(); let b = if target.is_empty() { s.name.trim().to_lowercase() } else { target.to_lowercase() };
-                !b.is_empty() && (a == b || a.starts_with(&b) || a.split("版本").next().unwrap_or(&a).trim() == b)
-            }) { if s.local_version != p.version { s.local_version = p.version.clone(); changed = true; } }
+            let bound = if s.bound_program_id.trim().is_empty() { None } else { programs.iter().find(|p| p.id == s.bound_program_id) };
+            let matched = bound.or_else(|| {
+                let target = s.program.trim().to_string();
+                programs.iter().find(|p| {
+                    let a = p.name.trim().to_lowercase(); let b = if target.is_empty() { s.name.trim().to_lowercase() } else { target.to_lowercase() };
+                    !b.is_empty() && (a == b || a.starts_with(&b) || a.split("版本").next().unwrap_or(&a).trim() == b)
+                })
+            });
+            if let Some(p) = matched {
+                if s.local_version != p.version { s.local_version = p.version.clone(); changed = true; }
+                if !s.bound_program_id.trim().is_empty() && s.program != p.name { s.program = p.name.clone(); changed = true; }
+            }
         }
     }
     if changed { let _ = store::save(&db); }
@@ -112,6 +118,25 @@ fn add_web_source(name: String, program: String, url: String, version_regex: Str
     let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), manual_version: manual_version.unwrap_or_default().trim().to_string(), direct_download_url: direct, ..Default::default() };
     let mut db = store::load();
     match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn bind_web_source_program(id: String, program_id: Option<String>) -> Value {
+    let pid = program_id.unwrap_or_default().trim().to_string();
+    let mut db = store::load();
+    let Some(slot) = db.web_sources.iter_mut().find(|s| s.id == id) else { return json!({"ok": false, "error": "找不到这个网页更新源"}); };
+    if pid.is_empty() {
+        slot.bound_program_id.clear();
+        slot.reason = "已解除程序绑定，等待重新核对".into();
+    } else {
+        let Ok(programs) = inventory::list_programs() else { return json!({"ok": false, "error": "读取本机程序失败"}); };
+        let Some(p) = programs.iter().find(|p| p.id == pid) else { return json!({"ok": false, "error": "找不到所选的已安装程序"}); };
+        slot.bound_program_id = p.id.clone();
+        slot.program = p.name.clone();
+        slot.local_version = p.version.clone();
+        slot.reason = format!("已绑定本机程序 {} {}，等待重新核对", p.name, p.version);
+    }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
 
 #[tauri::command]
@@ -769,7 +794,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, remove_web_source, check_web_sources, download_web_update, install_web_update,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

@@ -52,6 +52,9 @@ fn base_program_name(name: &str) -> String {
 }
 
 fn refresh_local(src: &WebSource, programs: &[crate::model::Program]) -> String {
+    if !src.bound_program_id.trim().is_empty() {
+        if let Some(p) = programs.iter().find(|p| p.id == src.bound_program_id) { return p.version.trim().to_string(); }
+    }
     let target = base_program_name(if src.program.trim().is_empty() { &src.name } else { &src.program });
     if !target.is_empty() { if let Some(p) = programs.iter().find(|p| base_program_name(&p.name) == target && !p.version.trim().is_empty()) { return p.version.trim().to_string(); } }
     src.local_version.clone()
@@ -120,6 +123,8 @@ pub fn check_source(src: &WebSource) -> WebSource {
     let mut manual_version = s.manual_version.trim().trim_start_matches(['v', 'V']).to_string();
     let mut direct_download = s.direct_download_url.trim().to_string();
     let mut probed_name = String::new();
+    let url_named_installer = url_installer_name(&s.url).map(|n| !version_from_filename(&n).is_empty()).unwrap_or(false);
+    s.fixed_link = url_named_installer && s.direct_download_url.trim().is_empty();
     // URL 本身以 .exe/.msi 结尾时，直接视为安装包直链：不抓 HTML，也不依赖 HEAD 是否成功。
     if direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && manual_version.is_empty() {
         if let Some(name) = url_installer_name(&s.url) {
@@ -173,6 +178,7 @@ pub fn check_source(src: &WebSource) -> WebSource {
     if s.download_url.is_empty() { s.status = "error".into(); s.reason = "未解析到下载链接：可填写固定版本号 + 安装包直链，或下载链接正则".into(); return s; }
     s.status = "ok".into();
     s.reason = if s.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装版本", s.latest_version) } else if crate::updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", s.local_version, s.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", s.local_version, s.latest_version) };
+    if s.fixed_link { s.reason.push_str(" · 固定版本直链（只能检测该版本，官网发新版后需更换链接）"); }
     s
 }
 
@@ -240,12 +246,15 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     let programs_after = if success { crate::inventory::list_programs().unwrap_or_default() } else { Vec::new() };
     let target = base_program_name(if src.program.trim().is_empty() { &src.name } else { &src.program });
     let target_norm: String = target.chars().filter(|c| c.is_alphanumeric()).collect();
-    let matched = programs_after.iter().find(|p| {
-        let loc = crate::util::norm_path(&p.install_location).to_lowercase();
-        !loc.is_empty() && events.iter().any(|e| match e { crate::trace::Event::CreateFile { path, .. } => crate::util::norm_path(path).to_lowercase().starts_with(&loc), _ => false })
-    }).or_else(|| programs_after.iter().find(|p| {
+    let bound_match = if src.bound_program_id.trim().is_empty() { None } else { programs_after.iter().find(|p| p.id == src.bound_program_id) };
+    let matched = bound_match.or_else(|| programs_after.iter().find(|p| {
+        let loc = crate::util::norm_path(&p.install_location).trim_end_matches(['\\', '/']).to_lowercase();
+        if loc.is_empty() { return false; }
+        let prefix_bs = format!("{}\\", loc); let prefix_fs = format!("{}/", loc);
+        events.iter().any(|e| match e { crate::trace::Event::CreateFile { path, .. } => { let ep = crate::util::norm_path(path).to_lowercase(); ep == loc || ep.starts_with(&prefix_bs) || ep.starts_with(&prefix_fs) }, _ => false })
+    })).or_else(|| programs_after.iter().find(|p| {
         let n: String = p.name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-        !target_norm.is_empty() && !n.is_empty() && (n == target_norm || n.contains(&target_norm) || target_norm.contains(&n))
+        !target_norm.is_empty() && n.len() >= 2 && (n == target_norm || n.contains(&target_norm) || target_norm.contains(&n))
     }));
     let actual_program = matched.map(|p| p.name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| if src.program.trim().is_empty() { src.name.clone() } else { src.program.clone() });
     let actual_version = matched.map(|p| p.version.trim().trim_start_matches(['v', 'V']).to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| parsed_version.clone());
@@ -261,6 +270,7 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
         if success {
             slot.program = actual_program.clone();
             slot.local_version = actual_version.clone();
+            if let Some(p) = matched { slot.bound_program_id = p.id.clone(); }
             slot.status = "ok".into();
             slot.reason = if matched_name.is_empty() { format!("已追踪安装 · 本地版本 {}（未找到匹配的安装登记）· 记录 {} 条变化 · 退出码 {code}", actual_version, events.len()) } else { format!("已追踪安装 · 本地程序 {} {} · 记录 {} 条变化 · 退出码 {code}", actual_program, actual_version, events.len()) };
         }
