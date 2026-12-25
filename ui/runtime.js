@@ -345,7 +345,7 @@
       const btn = $(".detail-actions .btn-signal span", detail);
       if (btn) btn.textContent = updV ? `更新到 ${updV}` : "检查更新";
       const del = $(".detail-actions .btn-danger", detail);
-      if (del) del.onclick = () => { location.href = "uninstall.html#" + encodeURIComponent(p.id); };
+      if (del) del.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} location.href = "uninstall.html#" + encodeURIComponent(p.id); };
     }
     $$(".soft").forEach((el) => {
       el.style.cursor = "pointer";
@@ -669,6 +669,29 @@
     if (toggleAdv) toggleAdv.onclick = () => setAdv(!advOpen);
     let editingId = null;
     let lastItems = [];
+  const openWebEditDialog = (s) => {
+    const old = $("#web-edit-dialog"); if (old) old.remove();
+    const mask = document.createElement("div"); mask.id = "web-edit-dialog"; mask.className = "sd-dialog-mask";
+    const field = (id, label, value, placeholder) => '<label style="display:block;margin-bottom:10px"><span class="small muted" style="display:block;margin-bottom:4px">' + label + '</span><input id="' + id + '" class="input" style="width:100%" value="' + esc(value || "") + '" placeholder="' + esc(placeholder || "") + '"></label>';
+    mask.innerHTML = '<div class="sd-dialog-card" style="width:min(680px,100%);max-height:min(88vh,820px);display:flex;flex-direction:column"><div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)"><h3 style="margin:0;font-size:15px">编辑网页更新源 · ' + esc(s.name || s.program || "网页源") + '</h3><button class="icon-btn" id="wed-close" type="button" aria-label="关闭">✕</button></div><div style="padding:16px 20px;overflow:auto;flex:1">' + field("wed-url", "页面链接 / 下载直链 *", s.url, "https://example.com/download") + field("wed-name", "显示名称（留空可自动识别）", s.name, "例如 夸克网盘") + field("wed-program", "程序名（一般不用填，绑定后自动同步）", s.program, "例如 Quark") + '<button class="btn btn-sm btn-quiet" id="wed-toggle-adv" type="button" style="margin:2px 0 8px">高级设置（可选）</button><div id="wed-advanced" style="display:none">' + field("wed-ver-re", "版本号正则（捕获组 1 为版本）", s.version_regex, "例如 version=([0-9.]+)") + field("wed-dl-re", "下载链接正则（捕获组 1 为链接）", s.download_regex, "") + field("wed-manual-ver", "固定版本号", s.manual_version, "例如 7.7.5.841") + field("wed-direct-dl", "安装包直链", s.direct_download_url, "https://.../setup.exe") + '</div></div><div style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)"><button class="btn btn-sm btn-quiet" id="wed-cancel" type="button">取消</button><button class="btn btn-sm btn-signal" id="wed-save" type="button">保存修改</button></div></div>';
+    document.body.appendChild(mask);
+    const q = (id) => $("#" + id, mask);
+    const adv = q("wed-advanced"); if (s.version_regex || s.download_regex || s.manual_version || s.direct_download_url) adv.style.display = "";
+    q("wed-toggle-adv").onclick = () => { const open = adv.style.display === "none"; adv.style.display = open ? "" : "none"; q("wed-toggle-adv").textContent = open ? "收起高级设置" : "高级设置（可选）"; };
+    const close = () => mask.remove(); q("wed-close").onclick = close; q("wed-cancel").onclick = close; mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
+    q("wed-save").onclick = async () => {
+      const url = q("wed-url").value.trim(), directDl = q("wed-direct-dl").value.trim();
+      if (!url && !directDl) return toast("请填写页面链接或安装包直链", true);
+      const saveBtn = q("wed-save"); saveBtn.disabled = true;
+      try {
+        const out = await invoke("update_web_source", { id: s.id, name: q("wed-name").value.trim(), program: q("wed-program").value.trim(), url, versionRegex: q("wed-ver-re").value.trim(), downloadRegex: q("wed-dl-re").value.trim(), manualVersion: q("wed-manual-ver").value.trim(), directDownloadUrl: directDl });
+        if (!out || !out.ok) { toast((out && out.error) || "保存失败", true); saveBtn.disabled = false; return; }
+        toast("已保存修改，正在重新核对…"); mask.remove();
+        await invoke("check_web_sources"); await paint();
+      } catch (e) { toast(String(e), true); saveBtn.disabled = false; }
+    };
+  };
+
     const paint = async () => {
       webSourcesRefresh = paint;
       let r; try { r = await invoke("list_web_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
@@ -682,7 +705,7 @@
       const setWebBar = (id, p) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (!box) return; box.hidden = false; const fill = $(".up-progress-fill", box); const txt = $(".up-progress-text", box); const phase = (p && p.phase) || "downloading"; const total = Number((p && p.total) || 0); const dl = Number((p && p.downloaded) || 0); box.classList.remove("is-indeterminate"); if (phase === "done") { fill.style.width = "100%"; txt.textContent = "下载完成，正在追踪安装…"; } else if (phase === "verifying") { fill.style.width = "100%"; txt.textContent = "已下载，正在核对 SHA-256…"; } else if (p && p.percent != null) { const pct = Math.max(0, Math.min(100, Number(p.percent))); fill.style.width = pct + "%"; txt.textContent = pct + "%" + (total > 0 ? " · " + human(dl) + " / " + human(total) : " · " + human(dl)); } else { box.classList.add("is-indeterminate"); fill.style.width = "35%"; txt.textContent = dl > 0 ? ("已下载 " + human(dl) + (total > 0 ? " / " + human(total) : "")) : "正在连接下载源…"; } };
       const hideWebBar = (id) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (box) box.hidden = true; };
       $$("[data-web-install]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; const s = lastItems.find((x) => x.id === b.dataset.webInstall); if (!s) return; if (!s.download_url) return toast("还没有解析到安装包下载链接", true); if (!(await sdConfirm("下载并追踪安装 " + (s.name || s.program || "网页源") + "？会先下载安装包（已下载则直接使用），再执行静默安装并记录安装前后的系统变化。", { title: "下载并追踪安装", okText: "开始" }))) return; b.disabled = true; const old = b.textContent; try { if (!s.download_ready) { b.textContent = "下载中…"; toast("正在下载安装包…"); setWebBar(s.id, { phase: "downloading", downloaded: 0, total: null, percent: null }); const poll = setInterval(async () => { try { const p = await invoke("download_progress", { id: s.id }); if (p && p.ok) setWebBar(s.id, p); } catch (_) {} }, 250); let dl; try { dl = await invoke("download_web_update", { id: s.id }); } finally { clearInterval(poll); } if (!dl || !dl.ok) { hideWebBar(s.id); toast((dl && dl.error) || "下载失败", true); return; } s.download_ready = true; setWebBar(s.id, { phase: "done", downloaded: 1, total: 1, percent: 100 }); } else { setWebBar(s.id, { phase: "done" }); } b.textContent = "安装中…"; toast("正在追踪安装，请稍候…"); const out = await invoke("install_web_update", { id: s.id }); if (!out || !out.ok) hideWebBar(s.id); toast(out && out.ok ? (out.message || "追踪安装完成") : ((out && out.error) || "安装失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
-      $$("[data-web-edit]", list).forEach((b) => { b.onclick = () => { const s = lastItems.find((x) => x.id === b.dataset.webEdit); if (!s) return; editingId = s.id; const vals = { "web-name": s.name || "", "web-program": s.program || "", "web-url": s.url || "", "web-ver-re": s.version_regex || "", "web-dl-re": s.download_regex || "", "web-manual-ver": s.manual_version || "", "web-direct-dl": s.direct_download_url || "" }; const keys = { "web-name": "web.name", "web-program": "web.program", "web-url": "web.url", "web-ver-re": "web.ver", "web-dl-re": "web.dl", "web-manual-ver": "web.manual", "web-direct-dl": "web.direct" }; Object.keys(vals).forEach((id) => { const el = $("#" + id, panel); if (el) el.value = vals[id]; uiSessionSet("draft." + keys[id], vals[id]); }); if (addBtn) addBtn.textContent = "保存修改"; if (cancelEditBtn) cancelEditBtn.style.display = ""; setAdv(!!(s.version_regex || s.download_regex || s.manual_version || s.direct_download_url)); toast("正在编辑「" + (s.name || s.program || "网页源") + "」，修改后点「保存修改」"); const ni = $("#web-name", panel); if (ni) { ni.focus(); ni.scrollIntoView({ block: "center" }); } }; });
+      $$("[data-web-edit]", list).forEach((b) => { b.onclick = () => { const s = lastItems.find((x) => x.id === b.dataset.webEdit); if (s) openWebEditDialog(s); }; });
       $$("[data-web-bind]", list).forEach((b) => { b.onclick = () => { const s = lastItems.find((x) => x.id === b.dataset.webBind); if (s) openBindDialog(s); }; });
       $$("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
     };
@@ -1085,7 +1108,7 @@
       activeId = p.id; const u = upd.get(String(p.name).toLowerCase());
       detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(p.name) + '</h2><p class="detail-pub">' + esc([p.publisher, p.version].filter(Boolean).join(" · ") || "未登记发布者") + '</p><div class="detail-tags">' + provTag(p) + '<span class="tag ' + (p.traced ? "tag-ok" : "tag-warn") + '">' + (p.traced ? "已做安装追踪" : "未追踪") + '</span><span class="tag tag-muted">' + (p.is_64 ? "x64" : "x86") + '</span></div></div></div><div class="detail-actions">' + (u ? '<button class="btn btn-signal" data-all-update type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>更新到 ' + esc(u) + '</span></button>' : '') + '<button class="btn btn-danger" data-all-uninstall type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载</span></button></div></div><div class="detail-body"><div class="block-title">程序信息</div><dl class="kv"><dt>当前版本</dt><dd><span class="mono">' + esc(p.version || "未登记") + '</span></dd><dt>安装日期</dt><dd>' + esc(p.install_date || "未登记") + '</dd><dt>发布者</dt><dd>' + esc(p.publisher || "未登记") + '</dd><dt>安装目录</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.install_location || "未登记") + '</span></dd><dt>卸载命令</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.uninstall_string || "未登记") + '</span></dd><dt>注册表项</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc((p.registry_key || "未登记").replace(/^.*::/, "")) + '</span></dd></dl></div>';
       const ub = $("[data-all-update]", detail); if (ub) ub.onclick = () => { location.href = "updates.html"; };
-      const db = $("[data-all-uninstall]", detail); if (db) db.onclick = () => { location.href = "uninstall.html#" + encodeURIComponent(p.id); };
+      const db = $("[data-all-uninstall]", detail); if (db) db.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} location.href = "uninstall.html#" + encodeURIComponent(p.id); };
     };
     const render = () => {
       const visible = progs.filter((p) => { if (!inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
@@ -1445,8 +1468,10 @@
     const withUn = progs.filter((p) => (p.uninstall_string || "").trim() || p.provenance === "store").length;
     const traced = progs.filter((p) => p.traced).length;
     setStats(root, [String(withUn), String(traced), String(progs.length - traced), "—"], ["走 MSI / Windows Installer / 厂商 setup", "安装前后快照，残留判定最准", "只能靠规则推测残留，默认不勾选", "隔离区可从历史恢复"]);
+    let pendingTarget = null; try { const raw = sessionStorage.getItem("sd_uninstall_target"); if (raw) { sessionStorage.removeItem("sd_uninstall_target"); pendingTarget = JSON.parse(raw); } } catch (_) {}
     const hashId = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-    let filter = "all", query = "", activeId = progs.some((p) => p.id === hashId) ? hashId : null, residualItems = [];
+    const wantedId = (pendingTarget && pendingTarget.id) || hashId; const wantedName = (pendingTarget && pendingTarget.name) || "";
+    let filter = "all", query = "", activeId = (progs.find((p) => p.id === wantedId) || progs.find((p) => wantedName && p.name === wantedName) || null)?.id || null, residualItems = [];
     const chipsEl = $(".toolbar .chips", root); const list = $(".library .soft-list", root); const detail = $(".library .detail", root); const ltb = $(".library .list-toolbar", root);
     const paintChips = () => { if (!chipsEl) return; const defs = [["all", "全部", progs.length], ["uninstall", "有卸载器", withUn], ["traced", "已追踪", traced], ["untraced", "未追踪", progs.length - traced]]; chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-un-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join(""); };
     const showDetail = async (p) => {
