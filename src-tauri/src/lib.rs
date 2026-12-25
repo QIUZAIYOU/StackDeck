@@ -320,6 +320,20 @@ async fn capture_install(app: tauri::AppHandle, installer: String) -> Value {
     value
 }
 
+
+#[tauri::command]
+async fn driver_packages() -> Value {
+    match tokio::task::spawn_blocking(stackcore::features::driver_packages).await { Ok(Ok(v)) => json!({"ok": true, "data": v}), Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("驱动包读取失败: {e}")}) }
+}
+#[tauri::command]
+async fn install_driver_package(path: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::install_driver_package(&path)).await { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("驱动安装任务失败: {e}")}) }
+}
+#[tauri::command]
+async fn uninstall_driver_package(published: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::uninstall_driver_package(&published)).await { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("驱动卸载任务失败: {e}")}) }
+}
+
 #[tauri::command]
 async fn scan_drivers() -> Value {
     match tokio::task::spawn_blocking(stackcore::features::scan_drivers).await {
@@ -502,7 +516,7 @@ pub fn run() {
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, app_info,
-            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture,
+            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
         ])

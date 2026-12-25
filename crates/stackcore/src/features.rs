@@ -160,6 +160,57 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+fn run_pnputil(args: &[&str]) -> Result<String, String> {
+    let mut cmd = crate::util::quiet_command("pnputil"); cmd.args(args);
+    let out = cmd.output().map_err(|e| format!("无法调用 pnputil：{e}"))?;
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+    if out.status.success() { Ok(text) } else { Err(format!("pnputil 退出码 {:?}：{}", out.status.code(), text.chars().take(800).collect::<String>())) }
+}
+
+/// 读取系统登记的第三方驱动包（pnputil 的真实输出），以及固件设备清单。
+pub fn driver_packages() -> Result<Value, String> {
+    // 让 PowerShell 先按 UTF-8 解码 pnputil 的本地化输出；字段位置跨语言固定，避免依赖标签文字。
+    let out = crate::util::quiet_powershell("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; pnputil.exe /enum-drivers").output().map_err(|e| format!("无法调用 pnputil：{e}"))?;
+    let raw = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+    if !out.status.success() { return Err(format!("pnputil 退出码 {:?}：{}", out.status.code(), raw.chars().take(800).collect::<String>())); }
+    let mut packages = Vec::new();
+    for block in raw.replace("\r\n", "\n").split("\n\n") {
+        let mut map = std::collections::BTreeMap::new();
+        for line in block.lines() { if let Some((k, v)) = line.split_once(':') { let k = k.trim().trim_start_matches('\u{feff}'); if !k.is_empty() && !v.trim().is_empty() { map.insert(k.to_string(), v.trim().to_string()); } } }
+        let get = |names: &[&str]| names.iter().find_map(|n| map.get(*n).cloned()).unwrap_or_default();
+        let published = get(&["Published Name", "发布名称"]);
+        if published.starts_with("oem") && published.ends_with(".inf") {
+            packages.push(json!({"published":published,"original":get(&["Original Name", "原始名称"]),"provider":get(&["Provider Name", "提供程序名称", "提供商名称"]),"class":get(&["Class Name", "类名称", "类"]),"guid":get(&["Class GUID", "类 GUID"]),"version":get(&["Driver Version", "驱动程序版本"]),"signer":get(&["Signer Name", "签名者名称"])}));
+        }
+    }
+    let script = r#"$ErrorActionPreference='SilentlyContinue'; @(Get-PnpDevice -Class Firmware -PresentOnly | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
+    let firmware = ps_json(script).unwrap_or_else(|_| json!([]));
+    let firmware = if firmware.is_array() { firmware } else if firmware.is_null() { json!([]) } else { json!([firmware]) };
+    Ok(json!({"packages":packages,"firmware":firmware,"raw":raw}))
+}
+
+/// 用 pnputil 从本地 INF 安装或更新驱动。先创建还原点；输出原样回传，不把需要管理员的操作伪装成功。
+pub fn install_driver_package(path: &str) -> Result<Value, String> {
+    let p = Path::new(path.trim().trim_matches('"')); if !p.exists() { return Err("找不到驱动 INF 文件或目录。".into()); }
+    let rp = restore_point("StackDeck 安装或更新驱动前备份"); if let Err(e) = rp { return Err(format!("未能创建还原点，未改动驱动：{e}")); }
+    let out = run_pnputil(&["/add-driver", &p.to_string_lossy(), "/install"])?;
+    let mut db = store::load(); let now = util::now_unix(); let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-driver-install"), created: now, title: format!("安装或更新驱动 {}", name), action: "driver_install".into(), program: "Windows 驱动".into(), result: "ok".into(), detail: format!("还原点：{}；{}", rp.unwrap_or_default(), out), undo: None, rollback_state: "none".into() }); let _ = store::save(&db);
+    Ok(json!({"ok":true,"output":out,"message":"pnputil 已完成驱动安装或更新；重启后生效的设备会由 Windows 提示"}))
+}
+
+/// 卸载一个 OEM 驱动包。只接受 oemNN.inf 形态，先创建还原点，再交给 pnputil 删除并卸载设备绑定。
+pub fn uninstall_driver_package(published: &str) -> Result<Value, String> {
+    let ok = published.starts_with("oem") && published.ends_with(".inf") && published[3..published.len()-4].chars().all(|c| c.is_ascii_digit()) && published.len() > 7;
+    if !ok { return Err("只允许卸载形如 oem12.inf 的第三方驱动包；系统内置驱动不在管理范围。".into()); }
+    let rp = restore_point("StackDeck 卸载驱动前备份"); if let Err(e) = rp { return Err(format!("未能创建还原点，未改动驱动：{e}")); }
+    let out = run_pnputil(&["/delete-driver", published, "/uninstall", "/force"])?;
+    let mut db = store::load(); let now = util::now_unix();
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-driver-remove"), created: now, title: format!("卸载驱动包 {}", published), action: "driver_uninstall".into(), program: "Windows 驱动".into(), result: "ok".into(), detail: format!("还原点：{}；{}", rp.unwrap_or_default(), out), undo: None, rollback_state: "none".into() }); let _ = store::save(&db);
+    Ok(json!({"ok":true,"output":out,"message":"驱动包已从系统存储删除；使用它的设备可能提示重启"}))
+}
+
+
 /// 带真实阶段进度和取消的捕获。进度只在动作实际发生时推进；取消会终止由本程序启动的安装进程。
 pub fn capture_install_events<F: Fn(&str, u32, &str) + Send>(installer: &str, cancel: &std::sync::atomic::AtomicBool, progress: F) -> Result<Value, String> {
     use std::sync::atomic::Ordering;
