@@ -195,8 +195,8 @@ pub fn add_history(db: &mut Db, entry: HistoryEntry) {
 }
 
 pub fn repo_path() -> PathBuf {
-    let db = load();
-    PathBuf::from(db.settings.repo_dir)
+    // 仓库位置以路径层为准（环境变量 > 用户迁移后的指针 > 数据目录默认）；旧设置里的 repo_dir 仅保留兼容字段。
+    crate::paths::repo_dir()
 }
 
 pub fn index_repo() -> Vec<RepoItem> {
