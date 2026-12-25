@@ -1095,9 +1095,11 @@
     const skCallout = $(".callout", root); if (skCallout) skCallout.style.display = "none";
     const skToolbar = $(".toolbar", root); if (skToolbar) skToolbar.style.display = "none";
     ready();
-    const r = resultError(await invoke("list_github_sources"), "更新源读取失败");
-    const readyItems = (r.items || []).filter((s) => hasNewer(s));
-    const allSources = r.items || [];
+    const [r, wres] = await Promise.all([invoke("list_github_sources"), invoke("list_web_sources").catch(() => ({ ok: true, items: [] }))]);
+    const allSources = (r && r.items) || [];
+    const webSources = (wres && wres.ok && wres.items) || [];
+    const webReady = webSources.filter((w) => w.status === "ok" && w.update_available && w.download_url).map((w) => Object.assign({}, w, { __web: true, program: w.program || w.name || "网页更新源", repo: "网页源 · " + (w.name || w.program || w.url || "未命名"), asset: w.asset || w.download_filename || "安装包待下载", asset_url: w.download_url, link_url: w.url || w.direct_download_url || "", release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: !!w.download_ready, done: false }));
+    const readyItems = allSources.filter((s) => hasNewer(s)).concat(webReady);
     const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = readyItems.length;
     setTopMeta(readyItems.length + " 个待升级");
     root.innerHTML = PAGE_TEMPLATE;
@@ -1191,13 +1193,15 @@
       mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
       document.addEventListener("keydown", onKey);
     };
+    const sourceTag = (s) => s.__web ? '<span class="tag tag-store"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-window"></use></svg>网页</span>' : '<span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>';
     const renderCallout = () => {
       if (!callout) return;
       callout.style.display = "";
       if (summary) {
         callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg><div><strong>' + esc(summary) + '</strong>' + (lastResults.length ? ' <button class="link-btn" type="button" data-up-show-result>查看结果</button>' : '') + '</div>';
       } else {
-        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><div><strong>' + readyItems.length + ' 个更新来自 GitHub 更新源。</strong>下载后优先核对仓库提供的 SHA-256 摘要；没有 Windows 签名不再阻止升级；单个失败不会中断后续。</div>';
+        const ghCount = readyItems.filter((s) => !s.__web).length, webCount = readyItems.filter((s) => s.__web).length;
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><div><strong>' + readyItems.length + ' 个更新：GitHub 更新源 ' + ghCount + ' 个，网页更新源 ' + webCount + ' 个。</strong>GitHub 源下载后核对 SHA-256；网页源下载后执行追踪安装；单个失败不会中断后续。</div>';
       }
     };
     const selectedSource = () => ordered.find((s) => s.id === selectedDetail) || ordered.find(matches) || ordered[0];
@@ -1207,13 +1211,15 @@
       if (!s) { detail.style.display = "none"; return; }
       detail.style.display = "";
       selectedDetail = s.id;
-      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(s.program) + '</h2><p class="detail-pub">' + esc(s.repo) + ' · ' + esc(s.asset || "未匹配资产") + '</p><div class="detail-tags"><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>' + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + '<span class="tag ' + (s.download_ready ? "tag-ok" : "tag-muted") + '">' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span>' + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div></div></div><div class="detail-actions">'
+      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(s.program) + '</h2><p class="detail-pub">' + esc(s.repo) + ' · ' + esc(s.asset || "未匹配资产") + '</p><div class="detail-tags">' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + '<span class="tag ' + (s.download_ready ? "tag-ok" : "tag-muted") + '">' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span>' + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div></div></div><div class="detail-actions">'
         + '<button class="btn btn-sm btn-quiet" data-up-move="up" data-up-id="' + esc(s.id) + '" title="上移一位" type="button">↑</button>'
         + '<button class="btn btn-sm btn-quiet" data-up-move="down" data-up-id="' + esc(s.id) + '" title="下移一位" type="button">↓</button>'
-        + '<button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + ((!s.asset_url || busy || s.done) ? "disabled " : "") + 'type="button">下载并校验</button>'
-        + '<button class="btn btn-sm" data-up-run="' + esc(s.id) + '" ' + ((!s.download_ready || busy || s.done) ? "disabled " : "") + 'type="button">升级</button>'
-        + '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("一键更新到 " + esc(s.latest_version))) + '</span></button>'
-        + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>核对 GitHub SHA-256 摘要</span></div><div class="release-note">' + renderReleaseNotes(s.release_notes) + '</div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || "GitHub Release 更新源") + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>打开 GitHub 更新源</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
+        + (s.__web
+          ? '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("下载并追踪安装到 " + esc(s.latest_version))) + '</span></button>'
+          : '<button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + ((!s.asset_url || busy || s.done) ? "disabled " : "") + 'type="button">下载并校验</button>'
+            + '<button class="btn btn-sm" data-up-run="' + esc(s.id) + '" ' + ((!s.download_ready || busy || s.done) ? "disabled " : "") + 'type="button">升级</button>'
+            + '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("一键更新到 " + esc(s.latest_version))) + '</span></button>')
+        + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>' + (s.__web ? "下载后核对 SHA-256" : "核对 GitHub SHA-256 摘要") + '</span></div><div class="release-note">' + renderReleaseNotes(s.release_notes) + '</div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#' + (s.__web ? "ic-window" : "ic-github") + '"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || (s.__web ? "网页更新源" : "GitHub Release 更新源")) + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>' + (s.__web ? "打开更新源" : "打开 GitHub 更新源") + '</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
     };
     const paint = () => {
       ordered = sortItems(readyItems);
@@ -1241,17 +1247,30 @@
           return '<article class="soft' + (s.id === selectedDetail ? " is-active" : "") + '" data-up-row="' + esc(s.id) + '">'
             + '<label class="up-check-wrap" title="加入一键更新"><input type="checkbox" data-up-check="' + esc(s.id) + '" ' + (selected.has(s.id) ? "checked " : "") + ((busy || s.done) ? "disabled " : "") + 'aria-label="选择 ' + esc(s.program) + '"><span class="up-order">#' + idx + '</span></label>'
             + '<span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-' + icon + '"></use></svg></span>'
-            + '<div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(s.program) + '</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>' + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div>'
+            + '<div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(s.program) + '</span>' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div>'
             + '<div class="soft-sub"><span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span></div>'
             + '<div class="small muted" data-up-state>' + esc(states.get(s.id) || "") + '</div>'
             + '<div class="up-progress" data-up-progress hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>'
             + '<div class="soft-side"><span class="version-chip is-update">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span><span class="tag ' + (s.done ? "tag-ok" : selected.has(s.id) ? "tag-ok" : "tag-muted") + '">' + (s.done ? "已完成" : selected.has(s.id) ? "已选中" : "未选中") + '</span></div>'
             + '<svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>';
-        }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。可以用标题栏的「添加更新」输入 GitHub 仓库，或到「GitHub 更新源」核对。");
+        }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。可以用标题栏的「添加更新」输入 GitHub 仓库，或到「更新源」添加/核对 GitHub 与网页更新源。");
       }
       renderDetail();
     };
     const runPipeline = async (s) => {
+      if (s.__web) {
+        setState(s.id, s.download_ready ? "正在追踪安装…" : "正在下载安装包…");
+        try {
+          if (!s.download_ready) {
+            const dl = await invoke("download_web_update", { id: s.id });
+            if (!dl || !dl.ok) { const msg = (dl && dl.error) || "下载失败"; setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
+            s.download_ready = true; setState(s.id, "下载完成，正在追踪安装…");
+          }
+          const up = await invoke("install_web_update", { id: s.id });
+          if (up && up.ok) { const msg = up.message || "追踪安装完成"; s.download_ready = false; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; return { ok: true, msg }; }
+          const msg = (up && (up.message || up.error)) || "追踪安装失败"; setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg };
+        } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
+      }
       setState(s.id, "正在下载…"); startPoll(s.id);
       let dl;
       try { dl = await invoke("download_update", { id: s.id }); } catch (e) { hideBar(s.id); const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + " 下载失败：" + msg); return { ok: false, msg }; }
@@ -1292,7 +1311,7 @@
       headingActions.innerHTML = '<button class="btn" type="button" id="up-add"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新</span></button><button class="btn" type="button" id="up-recheck"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>重新核对</span></button><button class="btn btn-signal" type="button" id="up-run-selected"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>一键更新选中</span></button>';
       const addBtn = $("#up-add", root); if (addBtn) addBtn.onclick = addSourceAction;
       const recheck = $("#up-recheck", root);
-      if (recheck) recheck.onclick = async () => { if (recheck.disabled) return; recheck.disabled = true; setTopMeta("正在重新核对 " + allSources.length + " 个源…"); try { const res = await invoke("check_sources", { token: null }); toast(res && res.ok ? ("核对完成：" + res.checked + " 个") : ((res && res.error) || "核对失败"), !(res && res.ok)); if (res && res.ok) setTimeout(() => location.reload(), 600); } catch (e) { toast("核对失败：" + String(e), true); } finally { recheck.disabled = false; } };
+      if (recheck) recheck.onclick = async () => { if (recheck.disabled) return; recheck.disabled = true; setTopMeta("正在重新核对 " + (allSources.length + webSources.length) + " 个源…"); try { const [res, wout] = await Promise.all([invoke("check_sources", { token: null }).catch((e) => ({ ok: false, error: String(e) })), invoke("check_web_sources").catch((e) => ({ ok: false, error: String(e) }))]); const ghOk = !!(res && res.ok), webOk = !!(wout && wout.ok); if (ghOk || webOk) { toast("核对完成：GitHub " + (ghOk ? res.checked : "部分失败") + "，网页源 " + (webOk ? wout.checked : "部分失败")); setTimeout(() => location.reload(), 600); } else { toast((res && res.error) || (wout && wout.error) || "核对失败", true); } } catch (e) { toast("核对失败：" + String(e), true); } finally { recheck.disabled = false; } };
     }
     if (toolbarRight) toolbarRight.innerHTML = '<button class="icon-btn" type="button" id="up-refresh-list" aria-label="刷新列表" title="刷新列表"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg></button>';
     const refreshList = $("#up-refresh-list", root); if (refreshList) refreshList.onclick = () => location.reload();
@@ -1334,7 +1353,8 @@
       }
       if (btn.hasAttribute("data-up-one")) {
         await withBusy(async () => {
-          if (!(await sdConfirm("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？", { title: "一键更新" }))) return;
+          const okText = s.__web ? ("下载并追踪安装 " + s.program + " " + s.latest_version + "？\n会下载安装包（已下载则直接使用），静默安装并记录安装前后的系统变化。") : ("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？");
+          if (!(await sdConfirm(okText, { title: s.__web ? "下载并追踪安装" : "一键更新" }))) return;
           summary = ""; lastResults = []; paint();
           const res = await runPipeline(s);
           lastResults = [{ program: s.program, ok: res.ok, message: res.ok ? ("已更新：" + res.msg) : res.msg }]; summary = res.ok ? "更新完成：成功 1 个" : "更新失败：失败 1 个"; paint();
