@@ -239,12 +239,10 @@
       invoke("list_programs").catch(() => null),
       invoke("list_github_sources").catch(() => null),
       invoke("index_repo").catch(() => null),
-      invoke("discover_sources").catch(() => null),
     ]);
     const progs = (results[0] && results[0].ok && results[0].items) || [];
     const srcs = (results[1] && results[1].ok && results[1].items) || [];
     const repo = (results[2] && results[2].ok && results[2].items) || [];
-    const discovered = (results[3] && results[3].ok && results[3].items) || [];
     set(".n-all .nav-count", progs.length);
     set(".n-uninstall .nav-count", progs.length);
     set(".n-migrate .nav-count", progs.filter((p) => String(p.install_location || "").trim()).length);
@@ -252,16 +250,6 @@
     set(".n-sources .nav-count", srcs.length);
     set(".n-install .nav-count", repo.length);
     set(".n-installers .nav-count", repo.length);
-    const existing = new Set(srcs.map((s) => String(s.repo || "").toLowerCase()));
-    const seen = new Set();
-    let pending = 0;
-    for (const it of discovered) {
-      const key = String(it.program || "") + "|" + String(it.repo || "");
-      if (seen.has(key.toLowerCase())) continue;
-      seen.add(key.toLowerCase());
-      if (!existing.has(String(it.repo || "").toLowerCase())) pending++;
-    }
-    set(".n-discover .nav-count", pending);
   }
   async function refreshDriverCount() {
     try {
@@ -475,6 +463,21 @@
     const parts = s.split("/").filter(Boolean);
     return parts.length >= 2 ? parts[0] + "/" + parts[1] : s;
   }
+  function openGuessDialog(items, existing) {
+    const seen = new Set(); const rows = (items || []).filter((it) => { const key = (String(it.program || "") + "|" + String(it.repo || "")).toLowerCase(); if (seen.has(key) || existing.has(String(it.repo || "").toLowerCase())) return false; seen.add(key); return true; }).sort((a, b) => (a.confidence === "high" ? 0 : 1) - (b.confidence === "high" ? 0 : 1) || String(a.program).localeCompare(String(b.program))).slice(0, 80);
+    const old = $("#guess-dialog"); if (old) old.remove();
+    const mask = document.createElement("div"); mask.id = "guess-dialog"; mask.className = "sd-dialog-mask";
+    let added = 0;
+    mask.innerHTML = '<div class="sd-dialog-card" style="width:min(700px,100%);max-height:min(84vh,760px)"><div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)"><h3 style="margin:0;font-size:15px">猜仓库结果</h3><button class="icon-btn" id="guess-close" type="button" aria-label="关闭">✕</button></div><div class="sd-dialog-body" style="overflow:auto;max-height:min(58vh,520px);padding-top:8px">' + (rows.length ? rows.map((it) => { const high = it.confidence === "high"; return '<div class="trace-row"><span class="tag ' + (high ? "tag-ok" : "tag-warn") + '">' + (high ? "高置信" : "低置信") + '</span><span class="trace-main"><strong>' + esc(it.program) + '</strong><span class="small muted" style="display:block">' + esc(it.repo) + ' · 本地 ' + esc(it.local_version || "—") + ' · ' + esc(it.reason || "") + '</span></span><button class="btn btn-sm ' + (high ? "btn-signal" : "") + '" data-guess-add="' + esc(it.repo) + '" data-guess-program="' + esc(it.program) + '" data-guess-version="' + esc(it.local_version || "") + '" data-guess-high="' + (high ? "1" : "") + '" type="button">加入更新源</button></div>'; }).join("") : '<p class="small muted">没有发现新的可加入仓库。已存在的源不会重复列出。</p>') + '</div><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--line)"><span class="small muted">仅本次结果，不保存待确认列表</span><span class="inline"><button class="btn btn-sm" id="guess-add-high" type="button"' + (rows.some((it) => it.confidence === "high") ? "" : " disabled") + '>加入全部高置信</button><button class="btn btn-sm btn-signal" id="guess-done" type="button">完成</button></span></div></div>';
+    document.body.appendChild(mask);
+    const close = () => { mask.remove(); if (added > 0) location.reload(); };
+    const add = async (btn) => { if (!btn || btn.disabled) return false; const repo = btn.dataset.guessAdd, program = btn.dataset.guessProgram, localVersion = btn.dataset.guessVersion || ""; btn.disabled = true; const oldText = btn.textContent; btn.textContent = "加入中…"; try { const res = await invoke("add_source", { repo, program, localVersion }); if (!res || !res.ok) { toast((res && res.error) || "加入失败", true); btn.disabled = false; btn.textContent = oldText; return false; } existing.add(repo.toLowerCase()); added++; btn.textContent = "已加入"; return true; } catch (e) { toast(String(e), true); btn.disabled = false; btn.textContent = oldText; return false; } };
+    $$("[data-guess-add]", mask).forEach((b) => { b.onclick = () => add(b); });
+    const highBtn = $("#guess-add-high", mask); if (highBtn) highBtn.onclick = async () => { if (highBtn.disabled) return; highBtn.disabled = true; const all = $$("[data-guess-add][data-guess-high='1']", mask).filter((b) => !b.disabled); for (const b of all) { if (!(await add(b))) break; } toast("已加入 " + added + " 个高置信更新源"); highBtn.textContent = "已处理"; };
+    const done = $("#guess-done", mask); if (done) done.onclick = close; const closeX = $("#guess-close", mask); if (closeX) closeX.onclick = close;
+    mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
+  }
+
   async function pageSources() {
     $$("[data-design-preview]").forEach((e) => e.remove());
     const grid = $(".gh-grid");
@@ -505,7 +508,7 @@
           <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-rename-source="${esc(s.id)}" data-repo="${esc(s.repo)}" type="button">${window.__sdLang === "en-US" ? "Rename" : "改名"}</button><button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
           ${s.reason ? `<div class="small muted" title="${esc(s.reason)}" style="overflow-wrap:anywhere">${esc(s.reason)}</div>` : ""}
         </article>`;
-      }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "去「自动发现」看看本机程序能匹配到哪些仓库。"));
+      }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "点右上角「猜仓库」，从本机程序里找可能的 GitHub 仓库。"));
       $$("[data-rename-source]", grid).forEach((b) => { b.onclick = async () => {
         const en = window.__sdLang === "en-US";
         const input = await sdPrompt(en ? "GitHub repository (owner/repo) or repository URL:" : "填写正确的 GitHub 仓库（owner/repo）或仓库链接：", b.dataset.repo);
@@ -568,7 +571,18 @@
     const search = $(".toolbar .search input"); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
     const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
     paint();
-    const check = $$(".heading-actions .btn")[0];
+    const guess = $("#guess-sources");
+    if (guess) guess.onclick = async () => {
+      if (guess.disabled) return;
+      guess.disabled = true; const lbl = guess.querySelector("span"); if (lbl) lbl.textContent = "正在猜测…";
+      try {
+        const [r, saved] = await Promise.all([invoke("discover_sources"), invoke("list_github_sources")]);
+        if (!r || !r.ok) throw new Error((r && r.error) || "扫描失败");
+        const existing = new Set(((saved && saved.ok && saved.items) || []).map((s) => String(s.repo || "").toLowerCase()));
+        openGuessDialog(r.items || [], existing);
+      } catch (e) { toast("猜仓库失败：" + String(e), true); } finally { guess.disabled = false; if (lbl) lbl.textContent = "猜仓库"; }
+    };
+    const check = $$(".heading-actions .btn").find((b) => /核对/.test(b.textContent));
     if (check) check.onclick = async () => {
       if (check.disabled) return;
       check.disabled = true; setTopMeta(`正在核对 ${n} 个源…`);
@@ -622,78 +636,6 @@
     const checkBtn = $("#web-check", panel); if (checkBtn) checkBtn.onclick = async () => { checkBtn.disabled = true; try { const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { checkBtn.disabled = false; } };
     const urlInput = $("#web-url", panel); if (urlInput) urlInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (addBtn) addBtn.click(); } };
     await paint();
-  }
-
-  async function pageDiscover() {
-    const panel = $(".panel-body");
-    if (!panel) return;
-    let all = [], existing = new Set(), confidence = "all", query = "";
-    const rescan = $$(".heading-actions .btn")[0];
-    const addAll = $$(".heading-actions .btn")[1];
-    const addOne = async (it) => {
-      const res = await invoke("add_source", { repo: it.repo, program: it.program, localVersion: it.local_version || "" });
-      if (!res || !res.ok) { toast((res && res.error) || "加入失败", true); return false; }
-      existing.add(it.repo.toLowerCase()); return true;
-    };
-    const pending = () => all.filter((it) => !existing.has(it.repo.toLowerCase()));
-    const paint = () => {
-      const rows = pending();
-      const counts = { all: rows.length, high: rows.filter((it) => it.confidence === "high").length, low: rows.filter((it) => it.confidence !== "high").length };
-      const chips = $(".chips");
-      if (chips) {
-        chips.innerHTML = [["all", "待确认"], ["high", "高置信"], ["low", "低置信"]].map(([k, label]) => `<button class="chip${confidence === k ? " is-on" : ""}" data-conf="${k}" type="button">${label}<span class="count">${counts[k]}</span></button>`).join("");
-        chips.onclick = (e) => { const b = e.target.closest("[data-conf]"); if (!b) return; confidence = b.dataset.conf; paint(); };
-      }
-      const shown = rows.filter((it) => (confidence === "all" || (confidence === "high" ? it.confidence === "high" : it.confidence !== "high")) && (!query || (it.program + " " + it.repo + " " + (it.reason || "")).toLowerCase().includes(query)));
-      panel.innerHTML = shown.map((it) => {
-        const high = it.confidence === "high";
-        return `<div class="detect-row" data-repo="${esc(it.repo)}">
-          <span class="detect-ico ${high ? "is-signal" : ""}" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
-          <div class="detect-main"><div class="detect-name">${esc(it.program)} <span class="tag ${high ? "tag-ok" : "tag-warn"}">${high ? "高置信" : "低置信"}</span></div>
-          <div class="detect-path" title="${esc(it.reason || "")}">${esc(it.repo)} · ${esc(it.reason || "")}</div></div>
-          <div class="detect-side"><span class="mono small">${esc(it.local_version || "")}</span><button class="btn btn-sm ${high ? "btn-signal" : ""}" data-add="${esc(it.repo)}" type="button">加入</button></div></div>`;
-      }).join("") || emptyHtml(rows.length ? "没有符合条件的发现项" : "没有待确认的发现项", rows.length ? "换个置信度或清空搜索。" : "本机程序暂时没有匹配到新的 GitHub 仓库。可以稍后重新扫描。");
-      $$("[data-add]", panel).forEach((b) => {
-        b.onclick = async () => {
-          const it = all.find((x) => x.repo === b.dataset.add); if (!it || b.disabled) return;
-          b.disabled = true;
-          if (await addOne(it)) { toast(`已加入更新源 ${it.repo}`); paint(); } else b.disabled = false;
-        };
-      });
-      const foot = $(".panel-foot"); if (foot) foot.innerHTML = `<span class="small muted">共 ${rows.length} 个待确认，已全部列出</span>`;
-      const nav = $(".n-discover .nav-count"); if (nav) nav.textContent = rows.length;
-      setTopMeta(`已扫描本机程序 · ${rows.length} 个待确认`);
-      if (addAll) addAll.disabled = counts.high === 0;
-      if (rescan) rescan.disabled = false;
-    };
-    const scan = async () => {
-      panel.innerHTML = skeletonListHtml("正在查看已安装程序并匹配仓库…", 5);
-      if (rescan) rescan.disabled = true;
-      if (addAll) addAll.disabled = true;
-      const chips = $(".chips"); if (chips) chips.innerHTML = "";
-      try {
-        const [r, saved] = await Promise.all([invoke("discover_sources"), invoke("list_github_sources")]);
-        if (!r || !r.ok) { panel.innerHTML = emptyHtml("扫描没有完成", (r && r.error) || "请稍后重试。"); if (rescan) rescan.disabled = false; return; }
-        existing = new Set(((saved && saved.ok && saved.items) || []).map((s) => s.repo.toLowerCase()));
-        const seen = new Set();
-        all = (r.items || []).filter((it) => {
-          const key = (it.program + "|" + it.repo).toLowerCase();
-          if (seen.has(key)) return false; seen.add(key); return true;
-        }).sort((a, b) => (a.confidence === "high" ? 0 : 1) - (b.confidence === "high" ? 0 : 1) || String(a.program).localeCompare(String(b.program)));
-        paint();
-      } catch (e) { panel.innerHTML = emptyHtml("扫描没有完成", String(e)); if (rescan) rescan.disabled = false; }
-    };
-    if (rescan) rescan.onclick = scan;
-    if (addAll) addAll.onclick = async () => {
-      if (addAll.disabled) return;
-      const high = pending().filter((it) => it.confidence === "high");
-      addAll.disabled = true;
-      for (const it of high) { if (!(await addOne(it))) break; }
-      toast(`已加入 ${high.length} 个高置信更新源`); paint();
-    };
-    const search = $(".toolbar .search input"); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
-    const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
-    await scan();
   }
 
   async function pageHistory() {
@@ -768,7 +710,6 @@
     const generalHtml = '<section class="settings-card" id="runtime-general"><h3>系统与更新源</h3>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载后自动扫描残留</div><div class="setting-desc">关闭后，卸载结束只记录结果，不自动展开残留清单；仍可稍后手动扫描。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="scan_residual_after_uninstall" aria-label="卸载后自动扫描残留"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载前创建系统还原点</div><div class="setting-desc">官方卸载程序会改注册表；开启时先调用 Windows 还原点，失败原因会写入历史。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="restore_point_before_reg" aria-label="卸载前创建系统还原点"></button></div></div>' +
-      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">自动发现 GitHub 更新源</div><div class="setting-desc">启动时按内置官方仓库映射登记高置信来源，已有来源不重复。后台到期的来源按核对间隔逐个检查并保存结果。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="auto_discover" aria-label="自动发现 GitHub 更新源"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">GitHub 个人访问令牌</div><div class="setting-desc" id="gh-token-status">正在读取凭据状态…</div><div class="setting-desc gh-token-help"><p>不填时按匿名额度请求：每小时 60 次，用完会收到 HTTP 403。令牌用当前用户的 Windows 凭据加密保存，不进配置文件。</p><p>Classic 令牌（ghp_…）：至少勾选 public_repo；要核对私有仓库再勾 repo。 <button class="link-btn" type="button" data-project-link="github_pat_classic">生成 Classic 令牌</button></p><p>Fine-grained 令牌（github_pat_…）：Repository access 选 Public repositories，Repository permissions → Contents 设为 Read-only；要核对私有仓库时改选对应仓库。 <button class="link-btn" type="button" data-project-link="github_pat_fine">生成 Fine-grained 令牌</button></p></div></div><div class="setting-ctl"><input class="input code-field" id="gh-token-input" type="password" autocomplete="off" placeholder="ghp_… 或 github_pat_…" aria-label="GitHub 个人访问令牌" style="width:190px"><button class="btn btn-sm btn-signal" id="gh-token-save" type="button">保存</button><button class="btn btn-sm btn-quiet" id="gh-token-clear" type="button">清除</button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">校验下载签名</div><div class="setting-desc">开启时，下载的更新资产会重新计算 Authenticode 并记录 SHA-256；关闭后跳过签名校验，按无签名策略处理。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="verify_signature" aria-label="校验下载签名"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">无签名安装包</div><div class="setting-desc">拦截：签名未通过就不能升级；确认：下载后每次升级都要再次确认；允许：按策略直接进入升级队列。</div></div><div class="setting-ctl"><select class="select" data-gen-select="unsigned_policy" aria-label="无签名安装包"><option value="block">拦截</option><option value="confirm">升级前确认</option><option value="allow">允许</option></select></div></div>' +
@@ -790,7 +731,7 @@
       const groups = [
         ["general", "#language-select"],
         ["uninstall", "[data-gen-bool='scan_residual_after_uninstall'], [data-gen-bool='restore_point_before_reg'], [data-gen-number='quarantine_days']"],
-        ["sources", "[data-gen-bool='auto_discover'], [data-gen-select='prerelease_policy'], #gh-token-input, [data-gen-number='check_interval_hours']"],
+        ["sources", "[data-gen-select='prerelease_policy'], #gh-token-input, [data-gen-number='check_interval_hours']"],
         ["repo", "#repo-dir-input, [data-gen-number='repo_keep'], [data-gen-number='repo_max_mb']"],
         ["security", "[data-gen-bool='verify_signature'], [data-gen-select='unsigned_policy'], #admin-restart"],
         ["network", "[data-gen-text='proxy_url'], [data-gen-text='mirror_url']"],
@@ -1065,7 +1006,7 @@
     const nav = $(".n-all .nav-count"); if (nav) nav.textContent = progs.length;
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = async () => { acts[0].disabled = true; toast("正在核对更新源…"); try { const res = await invoke("check_sources", { token: null }); toast(res && res.ok ? ("核对完成：" + res.checked + " 个") : ((res && res.error) || "核对失败"), !(res && res.ok)); if (res && res.ok) setTimeout(() => location.reload(), 800); } catch (e) { toast("核对失败：" + String(e), true); } finally { acts[0].disabled = false; } };
-    if (acts[1]) acts[1].onclick = () => { location.href = "discover.html"; };
+    if (acts[1]) { acts[1].innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新源</span>'; acts[1].classList.remove("btn-primary"); acts[1].onclick = () => { location.href = "sources.html"; }; }
     let filter = "app", query = "", asc = true;
     const parseDate = (s) => { s = String(s || "").trim(); if (/^\d{8}$/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8); if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) return s.replace(/\//g, "-").slice(0, 10); return ""; };
     const isRecent = (p) => { const d = parseDate(p.install_date); if (!d) return false; const t = Date.parse(d + "T00:00:00"); return Number.isFinite(t) && (Date.now() - t) >= 0 && (Date.now() - t) <= 30 * 86400000; };
@@ -1671,7 +1612,7 @@
   const routes = {
         all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,
         installers: renderInstallers, capture: renderCapture, migrate: renderMigrate, drivers: renderDrivers,
-        sources: pageSources, discover: pageDiscover, history: pageHistory, activity: pageActivity, settings: pageSettings,
+        sources: pageSources, discover: () => { location.replace("sources.html"); }, history: pageHistory, activity: pageActivity, settings: pageSettings,
       };
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
       const navCounts = refreshNavCounts();

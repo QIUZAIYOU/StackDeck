@@ -760,7 +760,6 @@ pub fn run() {
             });
             let source_handle = app.handle().clone();
             std::thread::spawn(move || {
-                if store::load().settings.auto_discover { let added = stackcore::features::auto_discover_sources(); if !added.is_empty() { let _ = source_handle.emit("sources-updated", json!({"added": added})); } }
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(30));
                     let checked = stackcore::features::auto_check_due_sources();
