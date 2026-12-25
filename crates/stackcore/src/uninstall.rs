@@ -271,20 +271,19 @@ pub fn kill_processes_using(dir: &str) -> Vec<String> {
     let mut killed = Vec::new();
     let target = util::norm_path(dir).to_lowercase();
     if target.is_empty() { return killed; }
-    let script = format!(
-        r#"Get-CimInstance Win32_Process | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith('{}') }} | ForEach-Object {{ $_.ProcessId }}"#,
-        target.replace('\'', "''")
-    );
-    let Ok(out) = util::quiet_powershell(&script).output() else { return killed };
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let pid = line.trim();
-        if pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) { continue; }
-        let ok = util::quiet_command("taskkill")
-            .args(["/F", "/PID", pid])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if ok { killed.push(pid.to_string()); }
+    let Ok(mut sys) = sysinfo::System::new() else { return killed; };
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut pids = Vec::new();
+    for (pid, proc_) in sys.processes() {
+        if let Some(exe) = proc_.exe() {
+            let exe_s = util::norm_path(&exe.to_string_lossy()).to_lowercase();
+            if util::path_starts_with(&exe_s, &target) { pids.push(*pid); }
+        }
+    }
+    for pid in pids {
+        if let Some(p) = sys.process(pid) {
+            if p.kill_with(sysinfo::Signal::Kill).unwrap_or(false) { killed.push(pid.to_string()); }
+        }
     }
     killed
 }

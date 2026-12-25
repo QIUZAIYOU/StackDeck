@@ -1,6 +1,6 @@
 [package]
 name = "stackdeck-setup"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2021"
 description = "StackDeck branded installer"
 

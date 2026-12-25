@@ -96,11 +96,20 @@ $apps = @(Get-StartApps | Where-Object { $_.AppID -like '*!*' } | ForEach-Object
 })
 [PSCustomObject]@{ Pkgs = @($pkgs); Apps = $apps } | ConvertTo-Json -Depth 5 -Compress
 "#;
-    let out = util::quiet_powershell(script).output();
-    let Ok(out) = out else { return vec![] };
-    if !out.status.success() { return vec![]; }
+    let out = match util::quiet_powershell(script).output() {
+        Ok(o) => o,
+        Err(e) => { crate::diagnostics::warn("store-packages", &format!("启动 PowerShell 枚举商店包失败：{e}")); return vec![]; }
+    };
+    if !out.status.success() {
+        let err: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(400).collect();
+        crate::diagnostics::warn("store-packages", &format!("PowerShell 枚举商店包失败（退出码 {:?}）：{err}", out.status.code()));
+        return vec![];
+    }
     let text = String::from_utf8_lossy(&out.stdout);
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else { return vec![] };
+    let root = match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(v) => v,
+        Err(e) => { crate::diagnostics::warn("store-packages", &format!("商店包 JSON 无法解析：{e}")); return vec![]; }
+    };
 
     // 包名 → 开始菜单里的显示名
     let mut titles: std::collections::HashMap<String, String> = std::collections::HashMap::new();

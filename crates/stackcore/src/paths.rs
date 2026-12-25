@@ -228,11 +228,7 @@ fn count_tree(src: &Path) -> (u64, u64) {
 }
 
 fn free_space(target: &str) -> Option<u64> {
-    let drive = target.chars().take(2).collect::<String>();
-    let out = crate::util::quiet_powershell(&format!(
-        r#"(Get-PSDrive -Name '{}' | Select-Object -ExpandProperty Free)"#,
-        drive.trim_end_matches(':')))
-        .output().ok()?;
-    if !out.status.success() { return None; }
-    String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().ok()
+    let drive = target.chars().next()?;
+    if !drive.is_ascii_alphabetic() { return None; }
+    crate::util::free_space(&format!("{}:\\", drive))
 }

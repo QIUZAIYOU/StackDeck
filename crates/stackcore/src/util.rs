@@ -41,6 +41,37 @@ pub fn open_url(url: &str) -> bool {
 #[cfg(not(windows))]
 pub fn open_url(_url: &str) -> bool { false }
 
+/// 以管理员身份启动程序（UAC 原生 ShellExecuteW runas，不经过 PowerShell）。
+#[cfg(windows)]
+pub fn run_as_admin(exe: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect() };
+    let verb = wide("runas");
+    let file = wide(exe);
+    let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    result as isize > 32
+}
+
+#[cfg(not(windows))]
+pub fn run_as_admin(_exe: &str) -> bool { false }
+
+/// 目标路径所在磁盘的可用字节数（Win32 GetDiskFreeSpaceExW，不经过 PowerShell）。
+#[cfg(windows)]
+pub fn free_space(path: &str) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    let mut total = 0u64;
+    let mut free = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+    if ok != 0 { Some(available) } else { None }
+}
+
+#[cfg(not(windows))]
+pub fn free_space(_path: &str) -> Option<u64> { None }
+
 pub fn human_size(bytes: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut n = bytes as f64;

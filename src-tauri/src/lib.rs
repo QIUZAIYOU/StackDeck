@@ -436,8 +436,13 @@ async fn reset_repo_dir() -> Value { match tokio::task::spawn_blocking(stackcore
 fn restart_as_admin() -> Value {
     if stackcore::elevation::is_elevated() { return json!({"ok":true,"already":true,"message":"当前已经是管理员权限"}); }
     let exe = match std::env::current_exe() { Ok(p) => p, Err(e) => return json!({"ok":false,"error":format!("找不到程序路径: {e}")}) };
-    let escaped = exe.to_string_lossy().replace('\'', "''"); let script = format!("$ErrorActionPreference='Stop'; Start-Process -FilePath '{}' -Verb RunAs", escaped);
-    match stackcore::util::quiet_powershell(&script).status() { Ok(s) if s.success() => { std::process::exit(0); }, Ok(s) => json!({"ok":false,"error":format!("提权请求未完成，退出码 {:?}；可能取消了 UAC 或权限策略不允许", s.code())}), Err(e) => json!({"ok":false,"error":format!("无法发起提权: {e}")}) }
+    let exe_text = exe.to_string_lossy().to_string();
+    if stackcore::util::run_as_admin(&exe_text) {
+        std::process::exit(0);
+    }
+    let message = "提权请求未完成：可能取消了 UAC，或权限策略不允许".to_string();
+    stackcore::diagnostics::warn("elevation", &message);
+    json!({"ok":false,"error":message})
 }
 
 #[tauri::command]

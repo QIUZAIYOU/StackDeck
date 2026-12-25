@@ -121,14 +121,9 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
 }
 
 fn free_space_for(target: &str) -> Option<u64> {
-    let drive = target.chars().take(2).collect::<String>();
-    let out = util::quiet_powershell(&format!(
-        r#"(Get-PSDrive -Name '{}' | Select-Object -ExpandProperty Free)"#,
-        drive.trim_end_matches(':')))
-        .output().ok()?;
-    if !out.status.success() { return None; }
-    let t = String::from_utf8_lossy(&out.stdout);
-    t.trim().parse::<u64>().ok()
+    let drive = target.chars().next()?;
+    if !drive.is_ascii_alphabetic() { return None; }
+    util::free_space(&format!("{}:\\", drive))
 }
 
 pub fn services_pointing_to(root: &str) -> Vec<(String, String)> {
@@ -381,8 +376,11 @@ pub fn execute(a: &Assessment, start_probe: bool) -> MigrateResult {
                     p = r.location.replace('\'', "''"),
                     t = newv.replace('\'', "''")
                 );
-                let ok = util::quiet_powershell(&ps)
-                    .status().map(|s| s.success()).unwrap_or(false);
+                let ok = match util::quiet_powershell(&ps).status() {
+                    Ok(s) => s.success(),
+                    Err(e) => { crate::diagnostics::warn("migrate", &format!("改写快捷方式失败（{}）：{e}", r.location)); false }
+                };
+                if !ok { crate::diagnostics::warn("migrate", &format!("改写快捷方式失败：{}", r.location)); }
                 if ok { written.push(r.clone()); res.rewritten += 1; }
             }
             _ => {}

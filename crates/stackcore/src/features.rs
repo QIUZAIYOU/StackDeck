@@ -5,15 +5,25 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 fn ps_json(script: &str) -> Result<Value, String> {
-    let out = util::quiet_powershell(script).output().map_err(|e| format!("系统查询启动失败：{e}"))?;
-    if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect()); }
+    let out = util::quiet_powershell(script).output().map_err(|e| {
+        let msg = format!("系统查询启动失败：{e}");
+        crate::diagnostics::warn("powershell", &msg);
+        msg
+    })?;
+    if !out.status.success() {
+        let msg: String = String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect();
+        crate::diagnostics::warn("powershell", &format!("系统查询命令失败（退出码 {:?}）：{}", out.status.code(), msg));
+        return Err(msg);
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let text = text.trim().trim_start_matches('\u{feff}');
     if text.is_empty() { return Ok(Value::Null); }
-    serde_json::from_str(text).map_err(|e| format!("系统查询返回无法解析：{e}"))
+    serde_json::from_str(text).map_err(|e| {
+        let msg = format!("系统查询返回无法解析：{e}");
+        crate::diagnostics::warn("powershell", &format!("{msg}：{}", text.chars().take(300).collect::<String>()));
+        msg
+    })
 }
-
-fn ps_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "''")) }
 
 /// 只读取系统真实登记的 PnP 驱动、签名状态和未正常工作的设备。
 const DRIVER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
@@ -29,23 +39,73 @@ pub fn scan_drivers() -> Result<Value, String> { scan_drivers_force(false) }
 pub fn scan_drivers_force(force: bool) -> Result<Value, String> {
     let lock = DRIVER_SCAN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     { let g = lock.lock().map_err(|_| "驱动缓存锁失效".to_string())?; if !force { if let Some((at, ref v)) = *g { if at.elapsed() < DRIVER_CACHE_TTL { return Ok(v.clone()); } } } }
-    let script = r#"$ErrorActionPreference='SilentlyContinue'
+    let script = r#"$ErrorActionPreference='Stop'
 $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceName } | ForEach-Object {
-  $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $env:SystemRoot ('System32\drivers\' + ($_.InfName -replace '\.inf$','') + '.sys'))
-  [pscustomobject]@{ name=[string]$_.DeviceName; version=[string]$_.DriverVersion; provider=[string]$_.DriverProviderName; date=[string]$_.DriverDate; class=[string]$_.DeviceClass; inf=[string]$_.InfName; signed=($sig.Status -eq 'Valid'); signer=[string]$sig.SignerCertificate.Subject }
+  [pscustomobject]@{ name=[string]$_.DeviceName; version=[string]$_.DriverVersion; provider=[string]$_.DriverProviderName; date=[string]$_.DriverDate; class=[string]$_.DeviceClass; inf=[string]$_.InfName }
 })
 $problems = @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' -and $_.Status -ne 'Unknown' } | ForEach-Object { [pscustomobject]@{ name=[string]$_.FriendlyName; status=[string]$_.Status; class=[string]$_.Class; instance=[string]$_.InstanceId } })
 [pscustomobject]@{ drivers=$drivers; problems=$problems } | ConvertTo-Json -Depth 5 -Compress"#;
-    let mut fresh = ps_json(script)?; if let Some(o) = fresh.as_object_mut() { o.insert("scanned_at".into(), json!(util::now_unix())); } let mut g = lock.lock().map_err(|_| "驱动缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
+    let mut fresh = ps_json(script)?;
+    // 驱动 .sys 的 Authenticode 状态由 Rust 原生 WinVerifyTrust 计算，不再依赖 PowerShell Security 模块。
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    if let Some(drivers) = fresh.get_mut("drivers").and_then(Value::as_array_mut) {
+        let mut cache: std::collections::HashMap<String, (bool, String)> = std::collections::HashMap::new();
+        for d in drivers.iter_mut() {
+            let inf = d.get("inf").and_then(Value::as_str).unwrap_or("").to_string();
+            let stem = inf.strip_suffix(".inf").or_else(|| inf.strip_suffix(".INF")).unwrap_or(&inf).to_string();
+            let sys_path = Path::new(&system_root).join("System32").join("drivers").join(format!("{stem}.sys"));
+            let key = sys_path.to_string_lossy().to_lowercase();
+            let entry = cache.entry(key).or_insert_with(|| {
+                let (signed, status, detail) = authenticode(&sys_path);
+                (signed, if signed { detail } else { format!("{status}：{detail}") })
+            }).clone();
+            if let Some(o) = d.as_object_mut() {
+                o.insert("signed".into(), json!(entry.0));
+                o.insert("signer".into(), json!(entry.1));
+            }
+        }
+    }
+    if let Some(o) = fresh.as_object_mut() { o.insert("scanned_at".into(), json!(util::now_unix())); }
+    let mut g = lock.lock().map_err(|_| "驱动缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
 }
 
-/// 创建系统还原点。结果来自系统命令，不假装成功。
+/// 创建系统还原点。使用 Windows 原生 SRSetRestorePointW，不依赖 PowerShell 或系统还原模块。
+#[cfg(windows)]
 pub fn restore_point(description: &str) -> Result<String, String> {
+    use windows_sys::Win32::System::Restore::{SRSetRestorePointW, BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE, MODIFY_SETTINGS, RESTOREPOINTINFOW, STATEMGRSTATUS};
     let desc = if description.trim().is_empty() { "StackDeck" } else { description.trim() };
-    let script = format!("$ErrorActionPreference='Stop'; Checkpoint-Computer -Description {} -RestorePointType 'MODIFY_SETTINGS'", ps_quote(desc));
-    let out = util::quiet_powershell(&script).output().map_err(|e| format!("无法调用系统还原点：{e}"))?;
-    if out.status.success() { Ok("系统已创建还原点".into()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect::<String>()) }
+    let mut info: RESTOREPOINTINFOW = unsafe { std::mem::zeroed() };
+    info.dwEventType = BEGIN_SYSTEM_CHANGE;
+    info.dwRestorePtType = MODIFY_SETTINGS;
+    let units: Vec<u16> = desc.encode_utf16().take(255).collect();
+    let desc_ptr = unsafe { (std::ptr::addr_of_mut!(info) as *mut u8).add(std::mem::offset_of!(RESTOREPOINTINFOW, szDescription)) as *mut u16 };
+    for (i, unit) in units.iter().enumerate() { unsafe { desc_ptr.add(i).write(*unit); } }
+    let mut status: STATEMGRSTATUS = unsafe { std::mem::zeroed() };
+    let ok = unsafe { SRSetRestorePointW(&info, &mut status) };
+    if ok == 0 {
+        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        let msg = format!("系统还原点创建失败（错误码 {code} / 0x{:08X}）。可能系统保护未开启或权限不足。", status.nStatus as u32);
+        crate::diagnostics::warn("restore-point", &msg);
+        return Err(msg);
+    }
+    let seq = status.llSequenceNumber;
+    info.dwEventType = END_SYSTEM_CHANGE;
+    info.llSequenceNumber = seq;
+    let mut end_status: STATEMGRSTATUS = unsafe { std::mem::zeroed() };
+    let ok_end = unsafe { SRSetRestorePointW(&info, &mut end_status) };
+    if ok_end == 0 {
+        let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        let msg = format!("系统还原点创建结束阶段失败（错误码 {code}）");
+        crate::diagnostics::warn("restore-point", &msg);
+        return Err(msg);
+    }
+    crate::diagnostics::info("restore-point", &format!("已创建系统还原点：{desc}"));
+    Ok("系统已创建还原点".into())
 }
+
+/// 创建系统还原点（非 Windows 占位）。
+#[cfg(not(windows))]
+pub fn restore_point(_description: &str) -> Result<String, String> { Err("系统还原点仅支持 Windows".into()) }
 
 #[cfg(windows)]
 pub fn authenticode(path: &Path) -> (bool, String, String) {
@@ -364,9 +424,9 @@ pub fn purge_expired_quarantine(days: u32) -> Result<Value, String> {
 
 fn run_pnputil(args: &[&str]) -> Result<String, String> {
     let mut cmd = crate::util::quiet_command("pnputil"); cmd.args(args);
-    let out = cmd.output().map_err(|e| format!("无法调用 pnputil：{e}"))?;
+    let out = cmd.output().map_err(|e| { let msg = format!("无法调用 pnputil：{e}"); crate::diagnostics::warn("pnputil", &msg); msg })?;
     let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    if out.status.success() { Ok(text) } else { Err(format!("pnputil 退出码 {:?}：{}", out.status.code(), text.chars().take(800).collect::<String>())) }
+    if out.status.success() { Ok(text) } else { let msg = format!("pnputil 退出码 {:?}：{}", out.status.code(), text.chars().take(800).collect::<String>()); crate::diagnostics::warn("pnputil", &msg); Err(msg) }
 }
 
 /// 读取系统登记的第三方驱动包（pnputil 的真实输出），以及固件设备清单。
@@ -376,9 +436,12 @@ pub fn driver_packages_force(force: bool) -> Result<Value, String> {
     let lock = DRIVER_PKG_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     { let g = lock.lock().map_err(|_| "驱动包缓存锁失效".to_string())?; if !force { if let Some((at, ref v)) = *g { if at.elapsed() < DRIVER_CACHE_TTL { return Ok(v.clone()); } } } }
     // 让 PowerShell 先按 UTF-8 解码 pnputil 的本地化输出；字段位置跨语言固定，避免依赖标签文字。
-    let out = crate::util::quiet_powershell("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; pnputil.exe /enum-drivers").output().map_err(|e| format!("无法调用 pnputil：{e}"))?;
+    let out = match crate::util::quiet_powershell("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; pnputil.exe /enum-drivers").output() {
+        Ok(o) => o,
+        Err(e) => { let msg = format!("无法调用 pnputil：{e}"); crate::diagnostics::warn("driver-packages", &msg); return Err(msg); }
+    };
     let raw = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    if !out.status.success() { return Err(format!("pnputil 退出码 {:?}：{}", out.status.code(), raw.chars().take(800).collect::<String>())); }
+    if !out.status.success() { let msg = format!("pnputil 退出码 {:?}：{}", out.status.code(), raw.chars().take(800).collect::<String>()); crate::diagnostics::warn("driver-packages", &msg); return Err(msg); }
     let mut packages = Vec::new();
     for block in raw.replace("\r\n", "\n").split("\n\n") {
         let mut map = std::collections::BTreeMap::new();
@@ -389,7 +452,7 @@ pub fn driver_packages_force(force: bool) -> Result<Value, String> {
             packages.push(json!({"published":published,"original":get(&["Original Name", "原始名称"]),"provider":get(&["Provider Name", "提供程序名称", "提供商名称"]),"class":get(&["Class Name", "类名称", "类"]),"guid":get(&["Class GUID", "类 GUID"]),"version":get(&["Driver Version", "驱动程序版本"]),"signer":get(&["Signer Name", "签名者名称"])}));
         }
     }
-    let script = r#"$ErrorActionPreference='SilentlyContinue'; @(Get-PnpDevice -Class Firmware -PresentOnly | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
+    let script = r#"$ErrorActionPreference='Stop'; @(Get-PnpDevice -Class Firmware -PresentOnly | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
     let firmware = ps_json(script).unwrap_or_else(|_| json!([]));
     let firmware = if firmware.is_array() { firmware } else if firmware.is_null() { json!([]) } else { json!([firmware]) };
     let fresh = json!({"packages":packages,"firmware":firmware,"raw":raw,"scanned_at":util::now_unix()}); let mut g = lock.lock().map_err(|_| "驱动包缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
