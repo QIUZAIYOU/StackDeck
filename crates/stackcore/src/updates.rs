@@ -95,6 +95,21 @@ fn agent() -> ureq::Agent {
     builder.build().into()
 }
 
+/// 下载安装包专用：不设整次请求总超时，避免大文件在慢网络上被 20 秒总超时截断。
+fn download_agent() -> ureq::Agent {
+    let proxy_url = crate::store::load().settings.proxy_url.trim().to_string();
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(None)
+        .timeout_connect(Some(std::time::Duration::from_secs(20)))
+        .timeout_recv_response(Some(std::time::Duration::from_secs(30)))
+        .timeout_per_read(Some(std::time::Duration::from_secs(120)))
+        .http_status_as_error(false);
+    if !proxy_url.is_empty() { if let Ok(proxy) = ureq::Proxy::new(&proxy_url) { builder = builder.proxy(Some(proxy)); } }
+    builder.build().into()
+}
+
+pub const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 fn wait_suffix(seconds: u64) -> String {
     if seconds == 0 { String::new() }
     else if seconds < 60 { format!("，约 {seconds} 秒后重置") }
@@ -234,7 +249,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
 pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>) -> std::result::Result<String, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(file_name);
-    let agent = agent();
+    let agent = download_agent();
     let mirror = crate::store::load().settings.mirror_url.trim().trim_end_matches('/').to_string();
     // shortcut: 镜像只改写 github.com 资产地址；第三方镜像拿不到令牌，避免把凭据交给镜像。
     let via_mirror = !mirror.is_empty() && url.starts_with("https://github.com/");
@@ -243,9 +258,29 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
     if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
     let mut resp = req.call().map_err(|e| format!("下载失败: {}", e))?;
     if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
-    let bytes = resp.body_mut().read_to_vec().map_err(|e| e.to_string())?;
-    std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-    Ok(util::sha256_bytes(&bytes))
+    // 流式写盘，不受 ureq read_to_vec 默认 10MB 响应上限影响；限制总大小，失败时清理临时文件。
+    use std::io::Read;
+    let tmp = dest_dir.join(format!(".{}.part", file_name));
+    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("无法创建临时下载文件：{e}"))?;
+    let copied = {
+        let mut reader = resp.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1);
+        std::io::copy(&mut reader, &mut file)
+    };
+    drop(file);
+    let copied = match copied {
+        Ok(n) => n,
+        Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(format!("下载中断：{e}")); }
+    };
+    if copied > MAX_DOWNLOAD_BYTES {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("安装包超过下载大小上限（{}）", util::human_size(MAX_DOWNLOAD_BYTES)));
+    }
+    let _ = std::fs::remove_file(&dest);
+    if let Err(e) = std::fs::rename(&tmp, &dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存安装包失败：{e}"));
+    }
+    util::sha256_file(&dest).map_err(|e| e.to_string())
 }
 
 /// 从程序信息猜 GitHub 仓库（自动发现的粗糙版）
@@ -390,5 +425,37 @@ mod tests {
         assert!(guess_repo(&cert).is_empty());
         let normal = Program { name: "Argus".into(), publisher: "Argus Contributors".into(), ..Default::default() };
         assert_eq!(guess_repo(&normal), vec![("arguscontributors/argus".to_string(), "按发布者与程序名推测".to_string())]);
+    }
+
+    #[test]
+    fn downloads_payload_larger_than_ten_megabytes() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let size = 12 * 1024 * 1024usize;
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n");
+            stream.write_all(header.as_bytes()).unwrap();
+            let chunk = vec![0x5Au8; 64 * 1024];
+            let mut left = size;
+            while left > 0 {
+                let n = left.min(chunk.len());
+                stream.write_all(&chunk[..n]).unwrap();
+                left -= n;
+            }
+            let _ = stream.flush();
+        });
+        let dir = std::env::temp_dir().join(format!("stackdeck-download-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sha = download_asset(&format!("http://{addr}/payload.bin"), &dir, "payload.bin", None).expect("large download should succeed");
+        server.join().unwrap();
+        assert_eq!(std::fs::metadata(dir.join("payload.bin")).unwrap().len(), size as u64);
+        assert_eq!(sha.len(), 64);
+        assert!(!dir.join(".payload.bin.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

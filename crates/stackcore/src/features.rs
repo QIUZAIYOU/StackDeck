@@ -594,7 +594,11 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     if src.asset_url.trim().is_empty() { return Err("这个源没有可下载的资产，请先核对更新。".into()); }
     let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
     let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let token = stored_github_token(); let sha = crate::updates::download_asset(&src.asset_url, &dest_dir, &name, token.as_deref())?;
+    let token = stored_github_token();
+    let sha = match crate::updates::download_asset(&src.asset_url, &dest_dir, &name, token.as_deref()) {
+        Ok(sha) => sha,
+        Err(e) => { crate::diagnostics::error("download", &format!("{} 下载 {} 失败：{e}", src.program, src.asset)); return Err(e); }
+    };
     let path = dest_dir.join(&name);
     let cfg = store::load().settings; let verify = cfg.verify_signature; let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
     let (signed, status, detail) = if verify { authenticode(&path) } else { (false, "Skipped".into(), "设置已关闭下载签名校验".into()) };
