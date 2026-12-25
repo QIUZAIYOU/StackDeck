@@ -57,16 +57,15 @@ fn reset_data_dir() -> Value {
 }
 
 #[tauri::command]
-async fn list_programs() -> Value {
+async fn list_programs(force: Option<bool>) -> Value {
+    if force.unwrap_or(false) { inventory::invalidate_cache(); }
     let joined = tokio::task::spawn_blocking(|| {
         match inventory::list_programs() {
             Ok(mut v) => {
-                let procs = inventory::running_processes();
+                let procs: Vec<String> = inventory::running_processes().into_iter().map(|n| n.to_lowercase().replace(".exe", "")).filter(|s| !s.is_empty()).collect();
                 for p in v.iter_mut() {
-                    p.running = procs.iter().any(|n| {
-                        let s = n.to_lowercase();
-                        !s.is_empty() && p.uninstall_string.to_lowercase().contains(&s.replace(".exe", ""))
-                    });
+                    let uninstall_lower = p.uninstall_string.to_lowercase();
+                    p.running = procs.iter().any(|s| uninstall_lower.contains(s));
                 }
                 json!({"ok": true, "items": v})
             }
@@ -126,6 +125,7 @@ fn run_uninstall(program_id: String, silent: bool) -> Value {
     let killed = uninstall::kill_processes_using(&p.install_location);
     let restore_note = if current.restore_point_before_reg { match stackcore::features::restore_point(&format!("StackDeck 卸载 {} 前备份", p.name)) { Ok(m) => m, Err(e) => format!("还原点未创建：{e}") } } else { "设置未要求卸载前创建还原点".into() };
     let (code, out) = uninstall::run_official(p, silent);
+    inventory::invalidate_cache();
     let mut db = store::load();
     store::add_history(&mut db, store::HistoryEntry {
         id: format!("h-{}", util::now_unix()),
@@ -158,6 +158,7 @@ fn run_migration(program: String, target: String, probe: Option<bool>) -> Value 
     };
     let killed = uninstall::kill_processes_using(&a.source);
     let r = migrate::execute(&a, probe.unwrap_or(true));
+    inventory::invalidate_cache();
     json!({"ok": r.ok, "result": r, "error": r.error, "killed": killed})
 }
 
@@ -325,8 +326,9 @@ async fn capture_install(app: tauri::AppHandle, installer: String) -> Value {
 
 
 #[tauri::command]
-async fn driver_packages() -> Value {
-    match tokio::task::spawn_blocking(stackcore::features::driver_packages).await { Ok(Ok(v)) => json!({"ok": true, "data": v}), Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("驱动包读取失败: {e}")}) }
+async fn driver_packages(force: Option<bool>) -> Value {
+    let force = force.unwrap_or(false);
+    match tokio::task::spawn_blocking(move || stackcore::features::driver_packages_force(force)).await { Ok(Ok(v)) => json!({"ok": true, "data": v}), Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("驱动包读取失败: {e}")}) }
 }
 #[tauri::command]
 async fn install_driver_package(path: String) -> Value {
@@ -338,8 +340,9 @@ async fn uninstall_driver_package(published: String) -> Value {
 }
 
 #[tauri::command]
-async fn scan_drivers() -> Value {
-    match tokio::task::spawn_blocking(stackcore::features::scan_drivers).await {
+async fn scan_drivers(force: Option<bool>) -> Value {
+    let force = force.unwrap_or(false);
+    match tokio::task::spawn_blocking(move || stackcore::features::scan_drivers_force(force)).await {
         Ok(Ok(v)) => json!({"ok": true, "data": v}),
         Ok(Err(e)) => json!({"ok": false, "error": e}),
         Err(e) => json!({"ok": false, "error": format!("驱动扫描失败: {e}")}),

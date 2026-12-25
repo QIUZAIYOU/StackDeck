@@ -16,7 +16,19 @@ fn ps_json(script: &str) -> Result<Value, String> {
 fn ps_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "''")) }
 
 /// 只读取系统真实登记的 PnP 驱动、签名状态和未正常工作的设备。
-pub fn scan_drivers() -> Result<Value, String> {
+const DRIVER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+static DRIVER_SCAN_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+static DRIVER_PKG_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+
+/// 驱动安装、卸载或用户手动重新扫描后使缓存失效。
+pub fn invalidate_driver_caches() { if let Some(l) = DRIVER_SCAN_CACHE.get() { if let Ok(mut g) = l.lock() { *g = None; } } if let Some(l) = DRIVER_PKG_CACHE.get() { if let Ok(mut g) = l.lock() { *g = None; } } }
+
+pub fn scan_drivers() -> Result<Value, String> { scan_drivers_force(false) }
+
+/// 驱动扫描耗时较长（约 240 次验签）：默认复用 60 秒内的真实结果；force=true 时强制重新读取。
+pub fn scan_drivers_force(force: bool) -> Result<Value, String> {
+    let lock = DRIVER_SCAN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    { let g = lock.lock().map_err(|_| "驱动缓存锁失效".to_string())?; if !force { if let Some((at, ref v)) = *g { if at.elapsed() < DRIVER_CACHE_TTL { return Ok(v.clone()); } } } }
     let script = r#"$ErrorActionPreference='SilentlyContinue'
 $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceName } | ForEach-Object {
   $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $env:SystemRoot ('System32\drivers\' + ($_.InfName -replace '\.inf$','') + '.sys'))
@@ -24,7 +36,7 @@ $drivers = @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceNam
 })
 $problems = @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -ne 'OK' -and $_.Status -ne 'Unknown' } | ForEach-Object { [pscustomobject]@{ name=[string]$_.FriendlyName; status=[string]$_.Status; class=[string]$_.Class; instance=[string]$_.InstanceId } })
 [pscustomobject]@{ drivers=$drivers; problems=$problems } | ConvertTo-Json -Depth 5 -Compress"#;
-    ps_json(script)
+    let mut fresh = ps_json(script)?; if let Some(o) = fresh.as_object_mut() { o.insert("scanned_at".into(), json!(util::now_unix())); } let mut g = lock.lock().map_err(|_| "驱动缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
 }
 
 /// 创建系统还原点。结果来自系统命令，不假装成功。
@@ -49,7 +61,7 @@ pub fn authenticode(path: &Path) -> (bool, String, String) {
 }
 
 pub fn verify_repo() -> Result<Vec<Value>, String> {
-    let items = store::index_repo();
+    let items = store::refresh_repo_index();
     let dir = store::repo_path();
     Ok(items.into_iter().map(|it| {
         let (signed, status, detail) = authenticode(&dir.join(&it.file));
@@ -119,6 +131,7 @@ pub fn capture_install(installer: &str) -> Result<Value, String> {
         let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c
     } else { std::process::Command::new(&path) };
     let status = cmd.stdin(Stdio::null()).status().map_err(|e| format!("无法启动安装程序：{e}"))?;
+    crate::inventory::invalidate_cache();
     let after = crate::snapshot::capture(7);
     let events = trace::diff(&before, &after);
     let meta = std::fs::metadata(&path).ok();
@@ -251,7 +264,11 @@ fn run_pnputil(args: &[&str]) -> Result<String, String> {
 }
 
 /// 读取系统登记的第三方驱动包（pnputil 的真实输出），以及固件设备清单。
-pub fn driver_packages() -> Result<Value, String> {
+pub fn driver_packages() -> Result<Value, String> { driver_packages_force(false) }
+
+pub fn driver_packages_force(force: bool) -> Result<Value, String> {
+    let lock = DRIVER_PKG_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    { let g = lock.lock().map_err(|_| "驱动包缓存锁失效".to_string())?; if !force { if let Some((at, ref v)) = *g { if at.elapsed() < DRIVER_CACHE_TTL { return Ok(v.clone()); } } } }
     // 让 PowerShell 先按 UTF-8 解码 pnputil 的本地化输出；字段位置跨语言固定，避免依赖标签文字。
     let out = crate::util::quiet_powershell("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; pnputil.exe /enum-drivers").output().map_err(|e| format!("无法调用 pnputil：{e}"))?;
     let raw = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
@@ -269,7 +286,7 @@ pub fn driver_packages() -> Result<Value, String> {
     let script = r#"$ErrorActionPreference='SilentlyContinue'; @(Get-PnpDevice -Class Firmware -PresentOnly | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
     let firmware = ps_json(script).unwrap_or_else(|_| json!([]));
     let firmware = if firmware.is_array() { firmware } else if firmware.is_null() { json!([]) } else { json!([firmware]) };
-    Ok(json!({"packages":packages,"firmware":firmware,"raw":raw}))
+    let fresh = json!({"packages":packages,"firmware":firmware,"raw":raw,"scanned_at":util::now_unix()}); let mut g = lock.lock().map_err(|_| "驱动包缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
 }
 
 /// 用 pnputil 从本地 INF 安装或更新驱动。先创建还原点；输出原样回传，不把需要管理员的操作伪装成功。
@@ -277,6 +294,7 @@ pub fn install_driver_package(path: &str) -> Result<Value, String> {
     let p = Path::new(path.trim().trim_matches('"')); if !p.exists() { return Err("找不到驱动 INF 文件或目录。".into()); }
     let rp = restore_point("StackDeck 安装或更新驱动前备份"); if let Err(e) = rp { return Err(format!("未能创建还原点，未改动驱动：{e}")); }
     let out = run_pnputil(&["/add-driver", &p.to_string_lossy(), "/install"])?;
+    invalidate_driver_caches();
     let mut db = store::load(); let now = util::now_unix(); let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-driver-install"), created: now, title: format!("安装或更新驱动 {}", name), action: "driver_install".into(), program: "Windows 驱动".into(), result: "ok".into(), detail: format!("还原点：{}；{}", rp.unwrap_or_default(), out), undo: None, rollback_state: "none".into() }); let _ = store::save(&db);
     Ok(json!({"ok":true,"output":out,"message":"pnputil 已完成驱动安装或更新；重启后生效的设备会由 Windows 提示"}))
@@ -288,6 +306,7 @@ pub fn uninstall_driver_package(published: &str) -> Result<Value, String> {
     if !ok { return Err("只允许卸载形如 oem12.inf 的第三方驱动包；系统内置驱动不在管理范围。".into()); }
     let rp = restore_point("StackDeck 卸载驱动前备份"); if let Err(e) = rp { return Err(format!("未能创建还原点，未改动驱动：{e}")); }
     let out = run_pnputil(&["/delete-driver", published, "/uninstall", "/force"])?;
+    invalidate_driver_caches();
     let mut db = store::load(); let now = util::now_unix();
     store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-driver-remove"), created: now, title: format!("卸载驱动包 {}", published), action: "driver_uninstall".into(), program: "Windows 驱动".into(), result: "ok".into(), detail: format!("还原点：{}；{}", rp.unwrap_or_default(), out), undo: None, rollback_state: "none".into() }); let _ = store::save(&db);
     Ok(json!({"ok":true,"output":out,"message":"驱动包已从系统存储删除；使用它的设备可能提示重启"}))
@@ -319,6 +338,7 @@ pub fn capture_install_events<F: Fn(&str, u32, &str) + Send>(installer: &str, ca
         if cancel.load(Ordering::SeqCst) { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err("录制已取消；安装程序已终止，未写入追踪记录。".into()); }
         match child.try_wait() { Ok(Some(st)) => break st, Ok(None) => std::thread::sleep(std::time::Duration::from_millis(250)), Err(e) => { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err(format!("无法读取安装器状态：{e}")); } }
     };
+    crate::inventory::invalidate_cache();
     progress("snapshot_after", 65, "安装程序已退出，正在拍安装后快照");
     let after = crate::snapshot::capture(7);
     if cancel.load(Ordering::SeqCst) { let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err("录制已取消，未写入追踪记录。".into()); }
@@ -441,6 +461,7 @@ pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
     let started = util::now_unix();
     let status_out = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
     let code = status_out.code().unwrap_or(-1);
+    crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
     let success = status_out.success() || wait_restart;
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }

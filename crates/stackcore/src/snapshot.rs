@@ -48,9 +48,11 @@ pub const REG_ROOTS: [(&str, &str); 4] = [
 /// 拍一份快照。`depth` 限制目录递归层数（安装目录一般 6 层够）
 pub fn capture(max_depth: u32) -> Snapshot {
     let mut s = Snapshot { created: util::now_unix(), ..Default::default() };
-    for root in file_roots() {
-        walk(std::path::Path::new(&root), &root, 0, max_depth, &mut s.files);
-    }
+    // 各根目录互不重叠，可并行读取元数据；合并到 BTreeMap 后输出与串行遍历完全一致。
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = file_roots().into_iter().filter(|r| std::path::Path::new(r).is_dir()).map(|root| scope.spawn(move || { let mut files = BTreeMap::new(); walk(std::path::Path::new(&root), &root, 0, max_depth, &mut files); files })).collect();
+        for h in handles { if let Ok(mut files) = h.join() { s.files.append(&mut files); } }
+    });
     for (root, path) in REG_ROOTS {
         collect_reg(root, path, &mut s.keys);
     }
@@ -103,4 +105,16 @@ fn list_services() -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parallel_file_walk_matches_sequential_order_and_content() {
+        let mut expected = BTreeMap::new();
+        for root in file_roots() { if std::path::Path::new(&root).is_dir() { walk(std::path::Path::new(&root), &root, 0, 2, &mut expected); } }
+        let actual = capture(2);
+        assert_eq!(expected, actual.files);
+    }
 }

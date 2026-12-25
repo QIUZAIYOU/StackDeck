@@ -199,27 +199,30 @@ pub fn repo_path() -> PathBuf {
     crate::paths::repo_dir()
 }
 
-pub fn index_repo() -> Vec<RepoItem> {
+type HashKey = (std::path::PathBuf, u64, u128);
+static HASH_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<HashKey, String>>> = std::sync::OnceLock::new();
+
+fn hash_key(path: &Path, md: &std::fs::Metadata) -> HashKey { let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0); (path.to_path_buf(), md.len(), modified) }
+
+/// 普通浏览索引复用未变化文件的 SHA-256；手动“校验全部”走 refresh_repo_index 强制重算。
+pub fn index_repo() -> Vec<RepoItem> { index_repo_inner(false) }
+pub fn refresh_repo_index() -> Vec<RepoItem> { index_repo_inner(true) }
+
+fn index_repo_inner(recompute: bool) -> Vec<RepoItem> {
     let dir = repo_path();
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(&dir) else { return out };
+    let cache = HASH_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     for e in rd.flatten() {
         let p = e.path();
-        if !p.is_file() { continue; }
+        let Ok(md) = e.metadata() else { continue }; if !md.is_file() { continue; }
         let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        let size = md.len();
         if !is_installer(&name) { continue; }
-        out.push(RepoItem {
-            id: format!("repo-{}", name),
-            program: guess_program(&name),
-            version: guess_version(&name),
-            file: name,
-            size,
-            sha256: util::sha256_file(&p).unwrap_or_default(),
-            signed: false,
-            source: "本地".into(),
-            added: 0,
-        });
+        let key = hash_key(&p, &md);
+        let cached = if recompute { None } else { cache.lock().ok().and_then(|g| g.get(&key).cloned()) };
+        let sha256 = match cached { Some(h) => h, None => { let h = util::sha256_file(&p).unwrap_or_default(); if let Ok(mut g) = cache.lock() { g.insert(key, h.clone()); } h } };
+        out.push(RepoItem { id: format!("repo-{}", name), program: guess_program(&name), version: guess_version(&name), file: name, size, sha256, signed: false, source: "本地".into(), added: 0 });
     }
     out
 }

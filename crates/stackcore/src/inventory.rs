@@ -10,7 +10,26 @@ const UNINSTALL_VIEWS: [(&str, &str, bool); 3] = [
     ("HKCU", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", true),
 ];
 
+
+const LIST_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+static LIST_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<Program>)>>> = std::sync::OnceLock::new();
+
+/// 写操作（卸载、迁移、安装、升级）或手动强制刷新后调用，下一次读取重新枚举。
+pub fn invalidate_cache() {
+    if let Some(lock) = LIST_CACHE.get() { if let Ok(mut g) = lock.lock() { *g = None; } }
+}
+
+/// 读取程序清单：30 秒内复用同一份真实枚举结果。锁在枚举期间持有，因此并发调用只会真正枚举一次，其余等待同一结果。
 pub fn list_programs() -> std::result::Result<Vec<Program>, String> {
+    let lock = LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = lock.lock().map_err(|_| "程序清单缓存锁失效".to_string())?;
+    if let Some((at, ref cached)) = *guard { if at.elapsed() < LIST_CACHE_TTL { return Ok(cached.clone()); } }
+    let fresh = list_programs_uncached()?;
+    *guard = Some((std::time::Instant::now(), fresh.clone()));
+    Ok(fresh)
+}
+
+fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
     let mut out: Vec<Program> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -148,16 +167,24 @@ pub fn is_running(p: &Program) -> bool {
         .any(|n| n.to_lowercase().contains(&stem))
 }
 
-/// 用 tasklist 取进程名
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fresh_inventory_cache_is_reused_and_invalidation_clears_it() {
+        let lock = LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        *lock.lock().unwrap() = Some((std::time::Instant::now(), vec![Program { name: "__cache_probe__".into(), ..Default::default() }]));
+        let got = list_programs().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "__cache_probe__");
+        invalidate_cache();
+        assert!(lock.lock().unwrap().is_none());
+    }
+}
+
+/// 读取当前进程名。走 sysinfo 的本地系统调用，不再为每次刷新启动 tasklist 子进程。
 pub fn running_processes() -> Vec<String> {
-    let out = util::quiet_command("tasklist")
-        .args(["/FO", "CSV", "/NH"])
-        .output();
-    let Ok(out) = out else { return vec![] };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter_map(|l| l.split(',').next())
-        .map(|s| s.trim_matches('"').to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
+    let Ok(mut sys) = sysinfo::System::new() else { return vec![] };
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.processes().values().map(|p| p.name().to_string_lossy().to_string()).filter(|s| !s.is_empty()).collect()
 }
