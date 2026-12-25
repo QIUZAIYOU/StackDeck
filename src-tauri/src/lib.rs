@@ -92,7 +92,7 @@ fn list_web_sources() -> Value {
             });
             if let Some(p) = matched {
                 if s.local_version != p.version { s.local_version = p.version.clone(); changed = true; }
-                if !s.bound_program_id.trim().is_empty() && s.program != p.name { s.program = p.name.clone(); changed = true; }
+                if !s.bound_program_id.trim().is_empty() && (s.program != p.name || s.name != p.name) { s.program = p.name.clone(); s.name = p.name.clone(); changed = true; }
             }
         }
     }
@@ -132,6 +132,7 @@ fn bind_web_source_program(id: String, program_id: Option<String>) -> Value {
         let Ok(programs) = inventory::list_programs() else { return json!({"ok": false, "error": "读取本机程序失败"}); };
         let Some(p) = programs.iter().find(|p| p.id == pid) else { return json!({"ok": false, "error": "找不到所选的已安装程序"}); };
         slot.bound_program_id = p.id.clone();
+        slot.name = p.name.clone();
         slot.program = p.name.clone();
         slot.local_version = p.version.clone();
         slot.reason = format!("已绑定本机程序 {} {}，等待重新核对", p.name, p.version);

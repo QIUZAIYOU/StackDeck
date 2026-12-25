@@ -221,10 +221,49 @@ fn pick_installer_from_json(v: &serde_json::Value) -> Option<(String, String)> {
 fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, String)> {
     let origin = origin_of(page_url); if origin.is_empty() { return None; }
     let mut texts: Vec<String> = vec![html.to_string()];
-    if let Ok(re) = Regex::new(r#"(?is)<script[^>]+src=["']([^"']+)["']"#) {
-        for c in re.captures_iter(html).take(4) {
-            let u = resolve(page_url, c[1].trim());
+    if let Ok(re) = Regex::new(r#"(?is)<script[^>]+src=(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#) {
+        for c in re.captures_iter(html).take(14) {
+            let Some(m) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) else { continue };
+            let u = resolve(page_url, m.as_str().trim());
             if u.starts_with("http") { if let Ok(js) = fetch_text_with_referer(&u, page_url) { texts.push(js); } }
+        }
+    }
+    // 脚本里直接写死的安装包 URL（例如百度网盘 semdownload 的渠道包）：收集所有 exe/msi，选版本号最高的一个（同版本优先官网默认渠道）。
+    let mut best_exe: Option<(String, String, String)> = None;
+    if let Ok(re) = Regex::new(r#"https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+\.(?:exe|msi)"#) {
+        for t in &texts {
+            for m in re.find_iter(t) {
+                let url = m.as_str().to_string(); let l = url.to_lowercase();
+                if l.contains("mac") || l.contains(".dmg") || l.contains(".apk") || l.contains(".zip") { continue; }
+                let name = url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string();
+                let ver = version_from_filename(&name); if ver.is_empty() { continue; }
+                let better = match &best_exe { None => true, Some((_, _, bv)) => crate::updates::compare_version(&ver, bv) == std::cmp::Ordering::Greater };
+                if better { best_exe = Some((url, name, ver)); }
+            }
+        }
+    }
+    if let Some(found) = best_exe { return Some(found); }
+    // 页面脚本里的桌面安装清单 JSON（例如即梦的 desktop-release.json）。
+    let mut json_urls: Vec<String> = Vec::new();
+    if let Ok(re) = Regex::new(r#"https?://[^"'\s<>\\]+\.json(?:\?[^"'\s<>\\]*)?"#) {
+        for t in &texts {
+            for m in re.find_iter(t) {
+                let u = m.as_str().trim_end_matches(['\\', ',', ')']).to_string(); let ul = u.to_lowercase();
+                let relevant = ["desktop", "download", "release", "manifest", "version", "client"].iter().any(|k| ul.contains(k));
+                if relevant && !ul.contains("mercury") && !json_urls.iter().any(|x| x == &u) { json_urls.push(u); }
+            }
+        }
+    }
+    for u in json_urls.iter().take(6) {
+        if let Ok(body) = fetch_text_with_referer(u, page_url) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some((dl, ver)) = pick_installer_from_json(&v) {
+                    let url = dl.trim().to_string();
+                    let name = if let Some(n) = head_installer_filename(&url) { n } else { url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string() };
+                    let version = if !ver.is_empty() { ver } else { version_from_filename(&name) };
+                    if !version.is_empty() { return Some((url, name, version)); }
+                }
+            }
         }
     }
     let mut paths: Vec<String> = Vec::new();
@@ -424,6 +463,7 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
         if success {
             slot.program = actual_program.clone();
             slot.local_version = actual_version.clone();
+            if matched.is_some() { slot.name = actual_program.clone(); }
             if let Some(p) = matched { slot.bound_program_id = p.id.clone(); }
             slot.status = "ok".into();
             slot.reason = if matched_name.is_empty() { format!("已追踪安装 · 本地版本 {}（未找到匹配的安装登记）· 记录 {} 条变化 · 退出码 {code}", actual_version, events.len()) } else { format!("已追踪安装 · 本地程序 {} {} · 记录 {} 条变化 · 退出码 {code}", actual_program, actual_version, events.len()) };
