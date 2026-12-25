@@ -173,6 +173,13 @@
   function sdAlert(message, opts) { return sdOpenDialog(Object.assign({ title: "提示", message: String(message == null ? "" : message), cancel: false }, opts || {}, { input: false })); }
   function sdPrompt(message, defaultValue, opts) { return sdOpenDialog(Object.assign({ title: "请输入", message: String(message == null ? "" : message), defaultValue: defaultValue == null ? "" : String(defaultValue) }, opts || {}, { input: true })); }
 
+  let sdResizeTimer = 0;
+  window.addEventListener("resize", () => {
+    const rootEl = document.documentElement;
+    if (!rootEl.classList.contains("sd-resizing")) rootEl.classList.add("sd-resizing");
+    clearTimeout(sdResizeTimer);
+    sdResizeTimer = setTimeout(() => rootEl.classList.remove("sd-resizing"), 180);
+  }, { passive: true });
   const PAGE_TEMPLATE = (($(".page-inner") || {}).innerHTML) || "";
   clearDemo();
 

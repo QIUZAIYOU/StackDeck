@@ -9,7 +9,7 @@ body {
   background: var(--paper);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+  text-rendering: auto;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -568,6 +568,32 @@ html[data-booting] .page-inner > :not(.page-heading):not(.sd-data-loading) { dis
 @keyframes sd-spin { to { transform: rotate(360deg); } }
 @media (max-width: 979px) { .sd-skel-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+/* ── 列表高度自适应与滚动收敛：窗口变化时自动重算，不让整页被长列表拉高 ── */
+.library { flex: 1 1 auto; min-height: 300px; max-height: calc(100vh - 228px); overflow: hidden; }
+.library > .panel { min-height: 0; height: 100%; }
+.library > .panel > .panel-body, .library .soft-list { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+.page-scroll .soft-list, .page-scroll .detect-list, .wizard .panel-body, .wizard-grid .panel-body, .split-2 .panel-body { max-height: clamp(240px, calc(100vh - 300px), 1600px); overflow-y: auto; overscroll-behavior: contain; }
+.detail { position: sticky; top: 0; align-self: start; max-height: calc(100vh - 120px); }
+@supports (height: 100dvh) {
+  .library { max-height: calc(100dvh - 228px); }
+  .page-scroll .soft-list, .page-scroll .detect-list, .wizard .panel-body, .wizard-grid .panel-body, .split-2 .panel-body { max-height: clamp(240px, calc(100dvh - 300px), 1600px); }
+  .detail { max-height: calc(100dvh - 120px); }
+}
+@media (max-height: 720px) {
+  .library { min-height: 240px; max-height: calc(100vh - 190px); }
+  .page-scroll .soft-list, .page-scroll .detect-list, .wizard .panel-body, .wizard-grid .panel-body, .split-2 .panel-body { max-height: calc(100vh - 230px); }
+}
+@media (max-width: 979px) {
+  .library { grid-template-rows: minmax(220px, 1fr) minmax(180px, 0.8fr); max-height: none; height: calc(100vh - 200px); }
+  .detail { position: static; max-height: none; }
+}
+
+/* ── 重绘性能：离屏行跳过布局绘制，窗口缩放期间暂停动画/阴影 ── */
+.soft, .detect-row, .log-line, .gh-card { content-visibility: auto; contain-intrinsic-size: auto 54px; }
+html.sd-resizing *, html.sd-resizing *::before, html.sd-resizing *::after { transition: none !important; animation: none !important; }
+html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd-resizing .settings-card, html.sd-resizing .gh-card { box-shadow: none !important; }
+
+
 /* ── 行内骨架 / 更新进度 / 更新结果 ───────────────── */
 .sd-inline-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
 .sd-inline-skeleton .sd-skel-rows { min-height: 180px; }
@@ -584,7 +610,7 @@ html[data-booting] .page-inner > :not(.page-heading):not(.sd-data-loading) { dis
 .up-progress.is-indeterminate .up-progress-fill { width: 35%; animation: up-indeterminate 1.1s ease-in-out infinite; }
 @keyframes up-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 .up-progress-text { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.up-result-mask { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .52); backdrop-filter: blur(3px); }
+.up-result-mask { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .56); }
 .up-result-card { width: min(680px, 100%); max-height: min(78vh, 720px); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 22px 60px rgba(0, 0, 0, .3); overflow: hidden; }
 .up-result-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 20px 10px; }
 .up-result-head h3 { margin: 0 0 4px; font-size: 17px; }
@@ -600,7 +626,7 @@ html[data-booting] .page-inner > :not(.page-heading):not(.sd-data-loading) { dis
 .up-result-foot { display: flex; justify-content: flex-end; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
 
 /* ── 自绘居中确认弹窗 ─────────────────────────────── */
-.sd-dialog-mask { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .52); backdrop-filter: blur(3px); }
+.sd-dialog-mask { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .56); }
 .sd-dialog-card { width: min(520px, 100%); max-height: min(78vh, 680px); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 22px 60px rgba(0, 0, 0, .3); overflow: hidden; }
 .sd-dialog-head { padding: 18px 20px 6px; }
 .sd-dialog-head h3 { margin: 0; font-size: 16px; }
