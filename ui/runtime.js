@@ -1033,6 +1033,292 @@
     render();
   }
 
+  async function renderUpdates() {
+    const root = $(".page-inner");
+    // 先保留设计稿的标题、工具栏与卡片布局，仅把列表区换成行内骨架。
+    root.innerHTML = PAGE_TEMPLATE;
+    const skLib = $(".library", root);
+    if (skLib) { skLib.style.display = "block"; skLib.innerHTML = '<div class="panel"><div class="panel-body" style="max-height:none">' + skeletonListHtml("正在读取待更新程序…", 6) + '</div></div>'; }
+    const skCallout = $(".callout", root); if (skCallout) skCallout.style.display = "none";
+    const skToolbar = $(".toolbar", root); if (skToolbar) skToolbar.style.display = "none";
+    ready();
+    const r = resultError(await invoke("list_github_sources"), "更新源读取失败");
+    const readyItems = (r.items || []).filter((s) => hasNewer(s));
+    const allSources = r.items || [];
+    const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = readyItems.length;
+    setTopMeta(readyItems.length + " 个待升级");
+    root.innerHTML = PAGE_TEMPLATE;
+    const callout = $(".callout", root);
+    const headingActions = $(".page-heading .heading-actions", root);
+    const searchInput = $(".toolbar .search input", root);
+    const chipsEl = $(".toolbar .chips", root);
+    const toolbarRight = $(".toolbar .toolbar-right", root);
+    const SORT_KEY = "sd.update.sort";
+    const ORDER_KEY = "sd.update.order";
+    let manual = [];
+    try { const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]"); if (Array.isArray(saved)) manual = saved.map(String); } catch (_) { manual = []; }
+    let sortMode = "manual";
+    try { const savedSort = localStorage.getItem(SORT_KEY); if (["name", "name-desc", "ready", "pending"].includes(savedSort)) sortMode = savedSort; } catch (_) { sortMode = "manual"; }
+    let ordered = [];
+    let filterMode = "all";
+    let query = "";
+    let busy = false;
+    let summary = "";
+    let lastResults = [];
+    let selectedDetail = null;
+    const states = new Map();
+    const progressTimers = new Map();
+    const selected = new Set(readyItems.map((s) => s.id));
+    const persistManual = (ids) => { manual = ids.slice(); try { localStorage.setItem(ORDER_KEY, JSON.stringify(manual)); } catch (_) { /* 本地排序不可用不影响更新 */ } };
+    const sortItems = (items) => {
+      const indexed = items.map((s, i) => ({ s, i }));
+      if (sortMode === "name") return indexed.sort((a, b) => String(a.s.program || "").localeCompare(String(b.s.program || ""), "zh-CN", { numeric: true }) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "name-desc") return indexed.sort((a, b) => String(b.s.program || "").localeCompare(String(a.s.program || ""), "zh-CN", { numeric: true }) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "ready") return indexed.sort((a, b) => Number(!!b.s.download_ready) - Number(!!a.s.download_ready) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "pending") return indexed.sort((a, b) => Number(!!a.s.download_ready) - Number(!!b.s.download_ready) || a.i - b.i).map((x) => x.s);
+      const pos = new Map(manual.map((id, idx) => [id, idx]));
+      return indexed.sort((a, b) => { const pa = pos.has(a.s.id) ? pos.get(a.s.id) : 1e9 + a.i; const pb = pos.has(b.s.id) ? pos.get(b.s.id) : 1e9 + b.i; return pa - pb; }).map((x) => x.s);
+    };
+    const matches = (s) => {
+      if (filterMode === "stable" && s.prerelease) return false;
+      if (filterMode === "pre" && !s.prerelease) return false;
+      if (filterMode === "ready" && !s.download_ready) return false;
+      if (filterMode === "pending" && s.download_ready) return false;
+      if (query && !(String(s.program || "") + " " + String(s.repo || "") + " " + String(s.asset || "")).toLowerCase().includes(query)) return false;
+      return true;
+    };
+    const shortMsg = (m) => { const t = String(m || ""); return t.length > 96 ? t.slice(0, 94) + "…" : t; };
+    const sigFailure = (out) => {
+      const o = out || {};
+      if (o.error) return String(o.error);
+      const sig = o.signature_status || "Unknown";
+      const detail = String(o.signature_detail || "").replace(/[。.]+$/, "");
+      if (sig === "DigestMismatch") return "SHA-256 与仓库提供的摘要不一致，已删除下载文件并拒绝升级" + (detail ? "：" + detail : "");
+      return "下载校验失败（" + sig + "）" + (detail ? "：" + detail : "");
+    };
+    const doneText = (dl) => dl.digest_ok ? ("SHA-256 与仓库提供的摘要一致，可以升级。 SHA-256 " + (dl.sha256 || "")) : (dl.signed ? ("Windows 签名有效，可以升级。 SHA-256 " + (dl.sha256 || "")) : ("仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截，可以升级。 SHA-256 " + (dl.sha256 || "")));
+    const rowFor = (id) => $$("[data-up-row]", root).find((el) => el.dataset.upRow === id);
+    const listEl = () => $(".library .soft-list", root);
+    const detailEl = () => $(".library .detail", root);
+    const setState = (id, text) => {
+      states.set(id, text);
+      const row = rowFor(id); const el = row && $("[data-up-state]", row); if (el) el.textContent = text;
+      const d = $("[data-up-detail-state]", root); if (d && selectedDetail === id) d.textContent = text;
+    };
+    const setBar = (id, p) => {
+      const row = rowFor(id); const box = row && $("[data-up-progress]", row); if (!box) return;
+      box.hidden = false;
+      const fill = $(".up-progress-fill", box); const txt = $(".up-progress-text", box);
+      const phase = (p && p.phase) || "downloading"; const total = Number((p && p.total) || 0); const dl = Number((p && p.downloaded) || 0);
+      box.classList.remove("is-indeterminate", "is-error");
+      if (phase === "verifying") { fill.style.width = "100%"; txt.textContent = "已下载，正在核对 SHA-256…"; }
+      else if (p && p.percent != null) { const pct = Math.max(0, Math.min(100, Number(p.percent))); fill.style.width = pct + "%"; txt.textContent = pct + "%" + (total > 0 ? " · " + human(dl) + " / " + human(total) : " · " + human(dl)); }
+      else { box.classList.add("is-indeterminate"); fill.style.width = "35%"; txt.textContent = dl > 0 ? ("已下载 " + human(dl) + (total > 0 ? " / " + human(total) : "")) : "正在连接下载源…"; }
+    };
+    const stopPoll = (id) => { const t = progressTimers.get(id); if (t) { clearInterval(t); progressTimers.delete(id); } };
+    const hideBar = (id) => { stopPoll(id); const row = rowFor(id); const box = row && $("[data-up-progress]", row); if (box) box.hidden = true; };
+    const startPoll = (id) => {
+      hideBar(id); setBar(id, { phase: "downloading", downloaded: 0, total: null, percent: null });
+      const tick = async () => { try { const p = await invoke("download_progress", { id }); if (p && p.ok) setBar(id, p); } catch (_) { /* 进度轮询失败不影响下载 */ } };
+      tick(); progressTimers.set(id, setInterval(tick, 250));
+    };
+    const showResultDialog = (results, title) => {
+      let mask = $("#up-result-mask"); if (mask) mask.remove();
+      const okCount = results.filter((x) => x.ok).length; const failCount = results.length - okCount;
+      mask = document.createElement("div"); mask.id = "up-result-mask"; mask.className = "up-result-mask";
+      mask.setAttribute("role", "dialog"); mask.setAttribute("aria-modal", "true"); mask.setAttribute("aria-label", title || "更新结果");
+      mask.innerHTML = '<div class="up-result-card"><div class="up-result-head"><div><h3>' + esc(title || "更新结果") + '</h3><p class="small muted">' + esc(summary || "") + '</p></div><button class="icon-btn" type="button" data-up-result-close aria-label="关闭">✕</button></div>'
+        + '<div class="up-result-summary"><span class="tag tag-ok">成功 ' + okCount + '</span><span class="tag ' + (failCount ? "tag-warn" : "tag-ok") + '">失败 ' + failCount + '</span></div>'
+        + '<div class="up-result-list">' + results.map((x) => '<div class="up-result-item ' + (x.ok ? "is-ok" : "is-fail") + '"><span class="up-result-mark" aria-hidden="true">' + (x.ok ? "✓" : "!") + '</span><div class="up-result-main"><strong>' + esc(x.program) + '</strong><p>' + esc(x.message || (x.ok ? "升级完成" : "失败")) + '</p></div></div>').join("") + '</div>'
+        + '<div class="up-result-foot"><button class="btn btn-sm btn-signal" type="button" data-up-result-close>关闭</button></div></div>';
+      document.body.appendChild(mask);
+      const close = () => { mask.remove(); document.removeEventListener("keydown", onKey); };
+      const onKey = (e) => { if (e.key === "Escape") close(); };
+      $$("[data-up-result-close]", mask).forEach((b) => { b.onclick = close; });
+      mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
+      document.addEventListener("keydown", onKey);
+    };
+    const renderCallout = () => {
+      if (!callout) return;
+      callout.style.display = "";
+      if (summary) {
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg><div><strong>' + esc(summary) + '</strong>' + (lastResults.length ? ' <button class="link-btn" type="button" data-up-show-result>查看结果</button>' : '') + '</div>';
+      } else {
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><div><strong>' + readyItems.length + ' 个更新来自 GitHub 更新源。</strong>下载后优先核对仓库提供的 SHA-256 摘要；没有 Windows 签名不再阻止升级；单个失败不会中断后续。</div>';
+      }
+    };
+    const selectedSource = () => ordered.find((s) => s.id === selectedDetail) || ordered.find(matches) || ordered[0];
+    const renderDetail = () => {
+      const detail = detailEl(); if (!detail) return;
+      const s = selectedSource();
+      if (!s) { detail.style.display = "none"; return; }
+      detail.style.display = "";
+      selectedDetail = s.id;
+      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(s.program) + '</h2><p class="detail-pub">' + esc(s.repo) + ' · ' + esc(s.asset || "未匹配资产") + '</p><div class="detail-tags"><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>' + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + '<span class="tag ' + (s.download_ready ? "tag-ok" : "tag-muted") + '">' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span>' + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div></div></div><div class="detail-actions">'
+        + '<button class="btn btn-sm btn-quiet" data-up-move="up" data-up-id="' + esc(s.id) + '" title="上移一位" type="button">↑</button>'
+        + '<button class="btn btn-sm btn-quiet" data-up-move="down" data-up-id="' + esc(s.id) + '" title="下移一位" type="button">↓</button>'
+        + '<button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + ((!s.asset_url || busy || s.done) ? "disabled " : "") + 'type="button">下载并校验</button>'
+        + '<button class="btn btn-sm" data-up-run="' + esc(s.id) + '" ' + ((!s.download_ready || busy || s.done) ? "disabled " : "") + 'type="button">升级</button>'
+        + '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("一键更新到 " + esc(s.latest_version))) + '</span></button>'
+        + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>核对 GitHub SHA-256 摘要</span></div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || "GitHub Release 更新源") + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>打开 GitHub 更新源</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
+    };
+    const paint = () => {
+      ordered = sortItems(readyItems);
+      const visible = ordered.filter(matches);
+      if (!selectedDetail || !ordered.some((s) => s.id === selectedDetail)) selectedDetail = visible[0] ? visible[0].id : (ordered[0] ? ordered[0].id : null);
+      const selCount = ordered.filter((s) => selected.has(s.id) && !s.done).length;
+      const runBtn = $("#up-run-selected", headingActions || root);
+      if (runBtn) { runBtn.disabled = busy || selCount === 0; const span = $("span", runBtn); if (span) span.textContent = busy ? "正在按顺序更新…" : ("一键更新选中（" + selCount + "）"); }
+      const listBody = listEl();
+      // 列表工具栏
+      const listToolbar = $(".library .list-toolbar", root);
+      if (listToolbar) listToolbar.innerHTML = '<span>待升级 <strong>' + readyItems.length + '</strong> 个，已选中 <strong>' + selCount + '</strong> 个</span><span class="inline"><span class="muted">排序安装</span><select id="up-sort" class="input up-inline-select" aria-label="排序安装顺序"><option value="manual">手动顺序</option><option value="name">名称 A → Z</option><option value="name-desc">名称 Z → A</option><option value="ready">已下载优先</option><option value="pending">未下载优先</option></select><button class="btn btn-sm btn-quiet" id="up-toggle-all" type="button">全选 / 清空</button></span>';
+      const sortSel = $("#up-sort", root); if (sortSel) sortSel.value = sortMode;
+      // 筛选标签
+      if (chipsEl) {
+        const counts = { all: readyItems.length, stable: readyItems.filter((s) => !s.prerelease).length, pre: readyItems.filter((s) => s.prerelease).length, ready: readyItems.filter((s) => s.download_ready).length, pending: readyItems.filter((s) => !s.download_ready).length };
+        chipsEl.innerHTML = [["all", "全部"], ["stable", "稳定版"], ["pre", "预发布"], ["ready", "已下载"], ["pending", "未下载"]].map(([k, label]) => '<button class="chip' + (filterMode === k ? " is-on" : "") + '" data-up-chip="' + k + '" type="button">' + label + '<span class="count">' + counts[k] + '</span></button>').join("");
+      }
+      const foot = $(".library .panel-foot .muted", root); if (foot) foot.textContent = "共 " + readyItems.length + " 个待升级程序";
+      renderCallout();
+      if (listBody) {
+        listBody.innerHTML = visible.map((s) => {
+          const idx = ordered.indexOf(s) + 1;
+          const icon = /git/i.test(s.program) ? "terminal" : /code|visual/i.test(s.program) ? "cube" : "window";
+          return '<article class="soft' + (s.id === selectedDetail ? " is-active" : "") + '" data-up-row="' + esc(s.id) + '">'
+            + '<label class="up-check-wrap" title="加入一键更新"><input type="checkbox" data-up-check="' + esc(s.id) + '" ' + (selected.has(s.id) ? "checked " : "") + ((busy || s.done) ? "disabled " : "") + 'aria-label="选择 ' + esc(s.program) + '"><span class="up-order">#' + idx + '</span></label>'
+            + '<span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-' + icon + '"></use></svg></span>'
+            + '<div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(s.program) + '</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>' + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div>'
+            + '<div class="soft-sub"><span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span></div>'
+            + '<div class="small muted" data-up-state>' + esc(states.get(s.id) || "") + '</div>'
+            + '<div class="up-progress" data-up-progress hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>'
+            + '<div class="soft-side"><span class="version-chip is-update">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span><span class="tag ' + (s.done ? "tag-ok" : selected.has(s.id) ? "tag-ok" : "tag-muted") + '">' + (s.done ? "已完成" : selected.has(s.id) ? "已选中" : "未选中") + '</span></div>'
+            + '<svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>';
+        }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。可以用标题栏的「添加更新」输入 GitHub 仓库，或到「GitHub 更新源」核对。");
+      }
+      renderDetail();
+    };
+    const runPipeline = async (s) => {
+      setState(s.id, "正在下载…"); startPoll(s.id);
+      let dl;
+      try { dl = await invoke("download_update", { id: s.id }); } catch (e) { hideBar(s.id); const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + " 下载失败：" + msg); return { ok: false, msg }; }
+      hideBar(s.id);
+      if (!dl || !dl.ok) { const msg = sigFailure(dl); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg }; }
+      const sig = dl.digest_ok ? "SHA-256 与仓库一致" : (dl.signed ? "Windows 签名有效" : "未提供摘要，跳过 Windows 签名拦截");
+      setState(s.id, "下载完成（" + sig + "），正在安装…");
+      let up;
+      try { up = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + " 升级失败：" + msg); return { ok: false, msg }; }
+      if (up && up.ok) { const msg = up.message || "升级完成"; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; return { ok: true, msg }; }
+      const msg = (up && (up.message || up.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg };
+    };
+    const withBusy = async (fn) => { if (busy) return; busy = true; paint(); try { await fn(); } catch (e) { toast(String(e), true); logDiag("error", "update-action", (e && (e.stack || e.message)) || e); } finally { busy = false; paint(); } };
+    const addSourceAction = async () => {
+      const raw = await sdPrompt("输入 GitHub 仓库（owner/repo）或仓库链接：", "", { title: "添加更新", okText: "添加并核对" });
+      if (raw == null) return;
+      const repo = normalizeGithubRepo(raw);
+      if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) { toast("仓库名应为 owner/repo", true); return; }
+      try {
+        const existing = allSources.find((x) => String(x.repo || "").toLowerCase() === repo.toLowerCase());
+        if (!existing) {
+          let progs = [];
+          try { const pr = await invoke("list_programs"); progs = (pr && pr.items) || []; } catch (_) { progs = []; }
+          const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+          const rn = norm(repo.split("/")[1]);
+          let match = null;
+          for (const p of progs) { const pn = norm(p.name); if (!pn || pn.length < 2) continue; if (pn === rn || (rn.includes(pn) || pn.includes(rn)) && Math.min(pn.length, rn.length) >= 3) { match = p; break; } }
+          const out = await invoke("add_source", { repo, program: match ? match.name : (repo.split("/")[1] || repo), localVersion: match ? (match.version || "") : "" });
+          if (!out || !out.ok) throw new Error((out && out.error) || "添加失败");
+          toast(match ? ("已添加 " + repo + "，正在核对最新发布…") : ("已添加 " + repo + "；未匹配到本机已安装程序，仅加入更新源"));
+        } else { toast("更新源已存在，正在重新核对…"); }
+        const res = await invoke("check_sources", { token: null });
+        if (res && res.ok) { toast((existing ? "已重新核对 " : "更新源已添加并核对 ") + repo); setTimeout(() => location.reload(), 700); }
+        else { toast("已添加，但核对失败：" + ((res && res.error) || "未知错误"), true); }
+      } catch (e) { toast(String(e), true); logDiag("error", "add-update-source", repo + "：" + String(e)); }
+    };
+    if (headingActions) {
+      headingActions.innerHTML = '<button class="btn" type="button" id="up-add"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新</span></button><button class="btn" type="button" id="up-recheck"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>重新核对</span></button><button class="btn btn-signal" type="button" id="up-run-selected"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>一键更新选中</span></button>';
+      const addBtn = $("#up-add", root); if (addBtn) addBtn.onclick = addSourceAction;
+      const recheck = $("#up-recheck", root);
+      if (recheck) recheck.onclick = async () => { if (recheck.disabled) return; recheck.disabled = true; setTopMeta("正在重新核对 " + allSources.length + " 个源…"); try { const res = await invoke("check_sources", { token: null }); toast(res && res.ok ? ("核对完成：" + res.checked + " 个") : ((res && res.error) || "核对失败"), !(res && res.ok)); if (res && res.ok) setTimeout(() => location.reload(), 600); } catch (e) { toast("核对失败：" + String(e), true); } finally { recheck.disabled = false; } };
+    }
+    if (toolbarRight) toolbarRight.innerHTML = '<button class="icon-btn" type="button" id="up-refresh-list" aria-label="刷新列表" title="刷新列表"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg></button>';
+    const refreshList = $("#up-refresh-list", root); if (refreshList) refreshList.onclick = () => location.reload();
+    if (searchInput) { searchInput.value = query; searchInput.oninput = () => { query = searchInput.value.trim().toLowerCase(); paint(); }; }
+    if (chipsEl) chipsEl.onclick = (e) => { const b = e.target.closest("[data-up-chip]"); if (!b || busy) return; filterMode = b.dataset.upChip; paint(); };
+    // 委托事件：列表行、详情区、工具栏、复选框、排序
+    root.addEventListener("click", async (e) => {
+      if (e.target.closest("[data-up-chip]")) return;
+      const showRes = e.target.closest("[data-up-show-result]"); if (showRes) { showResultDialog(lastResults, "更新结果"); return; }
+      const toggleOne = e.target.closest("[data-up-toggle-one]"); if (toggleOne) { if (busy) return; const id = toggleOne.dataset.upToggleOne; if (selected.has(id)) selected.delete(id); else selected.add(id); paint(); return; }
+      const row = e.target.closest("[data-up-row]");
+      if (row && !e.target.closest("button") && !e.target.closest("input")) { selectedDetail = row.dataset.upRow; paint(); return; }
+      if (busy) return;
+      const move = e.target.closest("[data-up-move]");
+      if (move) {
+        const ids = ordered.map((s) => s.id); const i = ids.indexOf(move.dataset.upId); const j = move.dataset.upMove === "up" ? i - 1 : i + 1;
+        if (i < 0 || j < 0 || j >= ids.length) return;
+        [ids[i], ids[j]] = [ids[j], ids[i]]; persistManual(ids); sortMode = "manual"; try { localStorage.setItem(SORT_KEY, "manual"); } catch (_) { /* 忽略存储异常 */ } paint(); return;
+      }
+      const toggleAll = e.target.closest("#up-toggle-all"); if (toggleAll) { const active = ordered.filter((s) => !s.done && matches(s)); const allOn = active.length > 0 && active.every((s) => selected.has(s.id)); active.forEach((s) => { if (allOn) selected.delete(s.id); else selected.add(s.id); }); paint(); return; }
+      const btn = e.target.closest("[data-up-dl],[data-up-run],[data-up-one]"); if (!btn) return;
+      const id = btn.dataset.upDl || btn.dataset.upRun || btn.dataset.upOne; const s = readyItems.find((x) => x.id === id); if (!s) return;
+      if (btn.hasAttribute("data-up-dl")) {
+        await withBusy(async () => {
+          setState(s.id, "正在下载…"); startPoll(s.id);
+          try { const out = await invoke("download_update", { id: s.id }); hideBar(s.id); if (out && out.ok) { s.download_ready = true; setState(s.id, doneText(out)); toast(out.digest_ok ? "SHA-256 校验完成，可以升级" : "下载并校验完成", false); } else { const msg = sigFailure(out); setState(s.id, shortMsg(msg)); toast(out && out.signature_status === "DigestMismatch" ? "SHA-256 不一致，已拒绝" : "下载校验失败", true); } }
+          catch (err) { hideBar(s.id); setState(s.id, String(err)); toast(String(err), true); logDiag("error", "download-update", s.program + "：" + String(err)); }
+        });
+        return;
+      }
+      if (btn.hasAttribute("data-up-run")) {
+        await withBusy(async () => {
+          if (!(await sdConfirm("运行已下载的安装包进行静默升级？MSI 使用 /qn，EXE 使用 /S；需要重启的结果会明确标记。", { title: "静默升级" }))) return;
+          setState(s.id, "正在安装升级，请保持程序运行…");
+          try { const out = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); if (out && out.ok) { s.done = true; setState(s.id, "已更新：" + (out.message || "升级完成") + (out.restart ? "（需重启）" : "")); toast(out.message || "升级完成"); setTimeout(() => location.reload(), 1100); } else { const msg = (out && (out.message || out.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); toast(msg, true); } }
+          catch (err) { setState(s.id, String(err)); toast(String(err), true); logDiag("error", "run-upgrade", s.program + "：" + String(err)); }
+        });
+        return;
+      }
+      if (btn.hasAttribute("data-up-one")) {
+        await withBusy(async () => {
+          if (!(await sdConfirm("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？", { title: "一键更新" }))) return;
+          summary = ""; lastResults = []; paint();
+          const res = await runPipeline(s);
+          lastResults = [{ program: s.program, ok: res.ok, message: res.ok ? ("已更新：" + res.msg) : res.msg }]; summary = res.ok ? "更新完成：成功 1 个" : "更新失败：失败 1 个"; paint();
+          if (res.ok) toast("已更新 " + s.program); else toast(s.program + " 更新失败：" + res.msg, true);
+          showResultDialog(lastResults, "更新结果");
+        });
+      }
+    });
+    root.addEventListener("change", (e) => {
+      const cb = e.target.closest("[data-up-check]"); if (cb) { if (busy || !cb.dataset.upCheck) return; if (cb.checked) selected.add(cb.dataset.upCheck); else selected.delete(cb.dataset.upCheck); paint(); return; }
+      const sortSel = e.target.closest("#up-sort"); if (sortSel) { if (busy) { sortSel.value = sortMode; return; } sortMode = sortSel.value; try { localStorage.setItem(SORT_KEY, sortMode); } catch (_) { /* 忽略存储异常 */ } if (sortMode === "manual") persistManual(ordered.map((s) => s.id)); paint(); }
+    });
+    const runSelected = async () => {
+      if (busy) return;
+      const targets = ordered.filter((s) => selected.has(s.id) && !s.done);
+      if (!targets.length) { toast("没有选中待更新的程序", true); return; }
+      const lines = targets.map((s, i) => (i + 1) + ". " + s.program + "  " + (s.local_version || "?") + " → " + s.latest_version).join("\n");
+      if (!(await sdConfirm("按当前列表顺序一键更新 " + targets.length + " 个程序？\n\n" + lines + "\n\n将依次下载、验证 SHA-256 并静默安装；单个失败不会中断后面的项目。", { title: "一键更新", okText: "开始更新" }))) return;
+      busy = true; summary = ""; lastResults = []; paint();
+      const results = [];
+      for (let i = 0; i < targets.length; i++) {
+        const s = targets[i];
+        if (callout) { callout.style.display = ""; callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>正在按顺序更新：第 ' + (i + 1) + ' / ' + targets.length + ' 个 · ' + esc(s.program) + '</strong> 下载并校验后安装，单个失败不会中断后续。</div>'; }
+        let res; try { res = await runPipeline(s); } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "batch-update", s.program + "：" + msg); res = { ok: false, msg }; }
+        results.push({ program: s.program, ok: res.ok, message: res.ok ? (res.msg || "升级完成") : res.msg });
+      }
+      busy = false;
+      const okCount = results.filter((x) => x.ok).length; const failCount = results.length - okCount;
+      lastResults = results; summary = "按顺序安装完成：成功 " + okCount + " 个，失败 " + failCount + " 个";
+      paint();
+      toast(failCount ? ("批量更新完成：成功 " + okCount + "，失败 " + failCount) : ("批量更新完成：已成功更新 " + okCount + " 个"), failCount > 0);
+      showResultDialog(results, "更新结果");
+    };
+    const runBtn = $("#up-run-selected", root); if (runBtn) runBtn.onclick = runSelected;
+    paint();
+  }
+
   async function renderUninstall() {
     const root = $(".page-inner");
     designLoadingShell("正在读取本机程序…", 8);
