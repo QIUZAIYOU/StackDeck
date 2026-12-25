@@ -933,14 +933,240 @@
     const root = $(".page-inner");
     const r = resultError(await invoke("list_github_sources"), "更新源读取失败");
     const ready = (r.items || []).filter((s) => hasNewer(s));
+    const allSources = r.items || [];
     const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = ready.length;
     setTopMeta(ready.length + " 个待升级");
+    const en = window.__sdLang === "en-US";
+    const SORT_KEY = "sd.update.sort";
+    const ORDER_KEY = "sd.update.order";
+    let manual = [];
+    try { const saved = JSON.parse(localStorage.getItem(ORDER_KEY) || "[]"); if (Array.isArray(saved)) manual = saved.map(String); } catch (_) { manual = []; }
+    let sortMode = "manual";
+    try { const savedSort = localStorage.getItem(SORT_KEY); if (["name", "name-desc", "ready", "pending"].includes(savedSort)) sortMode = savedSort; } catch (_) { sortMode = "manual"; }
+    let view = [];
+    let busy = false;
+    let summary = "";
+    const states = new Map();
+    const selected = new Set(ready.map((s) => s.id));
+    const persistManual = (ids) => { manual = ids.slice(); try { localStorage.setItem(ORDER_KEY, JSON.stringify(manual)); } catch (_) { /* 本地排序不可用不影响更新 */ } };
+    const sortItems = (items) => {
+      const indexed = items.map((s, i) => ({ s, i }));
+      if (sortMode === "name") return indexed.sort((a, b) => String(a.s.program || "").localeCompare(String(b.s.program || ""), "zh-CN", { numeric: true }) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "name-desc") return indexed.sort((a, b) => String(b.s.program || "").localeCompare(String(a.s.program || ""), "zh-CN", { numeric: true }) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "ready") return indexed.sort((a, b) => Number(!!b.s.download_ready) - Number(!!a.s.download_ready) || a.i - b.i).map((x) => x.s);
+      if (sortMode === "pending") return indexed.sort((a, b) => Number(!!a.s.download_ready) - Number(!!b.s.download_ready) || a.i - b.i).map((x) => x.s);
+      const pos = new Map(manual.map((id, idx) => [id, idx]));
+      return indexed.sort((a, b) => { const pa = pos.has(a.s.id) ? pos.get(a.s.id) : 1e9 + a.i; const pb = pos.has(b.s.id) ? pos.get(b.s.id) : 1e9 + b.i; return pa - pb; }).map((x) => x.s);
+    };
+    const sigFailure = (out) => {
+      const o = out || {};
+      const sig = o.signature_status || "Unknown";
+      const detail = String(o.signature_detail || "").replace(/[。.]+$/, "");
+      const policy = o.policy || "block";
+      if (o.error) return "更新失败：" + o.error;
+      const notSigned = sig === "NotSigned";
+      const title = notSigned ? "安装包没有数字签名" : "安装包签名未通过";
+      const hint = notSigned ? "。可在 设置 → 权限与安全 → 无签名安装包 改为「升级前确认」或「允许」" : "";
+      return title + "（" + sig + "）" + (detail ? "：" + detail : "") + "。当前无签名策略为 " + policy + hint + "。";
+    };
     root.innerHTML = pageHeader("更新队列", "可更新", "只列已经核对到更高版本的已安装程序。下载后先记录 SHA-256 并验证 Authenticode 签名；签名未通过的包默认不能升级。")
-      + '<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>待升级 <strong>' + ready.length + '</strong> 个</span><span class="small muted">旧安装包留在仓库</span></div><div class="panel-body" style="max-height:none">' + (ready.map((s) => {
-        return '<div class="detect-row"><span class="detect-ico is-signal"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(s.program) + ' <span class="version-chip">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span></div><div class="detect-path">' + esc(s.repo) + ' · 资产 ' + esc(s.asset || "未匹配") + ' · ' + esc(s.asset === s.asset ? s.asset : "") + '</div><div class="small muted" data-up-state></div></div><div class="detect-side"><button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + (!s.asset_url ? 'disabled' : '') + ' type="button">下载并校验</button><button class="btn btn-sm btn-signal" data-up-run="' + esc(s.id) + '" ' + (!s.download_ready ? 'disabled' : '') + ' type="button">升级</button></div></div>';
-      }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。到「GitHub 更新源」核对后会出现在这里。")) + '</div></div>';
-    $$("[data-up-dl]", root).forEach((b) => { b.onclick = async () => { const row = b.closest(".detect-row"); const st = $("[data-up-state]", row); b.disabled = true; st.textContent = "正在下载到本地仓库并验签…"; try { const out = await invoke("download_update", { id: b.dataset.upDl }); const sig = out.signature_status || (out.signed ? "Valid" : "Unknown"); const detail = out.signature_detail || ""; const policy = out.policy || "block"; if (out.ok) { const txt = out.signed ? "签名有效，可以升级。" : ("安装包没有有效数字签名（" + sig + "），当前无签名策略为 " + policy + "，按设置允许继续。"); st.textContent = txt + " SHA-256 " + (out.sha256 || ""); toast(out.signed ? "下载并校验完成" : "已下载；当前策略允许继续", false); setTimeout(() => location.reload(), 700); } else { const notSigned = sig === "NotSigned"; const title = notSigned ? "安装包没有数字签名" : "安装包签名未通过"; const hint = notSigned ? "。可在 设置 → 权限与安全 → 无签名安装包 改为「升级前确认」或「允许」" : ""; st.textContent = title + "（" + sig + "）：" + detail + "。当前无签名策略为 " + policy + hint + "。 SHA-256 " + (out.sha256 || ""); toast(title + "：" + sig, true); } } catch (e) { st.textContent = String(e); toast(String(e), true); b.disabled = false; } }; });
-    $$("[data-up-run]", root).forEach((b) => { b.onclick = async () => { if (!confirm("运行已下载的安装包进行静默升级？MSI 使用 /qn，EXE 使用 /S；需要重启的结果会明确标记。")) return; const st = $("[data-up-state]", b.closest(".detect-row")); b.disabled = true; st.textContent = "正在安装升级，请保持程序运行…"; try { const gs = await invoke("get_settings"); const pol = (gs && gs.settings && gs.settings.unsigned_policy) || "block"; let allow = pol === "allow"; if (pol === "confirm") allow = confirm("当前无签名升级策略是升级前确认。若这个安装包签名未通过，仍要继续升级吗？"); const out = await invoke("run_upgrade", { id: b.dataset.upRun, allowUnsigned: allow }); st.textContent = out.message || (out.error || "升级结束"); toast(out.message || out.error || "升级结束", !out.ok); setTimeout(() => location.reload(), 900); } catch (e) { st.textContent = String(e); toast(String(e), true); b.disabled = false; } }; });
+      + '<div class="panel" style="margin-top:14px"><div class="list-toolbar" style="gap:8px;flex-wrap:wrap">'
+      + '<input id="up-add-repo" class="input code-field" style="flex:1;min-width:240px;max-width:540px" placeholder="添加更新源：owner/repo 或 GitHub 链接" spellcheck="false" aria-label="添加 GitHub 更新源">'
+      + '<button id="up-add-btn" class="btn btn-sm btn-signal" type="button">添加更新</button>'
+      + '<span class="small muted">添加仓库后立即核对发布；匹配到本机程序会进入可更新队列</span>'
+      + '</div></div>'
+      + '<div class="panel" style="margin-top:12px"><div class="list-toolbar" style="gap:8px;flex-wrap:wrap">'
+      + '<span>排序安装</span>'
+      + '<select id="up-sort" class="input" style="width:auto;min-width:140px" aria-label="排序安装顺序">'
+      + '<option value="manual">手动顺序</option><option value="name">名称 A → Z</option><option value="name-desc">名称 Z → A</option><option value="ready">已下载优先</option><option value="pending">未下载优先</option>'
+      + '</select>'
+      + '<button id="up-toggle-all" class="btn btn-sm btn-quiet" type="button">全选 / 清空</button>'
+      + '<span style="flex:1"></span>'
+      + '<button id="up-run-selected" class="btn btn-sm btn-signal" type="button">一键更新选中</button>'
+      + '</div>'
+      + '<div id="up-summary" class="small muted" style="padding:0 16px 10px"></div>'
+      + '<div class="panel-body" id="up-list" style="max-height:none"></div>'
+      + '</div>';
+    const listEl = $("#up-list");
+    const summaryEl = $("#up-summary");
+    const runBtn = $("#up-run-selected");
+    const sortSel = $("#up-sort");
+    const toggleAllBtn = $("#up-toggle-all");
+    const addInput = $("#up-add-repo");
+    const addBtn = $("#up-add-btn");
+    if (sortSel) sortSel.value = sortMode;
+    const rowFor = (id) => $$("[data-up-row]", listEl || root).find((el) => el.dataset.upRow === id);
+    const setState = (id, text) => { states.set(id, text); const row = rowFor(id); const el = row && $("[data-up-state]", row); if (el) el.textContent = text; };
+    const paint = () => {
+      view = sortItems(ready);
+      const targets = view.filter((s) => selected.has(s.id) && !s.done);
+      if (runBtn) { runBtn.disabled = busy || targets.length === 0; runBtn.textContent = busy ? "正在按顺序更新…" : ("一键更新选中（" + targets.length + "）"); }
+      if (summaryEl) summaryEl.innerHTML = summary ? esc(summary) : esc("按列表顺序逐个处理：下载 → 验签 → 静默安装；单个失败不会中断后面的项目。");
+      if (!listEl) return;
+      listEl.innerHTML = view.map((s, idx) => {
+        const checked = selected.has(s.id);
+        const lock = busy || s.done;
+        return '<div class="detect-row" data-up-row="' + esc(s.id) + '"' + (s.done ? ' style="opacity:.72"' : '') + '>'
+          + '<input type="checkbox" data-up-check="' + esc(s.id) + '" ' + (checked ? 'checked ' : '') + (lock ? 'disabled ' : '') + 'aria-label="选择 ' + esc(s.program) + '" style="margin-right:4px">'
+          + '<span class="detect-ico is-signal" title="安装顺序 ' + (idx + 1) + '"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>'
+          + '<div class="detect-main"><div class="detect-name"><span class="tag" style="margin-right:6px">#' + (idx + 1) + '</span>' + esc(s.program) + ' <span class="version-chip">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span></div>'
+          + '<div class="detect-path">' + esc(s.repo) + ' · 资产 ' + esc(s.asset || "未匹配") + (s.download_ready ? ' · 已下载就绪' : '') + '</div>'
+          + '<div class="small muted" data-up-state>' + esc(states.get(s.id) || "") + '</div></div>'
+          + '<div class="detect-side" style="gap:6px;flex-wrap:wrap;justify-content:flex-end">'
+          + '<button class="btn btn-sm btn-quiet" data-up-move="up" data-up-id="' + esc(s.id) + '" title="上移一位" ' + (lock ? 'disabled ' : '') + 'type="button">↑</button>'
+          + '<button class="btn btn-sm btn-quiet" data-up-move="down" data-up-id="' + esc(s.id) + '" title="下移一位" ' + (lock ? 'disabled ' : '') + 'type="button">↓</button>'
+          + '<button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + ((!s.asset_url || lock) ? 'disabled ' : '') + 'type="button">下载并校验</button>'
+          + '<button class="btn btn-sm" data-up-run="' + esc(s.id) + '" ' + ((!s.download_ready || lock) ? 'disabled ' : '') + 'type="button">升级</button>'
+          + '<button class="btn btn-sm btn-signal" data-up-one="' + esc(s.id) + '" ' + (lock ? 'disabled ' : '') + 'type="button">一键更新</button>'
+          + '</div></div>';
+      }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。可以直接在上方输入 GitHub 仓库添加更新源，或到「GitHub 更新源」核对。");
+    };
+    const runPipeline = async (s, pol) => {
+      setState(s.id, "正在下载到本地仓库并验签…");
+      let dl;
+      try { dl = await invoke("download_update", { id: s.id }); } catch (e) { const msg = String(e); setState(s.id, "下载失败：" + msg); logDiag("error", "update-pipeline", s.program + " 下载失败：" + msg); return { ok: false, msg }; }
+      if (!dl || !dl.ok) { const msg = sigFailure(dl); setState(s.id, msg); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg }; }
+      const sig = dl.signature_status || (dl.signed ? "Valid" : "Unknown");
+      setState(s.id, "下载并校验完成（" + sig + "），正在安装…");
+      let allow = pol === "allow";
+      if (pol === "confirm" && !dl.signed) allow = confirm("当前无签名升级策略为升级前确认。" + s.program + " 的安装包未通过签名校验（" + sig + "），仍要继续升级吗？");
+      let up;
+      try { up = await invoke("run_upgrade", { id: s.id, allowUnsigned: allow }); } catch (e) { const msg = String(e); setState(s.id, "升级失败：" + msg); logDiag("error", "update-pipeline", s.program + " 升级失败：" + msg); return { ok: false, msg }; }
+      if (up && up.ok) { const msg = up.message || "升级完成"; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; return { ok: true, msg }; }
+      const msg = (up && (up.message || up.error)) || "升级失败"; setState(s.id, "升级失败：" + msg); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg };
+    };
+    const withBusy = async (fn) => { if (busy) return; busy = true; paint(); try { await fn(); } catch (e) { toast(String(e), true); logDiag("error", "update-action", (e && (e.stack || e.message)) || e); } finally { busy = false; paint(); } };
+    const policyOf = async () => { try { const gs = await invoke("get_settings"); return (gs && gs.settings && gs.settings.unsigned_policy) || "block"; } catch (_) { return "block"; } };
+    if (listEl) {
+      listEl.onchange = (e) => {
+        const cb = e.target.closest("[data-up-check]"); if (!cb || busy || !cb.dataset.upCheck) return;
+        if (cb.checked) selected.add(cb.dataset.upCheck); else selected.delete(cb.dataset.upCheck);
+        paint();
+      };
+      listEl.onclick = async (e) => {
+        const move = e.target.closest("[data-up-move]");
+        if (move) {
+          if (busy) return;
+          const ids = view.map((s) => s.id); const i = ids.indexOf(move.dataset.upId); const j = move.dataset.upMove === "up" ? i - 1 : i + 1;
+          if (i < 0 || j < 0 || j >= ids.length) return;
+          [ids[i], ids[j]] = [ids[j], ids[i]];
+          persistManual(ids); sortMode = "manual"; if (sortSel) sortSel.value = "manual"; try { localStorage.setItem(SORT_KEY, "manual"); } catch (_) { /* 忽略存储异常 */ }
+          paint(); return;
+        }
+        const s = (() => { const btn = e.target.closest("[data-up-dl],[data-up-run],[data-up-one]"); if (!btn) return null; const id = btn.dataset.upDl || btn.dataset.upRun || btn.dataset.upOne; return ready.find((x) => x.id === id); })();
+        if (!s || busy) return;
+        if (e.target.closest("[data-up-dl]")) {
+          await withBusy(async () => {
+            setState(s.id, "正在下载到本地仓库并验签…");
+            try {
+              const out = await invoke("download_update", { id: s.id });
+              if (out && out.ok) { s.download_ready = true; const sig = out.signature_status || (out.signed ? "Valid" : "Unknown"); const txt = out.signed ? "下载并校验完成，可以升级。" : ("安装包没有有效数字签名（" + sig + "），当前无签名策略为 " + (out.policy || "block") + "，按设置允许继续。"); setState(s.id, txt + " SHA-256 " + (out.sha256 || "")); toast(out.signed ? "下载并校验完成" : "已下载；当前策略允许继续", false); }
+              else { const msg = sigFailure(out); setState(s.id, msg + " SHA-256 " + ((out && out.sha256) || "")); toast((out && out.signature_status === "NotSigned") ? "安装包没有数字签名" : "安装包签名未通过", true); }
+            } catch (e) { setState(s.id, String(e)); toast(String(e), true); logDiag("error", "download-update", s.program + "：" + String(e)); }
+          });
+          return;
+        }
+        if (e.target.closest("[data-up-run]")) {
+          await withBusy(async () => {
+            const pol = await policyOf();
+            if (!confirm("运行已下载的安装包进行静默升级？MSI 使用 /qn，EXE 使用 /S；需要重启的结果会明确标记。")) return;
+            let allow = pol === "allow";
+            if (pol === "confirm") allow = confirm("当前无签名升级策略是升级前确认。若这个安装包签名未通过，仍要继续升级吗？");
+            setState(s.id, "正在安装升级，请保持程序运行…");
+            try {
+              const out = await invoke("run_upgrade", { id: s.id, allowUnsigned: allow });
+              if (out && out.ok) { s.done = true; setState(s.id, "已更新：" + (out.message || "升级完成") + (out.restart ? "（需重启）" : "")); toast(out.message || "升级完成"); setTimeout(() => location.reload(), 1100); }
+              else { const msg = (out && (out.message || out.error)) || "升级失败"; setState(s.id, msg); toast(msg, true); }
+            } catch (e) { setState(s.id, String(e)); toast(String(e), true); logDiag("error", "run-upgrade", s.program + "：" + String(e)); }
+          });
+          return;
+        }
+        if (e.target.closest("[data-up-one]")) {
+          await withBusy(async () => {
+            if (!confirm("一键更新 " + s.program + "：下载 → 验签 → 静默安装，继续吗？")) return;
+            const pol = await policyOf();
+            const res = await runPipeline(s, pol);
+            if (res.ok) { toast("已更新 " + s.program + "：" + res.msg); setTimeout(() => location.reload(), 1300); }
+            else { toast(s.program + " 更新失败：" + res.msg, true); }
+          });
+        }
+      };
+    }
+    if (sortSel) {
+      sortSel.onchange = () => {
+        if (busy) { sortSel.value = sortMode; return; }
+        sortMode = sortSel.value;
+        try { localStorage.setItem(SORT_KEY, sortMode); } catch (_) { /* 忽略存储异常 */ }
+        if (sortMode === "manual") persistManual(view.map((s) => s.id));
+        paint();
+      };
+    }
+    if (toggleAllBtn) {
+      toggleAllBtn.onclick = () => {
+        if (busy) return;
+        const active = view.filter((s) => !s.done);
+        const allOn = active.length > 0 && active.every((s) => selected.has(s.id));
+        active.forEach((s) => { if (allOn) selected.delete(s.id); else selected.add(s.id); });
+        paint();
+      };
+    }
+    if (runBtn) {
+      runBtn.onclick = async () => {
+        if (busy) return;
+        const targets = view.filter((s) => selected.has(s.id) && !s.done);
+        if (!targets.length) { toast("没有选中待更新的程序", true); return; }
+        const pol = await policyOf();
+        const lines = targets.map((s, i) => (i + 1) + ". " + s.program + "  " + (s.local_version || "?") + " → " + s.latest_version).join("\n");
+        if (!confirm("按当前列表顺序一键更新 " + targets.length + " 个程序？\n\n" + lines + "\n\n将依次下载、验签并静默安装；单个失败不会中断后面的项目。")) return;
+        busy = true; summary = ""; paint();
+        let ok = 0; const fails = [];
+        for (const s of targets) {
+          try { const res = await runPipeline(s, pol); if (res.ok) ok++; else fails.push(s.program + "：" + res.msg); }
+          catch (e) { const msg = String(e); setState(s.id, "更新失败：" + msg); logDiag("error", "batch-update", s.program + "：" + msg); fails.push(s.program + "：" + msg); }
+        }
+        busy = false;
+        summary = "按顺序安装完成：成功 " + ok + " 个，失败 " + fails.length + " 个" + (fails.length ? "。失败项：" + fails.join("；") : "。");
+        paint();
+        toast(fails.length ? ("批量更新完成：成功 " + ok + "，失败 " + fails.length) : ("批量更新完成：已成功更新 " + ok + " 个"), fails.length > 0);
+        if (!fails.length) setTimeout(() => location.reload(), 1800);
+      };
+    }
+    if (addBtn && addInput) {
+      const addSource = async () => {
+        if (addBtn.disabled) return;
+        const raw = addInput.value.trim();
+        if (!raw) { toast("请输入 GitHub 仓库（owner/repo）或仓库链接", true); return; }
+        const repo = normalizeGithubRepo(raw);
+        if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) { toast("仓库名应为 owner/repo", true); return; }
+        addBtn.disabled = true; addBtn.textContent = "正在添加并核对…";
+        try {
+          const existing = allSources.find((x) => String(x.repo || "").toLowerCase() === repo.toLowerCase());
+          let matched = false;
+          if (!existing) {
+            let progs = [];
+            try { const pr = await invoke("list_programs"); progs = (pr && pr.items) || []; } catch (_) { progs = []; }
+            const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+            const rn = norm(repo.split("/")[1]);
+            let match = null;
+            for (const p of progs) { const pn = norm(p.name); if (!pn || pn.length < 2) continue; if (pn === rn || (rn.includes(pn) || pn.includes(rn)) && Math.min(pn.length, rn.length) >= 3) { match = p; break; } }
+            const program = match ? match.name : (repo.split("/")[1] || repo);
+            const localVersion = match ? (match.version || "") : "";
+            const out = await invoke("add_source", { repo, program, localVersion });
+            if (!out || !out.ok) throw new Error((out && out.error) || "添加失败");
+            matched = !!match;
+            toast(matched ? ("已添加 " + repo + "，正在核对最新发布…") : ("已添加 " + repo + "；未匹配到本机已安装程序，仅加入更新源"));
+          } else {
+            toast("更新源已存在，正在重新核对…");
+          }
+          const res = await invoke("check_sources", { token: null });
+          if (res && res.ok) { toast((existing ? "已重新核对 " : "更新源已添加并核对 ") + repo); setTimeout(() => location.reload(), 700); }
+          else { toast("已添加，但核对失败：" + ((res && res.error) || "未知错误"), true); addBtn.disabled = false; addBtn.textContent = "添加更新"; }
+        } catch (e) { toast(String(e), true); logDiag("error", "add-update-source", repo + "：" + String(e)); addBtn.disabled = false; addBtn.textContent = "添加更新"; }
+      };
+      addBtn.onclick = addSource;
+      addInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addSource(); } });
+    }
+    paint();
   }
 
   async function renderUninstall() {
