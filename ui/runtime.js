@@ -1010,9 +1010,15 @@
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = async () => { acts[0].disabled = true; toast("正在核对更新源…"); try { const res = await invoke("check_sources", { token: null }); toast(res && res.ok ? ("核对完成：" + res.checked + " 个") : ((res && res.error) || "核对失败"), !(res && res.ok)); if (res && res.ok) setTimeout(() => location.reload(), 800); } catch (e) { toast("核对失败：" + String(e), true); } finally { acts[0].disabled = false; } };
     if (acts[1]) acts[1].onclick = () => { location.href = "discover.html"; };
-    let filter = "all", query = "", asc = true;
+    let filter = "app", query = "", asc = true;
+    const parseDate = (s) => { s = String(s || "").trim(); if (/^\d{8}$/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8); if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) return s.replace(/\//g, "-").slice(0, 10); return ""; };
+    const isRecent = (p) => { const d = parseDate(p.install_date); if (!d) return false; const t = Date.parse(d + "T00:00:00"); return Number.isFinite(t) && (Date.now() - t) >= 0 && (Date.now() - t) <= 30 * 86400000; };
+    const isSystemName = (p) => { const t = String(p.name || "") + " " + String(p.publisher || ""); return /update for|security update|hotfix|\bKB\d+|visual c\+\+.*redistributable|\.net.*(runtime|hosting|sdk)|windows sdk|windows driver|microsoft edge|directx/i.test(t); };
+    const categoryOf = (p) => { if (p.provenance === "store") return "store"; const sys = isSystemName(p); if (p.system_component) return sys ? "system" : "hidden"; if (sys) return "system"; return "app"; };
+    const cats = [["app", "应用程序"], ["system", "系统组件"], ["hidden", "隐藏组件"], ["store", "商店应用"], ["recent", "最近安装"]];
+    const inCategory = (p, cat) => cat === "recent" ? isRecent(p) : categoryOf(p) === cat;
     const chipsEl = $(".toolbar .chips", root);
-    const paintChips = () => { if (!chipsEl) return; const defs = [["all", "全部", progs.length], ["github", "GitHub 源", progs.filter((p) => p.provenance === "github" || upd.has(String(p.name).toLowerCase())).length], ["msi", "MSI", progs.filter((p) => p.provenance === "msi").length], ["store", "商店", progs.filter((p) => p.provenance === "store").length], ["untraced", "未追踪", untraced]]; chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-all-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join(""); };
+    const paintChips = () => { if (!chipsEl) return; chipsEl.innerHTML = cats.map(([k, l]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-all-chip="' + k + '" type="button">' + l + '<span class="count">' + progs.filter((p) => inCategory(p, k)).length + '</span></button>').join(""); };
     const list = $(".library .soft-list", root); const detail = $(".library .detail", root); const ltb = $(".library .list-toolbar", root);
     let activeId = null;
     const showDetail = (p) => {
@@ -1024,7 +1030,7 @@
       const db = $("[data-all-uninstall]", detail); if (db) db.onclick = () => { location.href = "uninstall.html#" + encodeURIComponent(p.id); };
     };
     const render = () => {
-      const visible = progs.filter((p) => { if (filter === "github" && !(p.provenance === "github" || upd.has(String(p.name).toLowerCase()))) return false; if (filter === "msi" && p.provenance !== "msi") return false; if (filter === "store" && p.provenance !== "store") return false; if (filter === "untraced" && p.traced) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
+      const visible = progs.filter((p) => { if (!inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
       if (list) { list.innerHTML = visible.slice(0, 120).map((p) => rowSoft(p, p.id === activeId, upd.get(String(p.name).toLowerCase()))).join("") || emptyHtml("没有匹配的程序", "换个筛选条件或清空搜索。"); }
       if (ltb) ltb.innerHTML = '<span>共 <strong>' + progs.length + '</strong> 个程序，显示 <strong>' + visible.length + '</strong> 个</span><span class="inline"><span class="muted">排序</span><span class="muted-strong">名称 ' + (asc ? "A→Z" : "Z→A") + '</span></span>';
       if (!activeId || !visible.some((p) => p.id === activeId)) activeId = visible[0] ? visible[0].id : null;
@@ -1505,16 +1511,66 @@
     root.innerHTML = PAGE_TEMPLATE;
     setTopMeta(progs.length + " 个带安装目录的程序可评估");
     setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI 或带服务项会标为不可迁移", "按已登记大小估算"]);
+    let selectedId = null, results = new Map(), targetRoot = "D:\\StackDeckMoved";
+    const targetOf = (p) => targetRoot.replace(/[\\/]+$/,"") + "\\" + String(p.name || "app").replace(/[<>:"/\\|?*]/g, "_");
     const w = $(".wizard", root);
-    if (w) w.innerHTML = '<div class="stack-sm"><section class="panel" aria-label="可迁移的程序"><div class="panel-head"><h2>评估结果</h2><span class="small muted">共 ' + progs.length + ' 个带安装目录的程序</span></div><div class="list-toolbar"><label class="small" for="mig-target">目标根目录</label><input id="mig-target" class="input code-field" style="flex:1;max-width:420px" value="D:\\StackDeckMoved" spellcheck="false"><button id="mig-scan" class="btn btn-sm" type="button">刷新清单</button></div><div class="panel-body" id="mig-body"></div></section></div>';
+    const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
+    if (left) {
+      const panel = $(".panel", left);
+      if (panel) panel.innerHTML = '<div class="panel-head"><h2>评估结果</h2><span class="small muted">共 ' + progs.length + ' 个程序 · 点击一行选中</span></div><div class="panel-body" id="mig-body"></div><div class="panel-foot"><span class="small muted">先选中一行，再点「看计划」评估后迁移</span><a class="link-btn" href="all.html">回到全部软件<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a></div>';
+    }
     const body = $("#mig-body", root);
-    body.innerHTML = progs.map((p) => '<div class="detect-row" data-mig-row="' + esc(p.id) + '"><span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span></div><div class="detect-path">' + esc(p.install_location || "") + '</div><div class="small muted" data-mig-result></div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="' + esc(p.name) + '" type="button">看计划</button><button class="btn btn-sm btn-signal" data-mig-run="' + esc(p.name) + '" type="button" disabled>迁移</button></div></div>').join("") || emptyHtml("没有可评估的程序", "本机程序没有登记可用的安装目录。");
+    const renderRight = () => {
+      if (!right) return;
+      const p = progs.find((x) => x.id === selectedId) || null;
+      const done = p ? results.get(p.id) : null;
+      const a = done && done.assessment;
+      const blocked = a ? (a.blockers || []) : [];
+      const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.needs_restart ? " · 需要重启" : "");
+      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : targetRoot) + '" aria-label="迁移目标目录" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-apply-target" type="button">应用</button></div></dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、驱动、MSI 和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会停止占用进程，可回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希 → 删源」<span class="hint">同卷才用原子改名</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后自动试启动</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div></div></section>';
+      const inp = $("#mig-target", right); const apply = $("#mig-apply-target", right);
+      if (apply) apply.onclick = () => { if (inp && inp.value.trim()) { targetRoot = inp.value.trim(); if (selectedId) { const pp = progs.find((x) => x.id === selectedId); if (pp && results.get(pp.id)) results.delete(pp.id); } renderRows(); renderRight(); toast("目标目录已更新，请重新评估"); } };
+      if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (apply) apply.click(); } };
+    };
+    const renderRows = () => {
+      if (body) body.innerHTML = progs.map((p) => {
+        const done = results.get(p.id); const a = done && done.assessment; const blocked = a ? (a.blockers || []) : [];
+        return '<div class="detect-row' + (p.id === selectedId ? " is-active" : "") + '" data-mig-row="' + esc(p.id) + '" data-mig-name="' + esc(p.name) + '"><span class="detect-ico ' + (a && !blocked.length ? "is-signal" : "") + '" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span>' + (a ? (blocked.length ? ' <span class="tag tag-danger">不可迁移</span>' : '<span class="tag tag-ok">可迁移</span>' + (a.needs_restart ? '<span class="tag tag-warn">需重启</span>' : '')) : '') + '</div><div class="detect-path">' + esc(p.install_location || "") + '</div><div class="small muted" data-mig-result>' + (a ? (blocked.length ? "不能迁移：" + esc(blocked.join("；")) : "可以迁移" + (a.reasons && a.reasons.length ? " · " + esc(a.reasons.join("；")) : "")) : "点击「看计划」评估") + '</div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="' + esc(p.id) + '" type="button">看计划</button><button class="btn btn-sm ' + (a && !blocked.length && p.id === selectedId ? "btn-signal" : "") + '" data-mig-run="' + esc(p.id) + '" ' + (!(a && !blocked.length) ? "disabled " : "") + 'type="button">' + (p.id === selectedId ? "迁移选中" : "迁移") + '</button></div></div>';
+      }).join("") || emptyHtml("没有可评估的程序", "本机程序没有登记可用的安装目录。");
+      const acts = $$(".page-heading .heading-actions .btn", root);
+      if (acts[1]) { const sp = acts[1].querySelector("span"); if (sp) sp.textContent = selectedId ? "迁移选中的 1 个" : "先选中一个程序"; acts[1].disabled = false; }
+    };
+    const select = (id) => { selectedId = id; renderRows(); renderRight(); const row = $('[data-mig-row="' + id + '"]', root); if (row) row.scrollIntoView({ block: "nearest" }); };
+    const assess = async (p) => {
+      select(p.id);
+      const target = targetOf(p); const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl);
+      if (out) out.textContent = "正在评估…";
+      try {
+        const r = await invoke("assess_migration", { program: p.name, target });
+        if (!r || !r.ok) throw new Error((r && r.error) || "评估失败");
+        results.set(p.id, { assessment: r.assessment || {}, target });
+        renderRows(); renderRight();
+      } catch (e) { if (out) out.textContent = "评估失败：" + String(e); toast("评估失败：" + String(e), true); }
+    };
+    const migrate = async (p) => {
+      const done = results.get(p.id); if (!done) return toast("请先点「看计划」完成评估", true);
+      const blocked = done.assessment && done.assessment.blockers || []; if (blocked.length) return toast("不能迁移：" + blocked.join("；"), true);
+      if (!(await sdConfirm("把 " + p.name + " 迁移到 " + done.target + "？\n程序会先停止相关进程，修改引用并试启动；失败时按记录回滚。", { title: "无损迁移" }))) return;
+      const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl); if (out) out.textContent = "正在迁移，请保持程序运行…";
+      try { const r = await invoke("run_migration", { program: p.name, target: done.target, probe: true }); const ok = r && r.ok; const msg = ok ? "迁移完成，记录已写入历史" : ((r && (r.error || (r.result && r.result.error))) || "迁移失败"); if (out) out.textContent = msg; toast(ok ? "迁移完成" : "迁移未完成", !ok); if (ok) { setTimeout(() => location.reload(), 1000); } } catch (e) { if (out) out.textContent = String(e); toast(String(e), true); }
+    };
+    if (body) body.onclick = (e) => {
+      const row = e.target.closest("[data-mig-row]"); if (!row) return;
+      const p = progs.find((x) => x.id === row.dataset.migRow); if (!p) return;
+      const assessBtn = e.target.closest("[data-mig-assess]"); const runBtn = e.target.closest("[data-mig-run]");
+      if (assessBtn) { assess(p); return; }
+      if (runBtn) { if (!runBtn.disabled) migrate(p); return; }
+      select(p.id);
+    };
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = () => location.reload();
-    if (acts[1]) acts[1].onclick = () => { const b = $("[data-mig-run]:not([disabled])", root); if (b) b.click(); else toast("先评估并选择一个可以迁移的程序", true); };
-    const scan = $("#mig-scan", root); if (scan) scan.onclick = () => location.reload();
-    $$("[data-mig-assess]", body).forEach((b) => { b.onclick = async () => { const row = b.closest("[data-mig-row]"); const out = $("[data-mig-result]", row); const run = $("[data-mig-run]", row); b.disabled = true; out.textContent = "正在评估…"; const targetRoot = $("#mig-target").value.trim().replace(/[\\/]+$/, "") + "\\" + b.dataset.migAssess.replace(/[<>:"/\\|?*]/g, "_"); try { const r = await invoke("assess_migration", { program: b.dataset.migAssess, target: targetRoot }); const a = r.assessment; if (!r.ok) { out.textContent = r.error || "评估失败"; return; } const blocked = a.blockers || []; out.textContent = (blocked.length ? "不能迁移：" + blocked.join("；") : "可以迁移") + (a.reasons && a.reasons.length ? " · " + a.reasons.join("；") : "") + (a.needs_restart ? " · 需要重启" : ""); run.disabled = blocked.length > 0; run.dataset.target = targetRoot; } catch (e) { out.textContent = String(e); } finally { b.disabled = false; } }; });
-    $$("[data-mig-run]", body).forEach((b) => { b.onclick = async () => { const name = b.dataset.migRun; const target = b.dataset.target; if (!target || !(await sdConfirm("把 " + name + " 迁移到 " + target + "？\n程序会先停止相关进程，修改引用并试启动；失败时按记录回滚。", { title: "无损迁移" }))) return; b.disabled = true; const out = $("[data-mig-result]", b.closest("[data-mig-row]")); out.textContent = "正在迁移，请保持程序运行…"; try { const r = await invoke("run_migration", { program: name, target, probe: true }); out.textContent = r.ok ? "迁移完成，记录已写入历史" : (r.error || (r.result && r.result.error) || "迁移失败"); toast(r.ok ? "迁移完成" : "迁移未完成", !r.ok); } catch (e) { out.textContent = String(e); } finally { b.disabled = false; } }; });
+    if (acts[1]) acts[1].onclick = () => { const p = progs.find((x) => x.id === selectedId); if (!p) return toast("先点击选中一个程序", true); if (!results.has(p.id)) { assess(p); return; } migrate(p); };
+    renderRows(); renderRight();
   }
 
 

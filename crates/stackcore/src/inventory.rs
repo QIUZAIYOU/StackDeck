@@ -58,6 +58,7 @@ fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
                 provenance: provenance_of(root, &key, &sub, &name),
                 registry_key: format!("{}::{}", root, key),
                 is_64: is64,
+                system_component: registry::get_u64(root, &key, "SystemComponent").unwrap_or(0) == 1,
                 ..Default::default()
             };
             p.install_location = util::norm_path(&p.install_location);

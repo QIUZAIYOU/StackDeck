@@ -211,7 +211,13 @@ html.is-admin .admin-chip { display: inline-flex; }
 .library { display: grid; grid-template-columns: minmax(0, 1fr) 408px; grid-template-rows: minmax(0, 1fr); gap: 14px; margin-top: 14px; min-height: 0; flex: 1; overflow: hidden; }
 .soft-list { display: flex; flex-direction: column; }
 .soft-list > * { flex: none; }
-.list-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.list-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--muted); }
+.list-toolbar > * { min-width: 0; }
+.list-toolbar .input, .list-toolbar .btn, .list-toolbar select { margin: 2px 0; }
+input + button, input + select, input + .tag, select + button, .input + .btn, .input + .tag, .input + select, .btn + .tag, .tag + .input, .tag + .btn { margin-left: 4px; }
+.detect-row { cursor: pointer; }
+.detect-row.is-active { background: var(--row-active); box-shadow: inset 2px 0 0 var(--signal); }
+@media (max-width: 1119px) { .list-toolbar { gap: 8px; } }
 .list-toolbar strong { color: var(--ink); font-weight: 600; }
 .soft {
   display: flex; align-items: center; gap: 11px; padding: 9px 14px; border-bottom: 1px solid var(--row-line);

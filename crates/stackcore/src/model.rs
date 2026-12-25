@@ -31,6 +31,9 @@ pub struct Program {
     /// 注册表项路径，用来回写和删除条目
     pub registry_key: String,
     pub is_64: bool,
+    /// 注册表 SystemComponent=1：控制面板隐藏的组件条目
+    #[serde(default)]
+    pub system_component: bool,
     pub traced: bool,
     pub repo: Option<String>,
     pub latest_version: Option<String>,
