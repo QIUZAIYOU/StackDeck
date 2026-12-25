@@ -87,10 +87,10 @@ fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(20)))
-        .build()
-        .into()
+    let proxy_url = crate::store::load().settings.proxy_url.trim().to_string();
+    let mut builder = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20)));
+    if !proxy_url.is_empty() { if let Ok(proxy) = ureq::Proxy::new(&proxy_url) { builder = builder.proxy(Some(proxy)); } }
+    builder.build().into()
 }
 
 /// 取一个仓库的 release 列表
@@ -167,10 +167,12 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(file_name);
     let agent = agent();
-    let mut req = agent.get(url).header("User-Agent", "StackDeck/0.9.3");
-    if let Some(t) = token.filter(|t| !t.is_empty()) {
-        req = req.header("Authorization", &format!("Bearer {}", t));
-    }
+    let mirror = crate::store::load().settings.mirror_url.trim().trim_end_matches('/').to_string();
+    // shortcut: 镜像只改写 github.com 资产地址；第三方镜像拿不到令牌，避免把凭据交给镜像。
+    let via_mirror = !mirror.is_empty() && url.starts_with("https://github.com/");
+    let final_url = if via_mirror { format!("{}/{}", mirror, url) } else { url.to_string() };
+    let mut req = agent.get(&final_url).header("User-Agent", "StackDeck/0.17.0");
+    if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
     let mut resp = req.call().map_err(|e| format!("下载失败: {}", e))?;
     let bytes = resp.body_mut().read_to_vec().map_err(|e| e.to_string())?;
     std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;

@@ -82,9 +82,19 @@ pub struct Settings {
     pub capture_default_on: bool,
     #[serde(default)]
     pub start_with_windows: bool,
+    #[serde(default = "default_true")]
+    pub verify_signature: bool,
+    #[serde(default)]
+    pub unsigned_policy: String,
+    #[serde(default)]
+    pub proxy_url: String,
+    #[serde(default)]
+    pub mirror_url: String,
     #[serde(default)]
     pub update: UpdatePreferences,
 }
+
+fn default_true() -> bool { true }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UpdatePreferences {
@@ -118,6 +128,10 @@ impl Default for Settings {
             repo_dir: crate::paths::repo_dir().to_string_lossy().to_string(),
             capture_default_on: true,
             start_with_windows: false,
+            verify_signature: true,
+            unsigned_policy: "block".into(),
+            proxy_url: String::new(),
+            mirror_url: String::new(),
             update: UpdatePreferences::default(),
         }
     }

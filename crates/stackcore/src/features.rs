@@ -379,13 +379,15 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     let token = stored_github_token(); let sha = crate::updates::download_asset(&src.asset_url, &dest_dir, &name, token.as_deref())?;
     let path = dest_dir.join(&name);
-    let (signed, status, detail) = authenticode(&path);
+    let cfg = store::load().settings; let verify = cfg.verify_signature; let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
+    let (signed, status, detail) = if verify { authenticode(&path) } else { (false, "Skipped".into(), "设置已关闭下载签名校验".into()) };
+    let ready = if verify { signed || policy != "block" } else { true };
     let mut db = store::load();
-    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = signed; s.reason = if signed { "安装包已下载并通过签名校验".into() } else { format!("安装包已下载，但签名未通过：{status}") }; }
+    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = ready; s.reason = if !verify { "安装包已下载；签名校验已关闭，按当前设置可升级".into() } else if signed { "安装包已下载并通过签名校验".into() } else if policy == "block" { format!("安装包已下载，但签名未通过且策略为拦截：{status}") } else if policy == "confirm" { format!("安装包已下载但未签名；升级前需要确认：{status}") } else { format!("安装包已下载；策略允许未签名包升级：{status}") }; }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if signed { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 签名 {}：{}", name, util::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)), sha, status, detail), undo: None, rollback_state: "none".into() });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if ready { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 签名校验 {}：{} · 无签名策略 {} · 代理 {} · 镜像 {}", name, util::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)), sha, if verify { status.as_str() } else { "Off" }, detail, policy, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, if cfg.mirror_url.is_empty() { "直连" } else { &cfg.mirror_url }), undo: None, rollback_state: "none".into() });
     store::save(&db)?;
-    Ok(json!({"ok":signed,"file":name,"sha256":sha,"signed":signed,"signature_status":status,"signature_detail":detail,"message":if signed { "下载完成，签名有效，可以升级" } else { "下载完成，但 Authenticode 签名未通过" }}))
+    Ok(json!({"ok":ready,"file":name,"sha256":sha,"signed":signed,"verified":verify,"policy":policy,"signature_status":status,"signature_detail":detail,"message":if !verify { "下载完成；签名校验已关闭，按无签名策略处理" } else if signed { "下载完成，签名有效，可以升级" } else if ready { "下载完成，签名未通过；按当前策略需要确认或允许升级" } else { "下载完成，但策略拦截未签名安装包，不能升级" }}))
 }
 
 /// 运行已经下载且验签通过的安装包。支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE；等待重启码单独报告。
@@ -395,8 +397,12 @@ pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
     if src.asset.trim().is_empty() { return Err("没有已下载的安装包。".into()); }
     let path = store::repo_path().join(src.asset.rsplit('/').next().unwrap_or(""));
     if !path.is_file() { return Err("本地仓库里找不到已下载的安装包，请先下载。".into()); }
+    let cfg = db.settings.clone(); let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
     let (signed, status, detail) = authenticode(&path);
-    if !signed && !allow_unsigned { return Err(format!("安装包签名未通过（{status}：{detail}），默认不升级。确认来源后可选择仍要升级。")); }
+    if cfg.verify_signature && !signed {
+        if policy == "block" { return Err(format!("安装包签名未通过（{status}：{detail}），当前无签名策略为拦截，不能升级。")); }
+        if policy == "confirm" && !allow_unsigned { return Err(format!("安装包签名未通过（{status}：{detail}），当前策略为升级前确认。确认来源后选择仍要升级。")); }
+    }
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
     let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c }
         else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
