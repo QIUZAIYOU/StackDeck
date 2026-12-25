@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dsh-design" content="desktop windows">
-  <title>GitHub 更新源 · StackDeck</title>
+  <title>更新源 · StackDeck</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
@@ -13,19 +13,21 @@
 <div class="app">
   <c-rail active="sources" />
   <div class="workspace">
-    <c-topbar section="GitHub 更新源" meta="58 个源 · 41 个已核对 · 下次 18:06" />
+    <c-topbar section="更新源" meta="58 个源 · 41 个已核对 · 下次 18:06" />
     <div class="page">
       <div class="page-inner page-scroll">
         <header class="page-heading">
           <div>
             <p class="eyebrow">更新源清单</p>
-            <h1>GitHub 更新源</h1>
-            <p class="page-lede">每个源对应一个仓库的发布页。它说本地版本旧了，就下载资产、校验签名，再决定升不升。</p>
+            <h1>更新源</h1>
+            <p class="page-lede">用 GitHub 或网页两种更新源核对版本；本地版本旧了就提示更新并提供下载。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>全部核对</span></button>
           </div>
         </header>
+
+        <div class="inline" id="source-tabs" role="tablist" aria-label="更新源类型" style="margin-top:14px"><button class="chip is-on" type="button" role="tab" data-src-tab="github" aria-selected="true">GitHub</button><button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页</button></div>
 
         <div class="stats">
           <div class="stat">
