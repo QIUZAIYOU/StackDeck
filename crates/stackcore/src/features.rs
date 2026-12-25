@@ -160,6 +160,34 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+fn github_token_path() -> PathBuf { crate::paths::data_dir().join("github.token") }
+
+/// 用 Windows DPAPI（ConvertFrom-SecureString，当前用户）加密保存 GitHub 令牌。明文不写入数据库。
+pub fn save_github_token(token: &str) -> Result<(), String> {
+    let t = token.trim(); if t.len() < 20 || t.len() > 512 || t.chars().any(|c| c.is_whitespace() || c.is_control()) || !(t.starts_with("ghp_") || t.starts_with("github_pat_") || t.starts_with("gho_") || t.starts_with("ghu_")) { return Err("令牌格式不对：应为 GitHub 个人访问令牌（ghp_ 或 github_pat_ 开头，无空白）。".into()); }
+    crate::paths::ensure().map_err(|e| e.to_string())?;
+    let mut cmd = crate::util::quiet_powershell("$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString $env:STACKDECK_TOKEN_IN -AsPlainText -Force; ConvertFrom-SecureString $s"); cmd.env("STACKDECK_TOKEN_IN", t);
+    let out = cmd.output().map_err(|e| format!("无法调用凭据加密：{e}"))?;
+    if !out.status.success() { return Err(format!("凭据加密失败：{}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>())); }
+    let encrypted = String::from_utf8_lossy(&out.stdout).trim().to_string(); if encrypted.is_empty() { return Err("凭据加密没有返回内容".into()); }
+    std::fs::write(github_token_path(), encrypted).map_err(|e| e.to_string())?;
+    let mut db = store::load(); db.settings.github_token_set = true; store::save(&db)?; Ok(())
+}
+
+/// 读取并解密当前用户保存的令牌；未保存或解密失败时返回 None（不阻断公开仓库访问）。
+pub fn stored_github_token() -> Option<String> {
+    if !github_token_path().is_file() { return None; }
+    let script = "$ErrorActionPreference='Stop'; $sec=ConvertTo-SecureString (Get-Content -Raw -LiteralPath $env:STACKDECK_TOKEN_FILE); $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec); try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
+    let mut cmd = crate::util::quiet_powershell(script); cmd.env("STACKDECK_TOKEN_FILE", github_token_path());
+    let out = cmd.output().ok()?; if !out.status.success() { return None; }
+    let t = String::from_utf8_lossy(&out.stdout).trim().to_string(); if t.is_empty() { None } else { Some(t) }
+}
+
+pub fn github_token_status() -> Value { let set = stored_github_token().is_some(); let mut db = store::load(); if db.settings.github_token_set != set { db.settings.github_token_set = set; let _ = store::save(&db); } json!({"ok":true,"set":set}) }
+
+pub fn clear_github_token() -> Result<Value, String> { let p = github_token_path(); if p.exists() { std::fs::remove_file(&p).map_err(|e| e.to_string())?; } let mut db = store::load(); db.settings.github_token_set = false; store::save(&db)?; Ok(json!({"ok":true,"set":false})) }
+
+
 /// 按内置官方映射自动登记高置信更新源；已在清单里的仓库不重复添加。返回新登记的仓库列表。
 pub fn auto_discover_sources() -> Vec<String> {
     let mut db = store::load(); let mut added = Vec::new();
@@ -179,9 +207,9 @@ pub fn auto_discover_sources() -> Vec<String> {
 pub fn auto_check_due_sources() -> usize {
     let db = store::load(); let interval = db.settings.check_interval_hours.max(1) as u64 * 3600; let now = util::now_unix();
     let due: Vec<store::GithubSource> = db.sources.iter().filter(|s| s.checked_at == 0 || now.saturating_sub(s.checked_at) >= interval).cloned().collect();
-    let mut n = 0;
+    let mut n = 0; let token = stored_github_token();
     for s in due {
-        let checked = crate::updates::check_source(&s, None);
+        let checked = crate::updates::check_source(&s, token.as_deref());
         let mut fresh = store::load(); if let Some(slot) = fresh.sources.iter_mut().find(|x| x.id == s.id) { *slot = checked; } let _ = store::save(&fresh); n += 1;
     }
     n
@@ -349,7 +377,7 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     if src.asset_url.trim().is_empty() { return Err("这个源没有可下载的资产，请先核对更新。".into()); }
     let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
     let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let sha = crate::updates::download_asset(&src.asset_url, &dest_dir, &name, None)?;
+    let token = stored_github_token(); let sha = crate::updates::download_asset(&src.asset_url, &dest_dir, &name, token.as_deref())?;
     let path = dest_dir.join(&name);
     let (signed, status, detail) = authenticode(&path);
     let mut db = store::load();

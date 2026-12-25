@@ -164,6 +164,7 @@ fn run_migration(program: String, target: String, probe: Option<bool>) -> Value 
 #[tauri::command]
 async fn check_sources(token: Option<String>) -> Value {
     let joined = tokio::task::spawn_blocking(move || {
+        let token = token.filter(|t| !t.trim().is_empty()).or_else(stackcore::features::stored_github_token);
         let mut db = store::load();
         let mut n = 0;
         for s in db.sources.clone() {
@@ -381,6 +382,13 @@ fn save_settings(s: Value) -> Value {
 }
 
 #[tauri::command]
+async fn github_token_status() -> Value { match tokio::task::spawn_blocking(stackcore::features::github_token_status).await { Ok(v) => v, Err(e) => json!({"ok":false,"error":format!("凭据状态读取失败: {e}")}) } }
+#[tauri::command]
+async fn set_github_token(token: String) -> Value { match tokio::task::spawn_blocking(move || stackcore::features::save_github_token(&token)).await { Ok(Ok(())) => json!({"ok":true,"set":true,"message":"令牌已用当前用户的 Windows DPAPI 加密保存"}), Ok(Err(e)) => json!({"ok":false,"error":e}), Err(e) => json!({"ok":false,"error":format!("保存失败: {e}")}) } }
+#[tauri::command]
+async fn clear_github_token() -> Value { match tokio::task::spawn_blocking(stackcore::features::clear_github_token).await { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok":false,"error":e}), Err(e) => json!({"ok":false,"error":format!("清除失败: {e}")}) } }
+
+#[tauri::command]
 fn set_general_setting(key: String, value: Value) -> Value {
     let mut db = store::load();
     let as_bool = |v: &Value| v.as_bool();
@@ -533,7 +541,7 @@ pub fn run() {
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
-            index_repo, get_settings, save_settings, set_general_setting, app_info,
+            index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
