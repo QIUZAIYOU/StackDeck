@@ -389,6 +389,20 @@ async fn set_github_token(token: String) -> Value { match tokio::task::spawn_blo
 async fn clear_github_token() -> Value { match tokio::task::spawn_blocking(stackcore::features::clear_github_token).await { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok":false,"error":e}), Err(e) => json!({"ok":false,"error":format!("清除失败: {e}")}) } }
 
 #[tauri::command]
+fn repo_dir_info() -> Value { json!({"ok":true,"current":stackcore::paths::repo_dir().to_string_lossy(),"custom":stackcore::paths::custom_repo_dir().is_some(),"env_fixed":std::env::var("STACKDECK_REPO").map(|v| !v.trim().is_empty()).unwrap_or(false)}) }
+#[tauri::command]
+async fn move_repo_dir(to: String) -> Value { match tokio::task::spawn_blocking(move || stackcore::paths::move_repo_dir(&to)).await { Ok(r) => { let ok = r.ok; let mut v = serde_json::to_value(r).unwrap_or_else(|_| json!({})); v["ok"] = json!(ok); v } Err(e) => json!({"ok":false,"error":format!("仓库迁移任务失败: {e}")}) } }
+#[tauri::command]
+async fn reset_repo_dir() -> Value { match tokio::task::spawn_blocking(stackcore::paths::reset_repo_dir).await { Ok(r) => { let ok = r.ok; let mut v = serde_json::to_value(r).unwrap_or_else(|_| json!({})); v["ok"] = json!(ok); v } Err(e) => json!({"ok":false,"error":format!("仓库重置任务失败: {e}")}) } }
+#[tauri::command]
+fn restart_as_admin() -> Value {
+    if stackcore::elevation::is_elevated() { return json!({"ok":true,"already":true,"message":"当前已经是管理员权限"}); }
+    let exe = match std::env::current_exe() { Ok(p) => p, Err(e) => return json!({"ok":false,"error":format!("找不到程序路径: {e}")}) };
+    let escaped = exe.to_string_lossy().replace('\'', "''"); let script = format!("$ErrorActionPreference='Stop'; Start-Process -FilePath '{}' -Verb RunAs", escaped);
+    match stackcore::util::quiet_powershell(&script).status() { Ok(s) if s.success() => { std::process::exit(0); }, Ok(s) => json!({"ok":false,"error":format!("提权请求未完成，退出码 {:?}；可能取消了 UAC 或权限策略不允许", s.code())}), Err(e) => json!({"ok":false,"error":format!("无法发起提权: {e}")}) }
+}
+
+#[tauri::command]
 fn set_general_setting(key: String, value: Value) -> Value {
     let mut db = store::load();
     let as_bool = |v: &Value| v.as_bool();
@@ -401,6 +415,8 @@ fn set_general_setting(key: String, value: Value) -> Value {
         "mirror_url" => match value.as_str() { Some(v) if v.trim().is_empty() || (v.starts_with("https://") && !v.chars().any(|c| c.is_whitespace())) => db.settings.mirror_url = v.trim().trim_end_matches('/').to_string(), _ => return json!({"ok":false,"error":"镜像应为 https:// 开头的地址，且不含空白"}) },
         "auto_discover" => match as_bool(&value) { Some(v) => db.settings.auto_discover = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "prerelease_policy" => match value.as_str() { Some(v @ ("allow" | "show" | "hide")) => db.settings.prerelease_policy = v.into(), _ => return json!({"ok":false,"error":"预发布策略只能是 allow 或 show"}) },
+        "repo_keep" => match value.as_u64() { Some(v @ 1..=20) => db.settings.repo_keep = v as u32, _ => return json!({"ok":false,"error":"每个程序保留版本数要在 1 到 20 之间"}) },
+        "repo_max_mb" => match value.as_u64() { Some(v @ 64..=1048576) => db.settings.repo_max_mb = v, _ => return json!({"ok":false,"error":"仓库上限要在 64 到 1048576 MB 之间"}) },
         "quarantine_days" => match value.as_u64() { Some(v @ 1..=365) => db.settings.quarantine_days = v as u32, _ => return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}) },
         "check_interval_hours" => match value.as_u64() { Some(v) if [1,6,12,24,168].contains(&v) => db.settings.check_interval_hours = v as u32, _ => return json!({"ok":false,"error":"更新源核对间隔无效"}) },
         _ => return json!({"ok":false,"error":format!("未知或暂未接通的设置项：{key}")}),
@@ -545,7 +561,7 @@ pub fn run() {
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
-            index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, app_info,
+            index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences

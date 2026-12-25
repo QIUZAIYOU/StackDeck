@@ -160,6 +160,19 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+/// 仓库总大小超过上限时，从最旧的安装包开始移出；保留至少最新的一个文件，以及更新源已指向的待安装资产。
+pub fn enforce_repo_cap(max_mb: u64) -> Value {
+    let dir = store::repo_path(); let cap = max_mb.saturating_mul(1024 * 1024); if max_mb == 0 || !dir.is_dir() { return json!({"removed":[],"freed":0}); }
+    let mut files: Vec<(std::time::SystemTime, PathBuf, u64)> = std::fs::read_dir(&dir).ok().into_iter().flatten().flatten().filter_map(|e| { let p = e.path(); let m = e.metadata().ok()?; if m.is_file() { Some((m.modified().unwrap_or(std::time::UNIX_EPOCH), p, m.len())) } else { None } }).collect();
+    let total: u64 = files.iter().map(|x| x.2).sum(); if total <= cap { return json!({"removed":[],"freed":0}); }
+    files.sort_by_key(|x| x.0); let newest = files.last().map(|x| x.1.clone());
+    let protected: std::collections::HashSet<String> = store::load().sources.iter().filter(|s| s.download_ready).filter_map(|s| s.asset.rsplit('/').next().map(|x| x.to_string())).collect();
+    let mut freed = 0u64; let mut removed = Vec::new();
+    for (_, p, size) in files { if total.saturating_sub(freed) <= cap || Some(&p) == newest.as_ref() { break; } let Some(name) = p.file_name().map(|x| x.to_string_lossy().to_string()) else { continue; }; if protected.contains(&name) { continue; } if std::fs::remove_file(&p).is_ok() { freed += size; removed.push(name); } }
+    json!({"removed":removed,"freed":freed})
+}
+
+
 fn github_token_path() -> PathBuf { crate::paths::data_dir().join("github.token") }
 
 /// 用 Windows DPAPI（ConvertFrom-SecureString，当前用户）加密保存 GitHub 令牌。明文不写入数据库。
@@ -387,6 +400,7 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     let now = util::now_unix();
     store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if ready { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 签名校验 {}：{} · 无签名策略 {} · 代理 {} · 镜像 {}", name, util::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)), sha, if verify { status.as_str() } else { "Off" }, detail, policy, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, if cfg.mirror_url.is_empty() { "直连" } else { &cfg.mirror_url }), undo: None, rollback_state: "none".into() });
     store::save(&db)?;
+    let keep = cfg.repo_keep.clamp(1, 20) as usize; let _ = prune_repo(keep); let _ = enforce_repo_cap(cfg.repo_max_mb);
     Ok(json!({"ok":ready,"file":name,"sha256":sha,"signed":signed,"verified":verify,"policy":policy,"signature_status":status,"signature_detail":detail,"message":if !verify { "下载完成；签名校验已关闭，按无签名策略处理" } else if signed { "下载完成，签名有效，可以升级" } else if ready { "下载完成，签名未通过；按当前策略需要确认或允许升级" } else { "下载完成，但策略拦截未签名安装包，不能升级" }}))
 }
 

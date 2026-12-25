@@ -45,11 +45,48 @@ pub fn traces_dir() -> PathBuf { data_dir().join("traces") }
 pub fn snapshots_dir() -> PathBuf { data_dir().join("snapshots") }
 pub fn logs_dir() -> PathBuf { data_dir().join("logs") }
 pub fn quarantine_dir() -> PathBuf { data_dir().join("quarantine") }
+fn repo_pointer_path() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
+    PathBuf::from(base).join("StackDeck").join("repo.txt")
+}
+
+pub fn custom_repo_dir() -> Option<PathBuf> {
+    let s = std::fs::read_to_string(repo_pointer_path()).ok()?; let t = s.trim(); if t.is_empty() { None } else { Some(PathBuf::from(t)) }
+}
+
 pub fn repo_dir() -> PathBuf {
-    if let Ok(v) = std::env::var("STACKDECK_REPO") {
-        if !v.trim().is_empty() { return PathBuf::from(v); }
-    }
-    data_dir().join("repo")
+    if let Ok(v) = std::env::var("STACKDECK_REPO") { if !v.trim().is_empty() { return PathBuf::from(v); } }
+    custom_repo_dir().unwrap_or_else(|| data_dir().join("repo"))
+}
+
+/// 把安装包仓库搬到新目录：先完整复制并核对文件数，再写指针，最后才删旧目录。
+pub fn move_repo_dir(to: &str) -> MoveReport {
+    let from = repo_dir(); let to_path = PathBuf::from(to.trim()); let from_s = from.to_string_lossy().to_string(); let to_s = to_path.to_string_lossy().to_string();
+    let reject = |msg: &str| MoveReport { ok: false, from: from_s.clone(), to: to_s.clone(), moved_files: 0, moved_bytes: 0, error: Some(msg.to_string()) };
+    if std::env::var("STACKDECK_REPO").map(|v| !v.trim().is_empty()).unwrap_or(false) { return reject("当前由 STACKDECK_REPO 环境变量固定仓库位置，不能从界面迁移"); }
+    if to.trim().is_empty() || !to_path.is_absolute() { return reject("请填写绝对路径"); }
+    if crate::util::norm_path(&to_s) == crate::util::norm_path(&from_s) { return MoveReport { ok: true, from: from_s, to: to_s, moved_files: 0, moved_bytes: 0, error: None }; }
+    if crate::util::path_starts_with(&to_s, &from_s) || crate::util::path_starts_with(&from_s, &to_s) { return reject("目标目录和现在的位置重叠"); }
+    if to_path.exists() { let empty = std::fs::read_dir(&to_path).map(|mut d| d.next().is_none()).unwrap_or(false); if !empty { return reject("目标目录里已经有东西了，请选一个空目录"); } }
+    if let Err(e) = std::fs::create_dir_all(&to_path) { return reject(&format!("建不了目标目录：{e}")); }
+    let (files, bytes) = match copy_tree(&from, &to_path) { Ok(v) => v, Err(e) => { let _ = std::fs::remove_dir_all(&to_path); return reject(&format!("复制失败：{e}")); } };
+    let (src_files, _) = count_tree(&from); let (dst_files, _) = count_tree(&to_path);
+    if src_files != dst_files { let _ = std::fs::remove_dir_all(&to_path); return reject(&format!("复制后文件数对不上：源 {src_files} 个，目标 {dst_files} 个")); }
+    if let Some(par) = repo_pointer_path().parent() { let _ = std::fs::create_dir_all(par); }
+    if let Err(e) = std::fs::write(repo_pointer_path(), &to_s) { return reject(&format!("写不了仓库位置指针：{e}")); }
+    let _ = std::fs::remove_dir_all(&from);
+    MoveReport { ok: true, from: from_s, to: to_s, moved_files: files, moved_bytes: bytes, error: None }
+}
+
+pub fn reset_repo_dir() -> MoveReport {
+    let from = repo_dir(); let to = data_dir().join("repo"); let to_s = to.to_string_lossy().to_string();
+    if crate::util::norm_path(&from.to_string_lossy()) == crate::util::norm_path(&to_s) { let _ = std::fs::remove_file(repo_pointer_path()); return MoveReport { ok: true, from: from.to_string_lossy().to_string(), to: to_s, moved_files: 0, moved_bytes: 0, error: None }; }
+    if std::env::var("STACKDECK_REPO").map(|v| !v.trim().is_empty()).unwrap_or(false) { return MoveReport { ok: false, from: from.to_string_lossy().to_string(), to: to_s, moved_files: 0, moved_bytes: 0, error: Some("由环境变量固定，不能从界面重置".into()) }; }
+    if to.exists() && std::fs::read_dir(&to).map(|mut d| d.next().is_some()).unwrap_or(false) { let _ = std::fs::remove_dir_all(&to); }
+    let _ = std::fs::create_dir_all(&to); let (files, bytes) = match copy_tree(&from, &to) { Ok(v) => v, Err(e) => return MoveReport { ok: false, from: from.to_string_lossy().to_string(), to: to_s, moved_files: 0, moved_bytes: 0, error: Some(format!("复制失败：{e}")) } };
+    let (src_files, _) = count_tree(&from); let (dst_files, _) = count_tree(&to); if src_files != dst_files { return MoveReport { ok: false, from: from.to_string_lossy().to_string(), to: to_s, moved_files: 0, moved_bytes: 0, error: Some("复制后文件数对不上，未切换位置".into()) }; }
+    let _ = std::fs::remove_file(repo_pointer_path()); let _ = std::fs::remove_dir_all(&from);
+    MoveReport { ok: true, from: from.to_string_lossy().to_string(), to: to_s, moved_files: files, moved_bytes: bytes, error: None }
 }
 
 pub fn ensure() -> std::io::Result<()> {

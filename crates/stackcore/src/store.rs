@@ -90,11 +90,17 @@ pub struct Settings {
     pub proxy_url: String,
     #[serde(default)]
     pub mirror_url: String,
+    #[serde(default = "default_repo_keep")]
+    pub repo_keep: u32,
+    #[serde(default = "default_repo_max")]
+    pub repo_max_mb: u64,
     #[serde(default)]
     pub update: UpdatePreferences,
 }
 
 fn default_true() -> bool { true }
+fn default_repo_keep() -> u32 { 3 }
+fn default_repo_max() -> u64 { 2048 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UpdatePreferences {
@@ -132,6 +138,8 @@ impl Default for Settings {
             unsigned_policy: "block".into(),
             proxy_url: String::new(),
             mirror_url: String::new(),
+            repo_keep: 3,
+            repo_max_mb: 2048,
             update: UpdatePreferences::default(),
         }
     }
