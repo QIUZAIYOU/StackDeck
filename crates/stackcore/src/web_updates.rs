@@ -188,12 +188,19 @@ pub fn download(src: &WebSource) -> Result<serde_json::Value, String> {
     if name.is_empty() || !name.contains('.') { name = "update.bin".into(); }
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || ". _-()".contains(*c)).collect();
     let dir = store::repo_path(); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let sha = crate::updates::download_asset(&src.download_url, &dir, &name, None)?;
+    crate::features::set_download_progress(&src.id, "downloading", 0, None, true);
+    let sha = match crate::updates::download_asset_with_progress(&src.download_url, &dir, &name, None, |downloaded, total| crate::features::set_download_progress(&src.id, "downloading", downloaded, total, true)) {
+        Ok(s) => s,
+        Err(e) => { crate::features::set_download_progress(&src.id, "error", 0, None, false); return Err(e); }
+    };
     let path = dir.join(&name);
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    crate::features::set_download_progress(&src.id, "verifying", size, Some(size.max(1)), true);
     let (signed, status, _detail) = crate::features::authenticode(&path);
     let mut db = store::load();
     if let Some(slot) = db.web_sources.iter_mut().find(|s| s.id == src.id) { slot.asset = name.clone(); slot.asset_sha256 = sha.clone(); slot.download_ready = true; slot.status = "ok".into(); slot.reason = format!("已下载到本地仓库 · SHA-256 {} · Windows 签名 {}", &sha[..sha.len().min(16)], if signed { "有效" } else { "未签名（仅作记录）" }); }
     store::save(&db)?;
+    crate::features::set_download_progress(&src.id, "done", size, Some(size.max(1)), false);
     Ok(serde_json::json!({"ok":true,"file":name,"sha256":sha,"signed":signed,"signature_status":status}))
 }
 

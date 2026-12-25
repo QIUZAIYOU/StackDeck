@@ -236,6 +236,12 @@
     set(".n-uninstall .nav-count", (state.programs || []).length);
   }
   let sdGithubSourceCount = 0, sdWebSourceCount = 0;
+  let sdGithubUpdateCount = 0, sdWebUpdateCount = 0;
+  const isPendingWebSource = (w) => !!(w && w.status === "ok" && w.update_available && w.download_url);
+  function syncUpdateCounts() {
+    const total = sdGithubUpdateCount + sdWebUpdateCount;
+    $$(".n-updates .nav-count").forEach((e) => { e.textContent = String(total); });
+  }
   function syncSourceCounts() {
     const total = sdGithubSourceCount + sdWebSourceCount;
     $$(".n-sources .nav-count").forEach((e) => { e.textContent = String(total); });
@@ -255,10 +261,12 @@
     const repo = (results[2] && results[2].ok && results[2].items) || [];
     const webs = (results[3] && results[3].ok && results[3].items) || [];
     sdGithubSourceCount = srcs.length; sdWebSourceCount = webs.length;
+    sdGithubUpdateCount = srcs.filter(hasNewer).length;
+    sdWebUpdateCount = webs.filter(isPendingWebSource).length;
     set(".n-all .nav-count", progs.length);
     set(".n-uninstall .nav-count", progs.length);
     set(".n-migrate .nav-count", progs.filter((p) => String(p.install_location || "").trim()).length);
-    set(".n-updates .nav-count", srcs.filter(hasNewer).length);
+    syncUpdateCounts();
     syncSourceCounts();
     set(".n-install .nav-count", repo.length);
     set(".n-installers .nav-count", repo.length);
@@ -562,7 +570,7 @@
     const newer = srcs.filter(hasNewer).length;
     const attention = srcs.filter((s) => s.status !== "ok").length;
     const latest = Math.max(0, ...srcs.map((s) => Number(s.checked_at) || 0));
-    sdGithubSourceCount = n; syncSourceCounts();
+    sdGithubSourceCount = n; sdGithubUpdateCount = newer; syncSourceCounts(); syncUpdateCounts();
     setTopMeta(`${n} 个源 · ${latest ? "上次核对 " + timeText(latest) : "尚未核对"}`);
     const labels = $$(".stats .stat-label");
     if (labels[0]) labels[0].lastChild.textContent = "已绑定源";
@@ -641,11 +649,13 @@
       if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
       const items = r.items || [];
       lastItems = items;
-      sdWebSourceCount = items.length; syncSourceCounts();
+      sdWebSourceCount = items.length; sdWebUpdateCount = items.filter(isPendingWebSource).length; syncSourceCounts(); syncUpdateCounts();
       if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
-      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '</div>').join("");
+      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '<div class="up-progress" data-web-progress="' + esc(s.id) + '" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>').join("");
       $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
-      $$("[data-web-install]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; const s = lastItems.find((x) => x.id === b.dataset.webInstall); if (!s) return; if (!s.download_url) return toast("还没有解析到安装包下载链接", true); if (!(await sdConfirm("下载并追踪安装 " + (s.name || s.program || "网页源") + "？\n会先下载安装包（已下载则直接使用），再执行静默安装并记录安装前后的系统变化。", { title: "下载并追踪安装", okText: "开始" }))) return; b.disabled = true; const old = b.textContent; try { if (!s.download_ready) { b.textContent = "下载中…"; toast("正在下载安装包…"); const dl = await invoke("download_web_update", { id: s.id }); if (!dl || !dl.ok) { toast((dl && dl.error) || "下载失败", true); return; } } b.textContent = "安装中…"; toast("正在追踪安装，请稍候…"); const out = await invoke("install_web_update", { id: s.id }); toast(out && out.ok ? (out.message || "追踪安装完成") : ((out && out.error) || "安装失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
+      const setWebBar = (id, p) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (!box) return; box.hidden = false; const fill = $(".up-progress-fill", box); const txt = $(".up-progress-text", box); const phase = (p && p.phase) || "downloading"; const total = Number((p && p.total) || 0); const dl = Number((p && p.downloaded) || 0); box.classList.remove("is-indeterminate"); if (phase === "done") { fill.style.width = "100%"; txt.textContent = "下载完成，正在追踪安装…"; } else if (phase === "verifying") { fill.style.width = "100%"; txt.textContent = "已下载，正在核对 SHA-256…"; } else if (p && p.percent != null) { const pct = Math.max(0, Math.min(100, Number(p.percent))); fill.style.width = pct + "%"; txt.textContent = pct + "%" + (total > 0 ? " · " + human(dl) + " / " + human(total) : " · " + human(dl)); } else { box.classList.add("is-indeterminate"); fill.style.width = "35%"; txt.textContent = dl > 0 ? ("已下载 " + human(dl) + (total > 0 ? " / " + human(total) : "")) : "正在连接下载源…"; } };
+      const hideWebBar = (id) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (box) box.hidden = true; };
+      $$("[data-web-install]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; const s = lastItems.find((x) => x.id === b.dataset.webInstall); if (!s) return; if (!s.download_url) return toast("还没有解析到安装包下载链接", true); if (!(await sdConfirm("下载并追踪安装 " + (s.name || s.program || "网页源") + "？会先下载安装包（已下载则直接使用），再执行静默安装并记录安装前后的系统变化。", { title: "下载并追踪安装", okText: "开始" }))) return; b.disabled = true; const old = b.textContent; try { if (!s.download_ready) { b.textContent = "下载中…"; toast("正在下载安装包…"); setWebBar(s.id, { phase: "downloading", downloaded: 0, total: null, percent: null }); const poll = setInterval(async () => { try { const p = await invoke("download_progress", { id: s.id }); if (p && p.ok) setWebBar(s.id, p); } catch (_) {} }, 250); let dl; try { dl = await invoke("download_web_update", { id: s.id }); } finally { clearInterval(poll); } if (!dl || !dl.ok) { hideWebBar(s.id); toast((dl && dl.error) || "下载失败", true); return; } s.download_ready = true; setWebBar(s.id, { phase: "done", downloaded: 1, total: 1, percent: 100 }); } else { setWebBar(s.id, { phase: "done" }); } b.textContent = "安装中…"; toast("正在追踪安装，请稍候…"); const out = await invoke("install_web_update", { id: s.id }); if (!out || !out.ok) hideWebBar(s.id); toast(out && out.ok ? (out.message || "追踪安装完成") : ((out && out.error) || "安装失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
       $$("[data-web-edit]", list).forEach((b) => { b.onclick = () => { const s = lastItems.find((x) => x.id === b.dataset.webEdit); if (!s) return; editingId = s.id; const vals = { "web-name": s.name || "", "web-program": s.program || "", "web-url": s.url || "", "web-ver-re": s.version_regex || "", "web-dl-re": s.download_regex || "", "web-manual-ver": s.manual_version || "", "web-direct-dl": s.direct_download_url || "" }; const keys = { "web-name": "web.name", "web-program": "web.program", "web-url": "web.url", "web-ver-re": "web.ver", "web-dl-re": "web.dl", "web-manual-ver": "web.manual", "web-direct-dl": "web.direct" }; Object.keys(vals).forEach((id) => { const el = $("#" + id, panel); if (el) el.value = vals[id]; uiSessionSet("draft." + keys[id], vals[id]); }); if (addBtn) addBtn.textContent = "保存修改"; if (cancelEditBtn) cancelEditBtn.style.display = ""; setAdv(!!(s.version_regex || s.download_regex || s.manual_version || s.direct_download_url)); toast("正在编辑「" + (s.name || s.program || "网页源") + "」，修改后点「保存修改」"); const ni = $("#web-name", panel); if (ni) { ni.focus(); ni.scrollIntoView({ block: "center" }); } }; });
       $$("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
     };
@@ -1098,9 +1108,9 @@
     const [r, wres] = await Promise.all([invoke("list_github_sources"), invoke("list_web_sources").catch(() => ({ ok: true, items: [] }))]);
     const allSources = (r && r.items) || [];
     const webSources = (wres && wres.ok && wres.items) || [];
-    const webReady = webSources.filter((w) => w.status === "ok" && w.update_available && w.download_url).map((w) => Object.assign({}, w, { __web: true, program: w.program || w.name || "网页更新源", repo: "网页源 · " + (w.name || w.program || w.url || "未命名"), asset: w.asset || w.download_filename || "安装包待下载", asset_url: w.download_url, link_url: w.url || w.direct_download_url || "", release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: !!w.download_ready, done: false }));
+    const webReady = webSources.filter(isPendingWebSource).map((w) => Object.assign({}, w, { __web: true, program: w.program || w.name || "网页更新源", repo: "网页源 · " + (w.name || w.program || w.url || "未命名"), asset: w.asset || w.download_filename || "安装包待下载", asset_url: w.download_url, link_url: w.url || w.direct_download_url || "", release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: !!w.download_ready, done: false }));
     const readyItems = allSources.filter((s) => hasNewer(s)).concat(webReady);
-    const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = readyItems.length;
+    sdGithubUpdateCount = allSources.filter((s) => hasNewer(s)).length; sdWebUpdateCount = webReady.length; syncUpdateCounts();
     setTopMeta(readyItems.length + " 个待升级");
     root.innerHTML = PAGE_TEMPLATE;
     const callout = $(".callout", root);
@@ -1226,6 +1236,8 @@
       const visible = ordered.filter(matches);
       if (!selectedDetail || !ordered.some((s) => s.id === selectedDetail)) selectedDetail = visible[0] ? visible[0].id : (ordered[0] ? ordered[0].id : null);
       const selCount = ordered.filter((s) => selected.has(s.id) && !s.done).length;
+      const pendingCount = readyItems.filter((s) => !s.done).length;
+      $$(".n-updates .nav-count").forEach((e) => { e.textContent = String(pendingCount); });
       const runBtn = $("#up-run-selected", headingActions || root);
       if (runBtn) { runBtn.disabled = busy || selCount === 0; const span = $("span", runBtn); if (span) span.textContent = busy ? "正在按顺序更新…" : ("一键更新选中（" + selCount + "）"); }
       const listBody = listEl();
@@ -1262,7 +1274,10 @@
         setState(s.id, s.download_ready ? "正在追踪安装…" : "正在下载安装包…");
         try {
           if (!s.download_ready) {
-            const dl = await invoke("download_web_update", { id: s.id });
+            setState(s.id, "正在下载…"); startPoll(s.id);
+            let dl;
+            try { dl = await invoke("download_web_update", { id: s.id }); } catch (e) { hideBar(s.id); const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
+            hideBar(s.id);
             if (!dl || !dl.ok) { const msg = (dl && dl.error) || "下载失败"; setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
             s.download_ready = true; setState(s.id, "下载完成，正在追踪安装…");
           }
@@ -1677,9 +1692,9 @@
         sources: pageSources, discover: () => { location.replace("sources.html"); }, history: pageHistory, activity: pageActivity, settings: pageSettings,
       };
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
-      const navCounts = refreshNavCounts();
+      // 先完成侧栏计数读取，再渲染页面，避免旧计数异步回来覆盖页面刚写入的正确数量。
+      await refreshNavCounts();
       await routes[page]();
-      await navCounts;
       ready();
       refreshDriverCount();
       if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }

@@ -35,7 +35,7 @@ fn progress_map() -> &'static std::sync::Mutex<std::collections::HashMap<String,
     DOWNLOAD_PROGRESS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn set_download_progress(id: &str, phase: &str, downloaded: u64, total: Option<u64>, active: bool) {
+pub fn set_download_progress(id: &str, phase: &str, downloaded: u64, total: Option<u64>, active: bool) {
     let percent = total.filter(|t| *t > 0).map(|t| (((downloaded.min(t) as f64) / (t as f64)) * 100.0).round().clamp(0.0, 100.0) as u8);
     if let Ok(mut g) = progress_map().lock() {
         g.insert(id.to_string(), json!({"ok": true, "id": id, "active": active, "phase": phase, "downloaded": downloaded, "total": total, "percent": percent}));
