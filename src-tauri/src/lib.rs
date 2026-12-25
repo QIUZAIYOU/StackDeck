@@ -460,6 +460,15 @@ async fn verify_repo() -> Value {
 }
 
 #[tauri::command]
+async fn clear_repo() -> Value {
+    match tokio::task::spawn_blocking(stackcore::features::clear_repo).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("清理任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
 async fn import_repo(path: String) -> Value {
     match tokio::task::spawn_blocking(move || stackcore::features::import_repo(&path)).await {
         Ok(Ok(v)) => v,
@@ -818,7 +827,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
+            verify_repo, import_repo, prune_repo, clear_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

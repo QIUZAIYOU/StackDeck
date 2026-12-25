@@ -237,6 +237,41 @@ pub fn prune_repo(keep: usize) -> Result<Value, String> {
     Ok(json!({"ok":true,"removed":removed,"retained":retained}))
 }
 
+/// 一键清理仓库里的全部安装包（只删除索引识别到的安装包文件，保留其它文件；同时把更新源里的“安装包已就绪”状态复位）。
+pub fn clear_repo() -> Result<Value, String> {
+    let dir = store::repo_path();
+    let items = store::index_repo();
+    let mut removed: Vec<String> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut freed: u64 = 0;
+    for it in &items {
+        let path = dir.join(&it.file);
+        match std::fs::remove_file(&path) {
+            Ok(()) => { removed.push(it.file.clone()); freed = freed.saturating_add(it.size); }
+            Err(e) => { if path.exists() { failed.push(format!("{}：{}", it.file, e)); } }
+        }
+    }
+    let mut db = store::load();
+    let mut reset = 0usize;
+    for s in db.sources.iter_mut() {
+        if s.download_ready { s.download_ready = false; reset += 1; }
+    }
+    for w in db.web_sources.iter_mut() {
+        if w.download_ready { w.download_ready = false; reset += 1; }
+    }
+    if !removed.is_empty() {
+        let now = util::now_unix();
+        store::add_history(&mut db, store::HistoryEntry {
+            id: format!("h-{now}-repo-clear"), created: now, title: "清理全部安装包".into(), action: "repo_clear".into(), program: "本地仓库".into(),
+            result: if failed.is_empty() { "ok".into() } else { "warn".into() },
+            detail: format!("清理安装包 {} 个，释放 {}；更新源就绪状态复位 {} 项{}", removed.len(), util::human_size(freed), reset, if failed.is_empty() { String::new() } else { format!("；失败：{}", failed.join("；")) }),
+            undo: None, rollback_state: "none".into(),
+        });
+    }
+    store::save(&db)?;
+    Ok(json!({"ok": failed.is_empty(), "removed": removed, "freed": freed, "reset": reset, "failed": failed, "error": if failed.is_empty() { Value::Null } else { json!(failed.join("；")) }}))
+}
+
 fn trace_events_json(events: &[trace::Event]) -> Vec<Value> {
     events.iter().map(|e| serde_json::to_value(e).unwrap_or(Value::Null)).collect()
 }
