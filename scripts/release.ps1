@@ -50,7 +50,11 @@ Copy-Item -LiteralPath $outer -Destination $setupOut -Force
 $setupSig = "$setupOut.sig"
 if (Test-Path -LiteralPath $setupSig) { Remove-Item -LiteralPath $setupSig -Force }
 $signPassword = if ($null -eq $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { '' } else { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD }
-& cargo tauri signer sign -k $env:TAURI_SIGNING_PRIVATE_KEY -p $signPassword --app-version $Version $setupOut
+if ([string]::IsNullOrEmpty($signPassword)) {
+  & cargo tauri signer sign -k $env:TAURI_SIGNING_PRIVATE_KEY --app-version $Version $setupOut
+} else {
+  & cargo tauri signer sign -k $env:TAURI_SIGNING_PRIVATE_KEY -p $signPassword --app-version $Version $setupOut
+}
 if ($LASTEXITCODE -ne 0) { throw 'Custom installer signing failed' }
 if (-not (Test-Path -LiteralPath $setupSig -PathType Leaf)) { throw 'Missing custom installer signature' }
 $signature = (Get-Content -Raw -Encoding UTF8 $setupSig).Trim()
