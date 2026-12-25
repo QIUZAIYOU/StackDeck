@@ -1309,7 +1309,7 @@
             s.download_ready = true; setState(s.id, "下载完成，正在追踪安装…");
           }
           const up = await invoke("install_web_update", { id: s.id });
-          if (up && up.ok) { const msg = up.message || "追踪安装完成"; s.download_ready = false; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; return { ok: true, msg }; }
+          if (up && up.ok) { const msg = up.message || "追踪安装完成"; s.download_ready = false; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; const ix = readyItems.indexOf(s); if (ix >= 0) readyItems.splice(ix, 1); selected.delete(s.id); if (selectedDetail === s.id) selectedDetail = null; paint(); return { ok: true, msg }; }
           const msg = (up && (up.message || up.error)) || "追踪安装失败"; setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg };
         } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
       }
@@ -1322,7 +1322,7 @@
       setState(s.id, "下载完成（" + sig + "），正在安装…");
       let up;
       try { up = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + " 升级失败：" + msg); return { ok: false, msg }; }
-      if (up && up.ok) { const msg = up.message || "升级完成"; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; return { ok: true, msg }; }
+      if (up && up.ok) { const msg = up.message || "升级完成"; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; const ix = readyItems.indexOf(s); if (ix >= 0) readyItems.splice(ix, 1); selected.delete(s.id); if (selectedDetail === s.id) selectedDetail = null; paint(); return { ok: true, msg }; }
       const msg = (up && (up.message || up.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg };
     };
     const withBusy = async (fn) => { if (busy) return; busy = true; paint(); try { await fn(); } catch (e) { toast(String(e), true); logDiag("error", "update-action", (e && (e.stack || e.message)) || e); } finally { busy = false; paint(); } };
@@ -1388,7 +1388,7 @@
         await withBusy(async () => {
           if (!(await sdConfirm("运行已下载的安装包进行静默升级？MSI 使用 /qn，EXE 使用 /S；需要重启的结果会明确标记。", { title: "静默升级" }))) return;
           setState(s.id, "正在安装升级，请保持程序运行…");
-          try { const out = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); if (out && out.ok) { s.done = true; setState(s.id, "已更新：" + (out.message || "升级完成") + (out.restart ? "（需重启）" : "")); toast(out.message || "升级完成"); setTimeout(() => location.reload(), 1100); } else { const msg = (out && (out.message || out.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); toast(msg, true); } }
+          try { const out = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); if (out && out.ok) { s.done = true; setState(s.id, "已更新：" + (out.message || "升级完成") + (out.restart ? "（需重启）" : "")); toast(out.message || "升级完成"); const ix = readyItems.indexOf(s); if (ix >= 0) readyItems.splice(ix, 1); selected.delete(s.id); if (selectedDetail === s.id) selectedDetail = null; paint(); } else { const msg = (out && (out.message || out.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); toast(msg, true); } }
           catch (err) { setState(s.id, String(err)); toast(String(err), true); logDiag("error", "run-upgrade", s.program + "：" + String(err)); }
         });
         return;
