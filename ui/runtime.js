@@ -173,6 +173,8 @@
   function sdAlert(message, opts) { return sdOpenDialog(Object.assign({ title: "提示", message: String(message == null ? "" : message), cancel: false }, opts || {}, { input: false })); }
   function sdPrompt(message, defaultValue, opts) { return sdOpenDialog(Object.assign({ title: "请输入", message: String(message == null ? "" : message), defaultValue: defaultValue == null ? "" : String(defaultValue) }, opts || {}, { input: true })); }
 
+  // 屏蔽 WebView2 原生右键菜单（刷新、另存为、打印、更多工具等），输入框仍可用 Ctrl+C / Ctrl+V。
+  document.addEventListener("contextmenu", (e) => { e.preventDefault(); }, true);
   let sdResizeTimer = 0;
   window.addEventListener("resize", () => {
     const rootEl = document.documentElement;
