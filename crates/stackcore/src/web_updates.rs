@@ -65,16 +65,23 @@ pub fn check_source(src: &WebSource) -> WebSource {
     s.checked_at = crate::util::now_unix();
     if s.program.trim().is_empty() && !s.name.trim().is_empty() { s.program = s.name.clone(); }
     if let Ok(programs) = crate::inventory::list_programs() { s.local_version = refresh_local(&s, &programs); }
-    let html = match fetch(&s.url) { Ok(h) => h, Err(e) => { s.status = "error".into(); s.reason = e; return s; } };
-    let latest = if !s.version_regex.trim().is_empty() {
+    let manual_version = s.manual_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let direct_download = s.direct_download_url.trim().to_string();
+    let html = if s.url.trim().is_empty() || (!manual_version.is_empty() && !direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty()) {
+        String::new()
+    } else {
+        match fetch(&s.url) { Ok(h) => h, Err(e) => { if !manual_version.is_empty() && !direct_download.is_empty() { String::new() } else { s.status = "error".into(); s.reason = e; return s; } } }
+    };
+    let latest = if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
         match Regex::new(&s.version_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("版本正则无效：{e}"); return s; } }
     } else { auto_version(&html) };
-    if latest.is_empty() { s.status = "error".into(); s.reason = "未在网页中匹配到版本号，请填写版本正则（捕获组 1 为版本号）".into(); return s; }
+    if latest.is_empty() { s.status = "error".into(); s.reason = "未在网页中匹配到版本号，请填写固定版本号或版本正则（捕获组 1 为版本号）".into(); return s; }
     s.latest_version = latest;
-    let download = if !s.download_regex.trim().is_empty() {
+    let download = if !direct_download.is_empty() { direct_download } else if !s.download_regex.trim().is_empty() {
         match Regex::new(&s.download_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| resolve(&s.url, m.as_str())).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("下载链接正则无效：{e}"); return s; } }
     } else { auto_download(&html, &s.url) };
     s.download_url = download;
+    if s.download_url.is_empty() { s.status = "error".into(); s.reason = "未解析到下载链接：可填写固定版本号 + 安装包直链，或下载链接正则".into(); return s; }
     s.status = "ok".into();
     s.reason = if s.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装版本", s.latest_version) } else if crate::updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", s.local_version, s.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", s.local_version, s.latest_version) };
     s
@@ -110,5 +117,13 @@ mod tests {
         let html = r#"<a href="/files/App-2.1.0-x64.exe">Download</a><p>Version: v2.1.0</p>"#;
         assert_eq!(auto_version(html), "2.1.0");
         assert_eq!(auto_download(html, "https://example.com/download/page.html"), "https://example.com/files/App-2.1.0-x64.exe");
+    }
+    #[test]
+    fn manual_version_and_direct_link_work_without_page_parse() {
+        let src = WebSource { id: "x".into(), name: "3D Future Home".into(), program: "".into(), url: "https://cn.3dhome.life/download/windows".into(), manual_version: "v1.0.0".into(), direct_download_url: "https://example.com/3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe".into(), ..Default::default() };
+        let c = check_source(&src);
+        assert_eq!(c.status, "ok");
+        assert_eq!(c.latest_version, "1.0.0");
+        assert_eq!(c.download_url, "https://example.com/3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe");
     }
 }

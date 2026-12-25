@@ -101,12 +101,15 @@ fn list_web_sources() -> Value {
 }
 
 #[tauri::command]
-fn add_web_source(name: String, program: String, url: String, version_regex: String, download_regex: String, local_version: String) -> Value {
+fn add_web_source(name: String, program: String, url: String, version_regex: String, download_regex: String, local_version: String, manual_version: Option<String>, direct_download_url: Option<String>) -> Value {
     let url = url.trim().to_string();
-    if !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
+    let direct = direct_download_url.unwrap_or_default().trim().to_string();
+    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
+    if url.is_empty() && direct.is_empty() { return json!({"ok": false, "error": "页面链接和安装包直链至少填写一个"}); }
+    if !direct.is_empty() && !(direct.starts_with("http://") || direct.starts_with("https://")) { return json!({"ok": false, "error": "安装包直链必须以 http:// 或 https:// 开头"}); }
     let name = if name.trim().is_empty() { url.split('/').nth(2).unwrap_or("网页更新源").to_string() } else { name.trim().to_string() };
     let id = format!("web-{}", util::slug(&format!("{}-{}", name, url)));
-    let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), ..Default::default() };
+    let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), manual_version: manual_version.unwrap_or_default().trim().to_string(), direct_download_url: direct, ..Default::default() };
     let mut db = store::load();
     match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }

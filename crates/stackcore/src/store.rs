@@ -37,6 +37,8 @@ pub struct WebSource {
     #[serde(default)] pub url: String,
     #[serde(default)] pub version_regex: String,
     #[serde(default)] pub download_regex: String,
+    #[serde(default)] pub manual_version: String,
+    #[serde(default)] pub direct_download_url: String,
     #[serde(default)] pub local_version: String,
     #[serde(default)] pub latest_version: String,
     #[serde(default)] pub download_url: String,
