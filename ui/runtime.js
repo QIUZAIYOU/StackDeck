@@ -465,6 +465,7 @@
     return parts.length >= 2 ? parts[0] + "/" + parts[1] : s;
   }
   async function pageSources() {
+    $$("[data-design-preview]").forEach((e) => e.remove());
     const grid = $(".gh-grid");
     let srcs = [];
     let filter = "all";

@@ -24,7 +24,7 @@
           </div>
           <div class="heading-actions">
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选本地安装包</span></button>
-            <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>开始安装（带追踪）</span></button>
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>捕获安装</span></button>
           </div>
         </header>
 
@@ -68,11 +68,11 @@
             <section class="panel" aria-label="待安装的包">
               <div class="panel-head">
                 <h2>待安装的包</h2>
-                <span class="small muted">按来源分组</span>
+                <span class="small muted">共 3 个 · 点击一行选中</span>
               </div>
               <div class="panel-body">
 
-                <div class="detect-row">
+                <div class="detect-row is-active">
                   <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
                   <div class="detect-main">
                     <div class="detect-name">PowerToys 0.95.0 <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">签名有效</span></div>
@@ -149,6 +149,23 @@
                   <dt>装完</dt>
                   <dd>提示重启，旧版本留作回滚</dd>
                 </dl>
+              </div>
+            </section>
+
+            <section class="card" id="install-capture-card">
+              <div class="card-head">
+                <h2>捕获安装</h2>
+                <span class="card-note">顶部「捕获安装」按钮可快速打开</span>
+              </div>
+              <div class="card-body">
+                <div class="inline" style="flex-wrap:wrap;margin-bottom:10px">
+                  <input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\Downloads\AppSetup.exe" aria-label="本地安装程序路径" spellcheck="false">
+                  <button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button>
+                </div>
+                <div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div>
+                <div id="cap-list" style="margin-top:8px">
+                  <div class="log-line" style="align-items:flex-start;gap:8px"><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text" style="flex:1"><strong>PowerToysUserSetup-0.95.0-x64.exe</strong><span class="small muted" style="display:block">2026-12-25 14:21 · 2,180 条变化 · 安装程序正常退出</span></span><button class="btn btn-sm" type="button">查看清单</button></div>
+                </div>
               </div>
             </section>
 
