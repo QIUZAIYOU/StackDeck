@@ -217,6 +217,14 @@ html.is-admin .admin-chip { display: inline-flex; }
 input + button, input + select, input + .tag, select + button, .input + .btn, .input + .tag, .input + select, .btn + .tag, .tag + .input, .tag + .btn { margin-left: 4px; }
 .detect-row { cursor: pointer; }
 .detect-row.is-active { background: var(--row-active); box-shadow: inset 2px 0 0 var(--signal); }
+/* 捕获安装追踪记录：独立 flex 行，避免复用三列 .log-line 被挤成竖排单字 */
+.trace-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.trace-row:last-child { border-bottom: 0; }
+.trace-row .log-i { flex: none; padding-top: 1px; }
+.trace-row .trace-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.trace-row .trace-main strong { display: block; font-weight: 600; color: var(--ink); font-size: 12.5px; overflow-wrap: anywhere; }
+.trace-row .btn { flex: none; white-space: nowrap; }
+.trace-row .btn + .btn { margin-left: 6px; }
 @media (max-width: 1119px) { .list-toolbar { gap: 8px; } }
 .list-toolbar strong { color: var(--ink); font-weight: 600; }
 .soft {
