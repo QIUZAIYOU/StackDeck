@@ -252,6 +252,7 @@ fn add_source(repo: String, program: String, local_version: String) -> Value {
         asset: String::new(),
         asset_url: String::new(),
         asset_sha256: String::new(),
+        release_notes: String::new(),
         release_date: String::new(),
         prerelease: false,
         status: "ok".into(),

@@ -407,7 +407,7 @@ pub fn auto_discover_sources() -> Vec<String> {
         for p in list.iter() {
             let Some(repo) = crate::updates::lookup_known(&p.name) else { continue; };
             if db.sources.iter().any(|s| s.repo.eq_ignore_ascii_case(&repo)) { continue; }
-            db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
+            db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
             added.push(repo);
         }
     }
@@ -689,6 +689,20 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let digest_ok = !expected.is_empty();
     let (signed, win_status, win_detail) = authenticode(&path);
     let integrity = if digest_ok { "SHA-256 与仓库一致" } else { "仓库未提供 SHA-256 摘要，跳过 Windows 签名拦截" };
+    // 安装前关闭占用该程序安装目录的进程（例如正在运行的 Nomo），否则 NSIS 静默安装会返回非零退出码。
+    let mut stop_note = String::new();
+    if let Ok(programs) = crate::inventory::list_programs() {
+        if let Some(inst) = crate::updates::installed_program_for(&src, &programs) {
+            let loc = inst.install_location.trim().trim_matches('"').to_string();
+            if !loc.is_empty() {
+                let stopped = crate::uninstall::kill_processes_using(&loc);
+                if !stopped.is_empty() {
+                    stop_note = format!("已结束占用进程 {} 个；", stopped.len());
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                }
+            }
+        }
+    }
     let old_version = src.local_version.clone();
     let previous_asset = store::index_repo().into_iter().find(|it| !it.version.trim().is_empty() && it.version.trim_start_matches('v').eq_ignore_ascii_case(old_version.trim_start_matches('v')) && (it.program.eq_ignore_ascii_case(&src.program) || it.file == src.asset)).map(|it| it.file).unwrap_or_default();
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
@@ -704,7 +718,7 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let success = status_out.success() || wait_restart;
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，退出码 {code}{}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, if wait_restart { "（等待重启）" } else { "" }, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，{}退出码 {code}{}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, stop_note, if wait_restart { "（等待重启）" } else { "" }, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;
     Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
 }

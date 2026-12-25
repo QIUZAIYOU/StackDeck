@@ -70,23 +70,26 @@ fn base_program_name(name: &str) -> String {
 
 /// 在已安装程序清单里找更新源对应的程序，并返回它当前真实的登记版本。
 /// 先按稳定基础名匹配（忽略程序名里自带的旧版本号），匹配不到再用仓库名片段匹配安装目录或卸载命令。
-pub fn installed_version_for(src: &GithubSource, programs: &[Program]) -> Option<String> {
+pub fn installed_program_for<'a>(src: &GithubSource, programs: &'a [Program]) -> Option<&'a Program> {
     let target = base_program_name(&src.program);
     let repo_token = src.repo.rsplit('/').next().unwrap_or("").to_lowercase();
     let clean_token: String = repo_token.chars().filter(|c| c.is_alphanumeric()).collect();
     for p in programs {
         let pb = base_program_name(&p.name);
         let mut hit = !target.is_empty() && pb == target;
-        if !hit && !target.is_empty() && target.contains(' ') && pb == target.replace(' ', " ") { hit = true; }
         if !hit && clean_token.len() >= 3 {
             let loc = p.install_location.to_lowercase();
             let un = p.uninstall_string.to_lowercase();
             let has_part = |text: &str| text.split(|c: char| !c.is_alphanumeric()).any(|part| part == repo_token || part == clean_token);
             hit = pb == clean_token || has_part(&loc) || has_part(&un);
         }
-        if hit && !p.version.trim().is_empty() { return Some(p.version.trim().to_string()); }
+        if hit { return Some(p); }
     }
     None
+}
+
+pub fn installed_version_for(src: &GithubSource, programs: &[Program]) -> Option<String> {
+    installed_program_for(src, programs).map(|p| p.version.trim().to_string()).filter(|v| !v.is_empty())
 }
 
 fn parse_ver(s: &str) -> Vec<u64> {
@@ -278,6 +281,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
             };
             if chosen.prerelease { s.status = "prerelease_only".into(); }
             s.latest_version = chosen.tag_name.trim_start_matches('v').to_string();
+            s.release_notes = chosen.body.chars().take(8000).collect();
             s.release_date = chosen.published_at.chars().take(10).collect();
             s.prerelease = chosen.prerelease;
             s.asset.clear();
@@ -554,7 +558,7 @@ mod tests {
     #[test]
     fn installed_version_matching_ignores_version_suffix_in_program_name() {
         let mk = |name: &str, version: &str, loc: &str| Program { name: name.into(), version: version.into(), install_location: loc.into(), ..Default::default() };
-        let src = GithubSource { id: "x".into(), repo: "concord-net/FlClash".into(), program: "FlClash 版本 0.9.4+2026111907".into(), local_version: "0.9.4+2026111907".into(), latest_version: "0.9.7".into(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: String::new(), checked_at: 0, download_ready: false };
+        let src = GithubSource { id: "x".into(), repo: "concord-net/FlClash".into(), program: "FlClash 版本 0.9.4+2026111907".into(), local_version: "0.9.4+2026111907".into(), latest_version: "0.9.7".into(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: String::new(), checked_at: 0, download_ready: false };
         let programs = vec![mk("FlClash 版本 0.9.7+2026122018", "0.9.7+2026122018", "C:/Program Files/FlClash"), mk("GitHub Desktop", "3.0.0", "C:/GitHub")];
         assert_eq!(installed_version_for(&src, &programs).as_deref(), Some("0.9.7+2026122018"));
         let git = GithubSource { program: "Git".into(), repo: "git-for-windows/git".into(), ..src.clone() };
