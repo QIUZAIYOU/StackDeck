@@ -180,6 +180,17 @@
     clearTimeout(sdResizeTimer);
     sdResizeTimer = setTimeout(() => rootEl.classList.remove("sd-resizing"), 180);
   }, { passive: true });
+  /* ── 页面切换/重载时的输入草稿与视图状态（sessionStorage，只保留当前应用会话） ── */
+  function uiSessionGet(key, fallback) { try { const raw = sessionStorage.getItem("sd.ui." + key); return raw == null ? fallback : JSON.parse(raw); } catch (_) { return fallback; } }
+  function uiSessionSet(key, value) { try { sessionStorage.setItem("sd.ui." + key, JSON.stringify(value)); } catch (_) { /* 无存储时忽略 */ } }
+  function bindDraftInput(el, key) {
+    if (!el) return;
+    const saved = uiSessionGet("draft." + key, null);
+    if (typeof saved === "string" && el.value === "") el.value = saved;
+    const save = () => uiSessionSet("draft." + key, el.value);
+    el.addEventListener("input", save); el.addEventListener("change", save);
+  }
+  function clearDraft(keys) { (keys || []).forEach((k) => uiSessionSet("draft." + k, "")); }
   const PAGE_TEMPLATE = (($(".page-inner") || {}).innerHTML) || "";
   clearDemo();
 
@@ -580,8 +591,8 @@
       ghParts.forEach((el) => { el.style.display = mode === "github" ? "" : "none"; });
       if (webPanel) webPanel.style.display = mode === "web" ? "" : "none";
     };
-    tabs.onclick = (e) => { const b = e.target.closest("[data-src-tab]"); if (b) setTab(b.dataset.srcTab); };
-    setTab("github");
+    tabs.onclick = (e) => { const b = e.target.closest("[data-src-tab]"); if (b) { setTab(b.dataset.srcTab); uiSessionSet("sources.tab", b.dataset.srcTab); } };
+    setTab(uiSessionGet("sources.tab", "github"));
   }
 
   async function mountWebSources() {
@@ -589,6 +600,7 @@
     const panel = document.createElement("section"); panel.id = "web-sources-panel"; panel.className = "panel"; panel.style.marginTop = "14px"; panel.setAttribute("aria-label", "网页更新源");
     panel.innerHTML = '<div class="panel-head"><h2>网页更新源</h2><span class="small muted">适用于没有 GitHub 仓库的官网/下载页</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-name" class="input" style="width:150px" placeholder="名称，如 Everything"><input id="web-program" class="input" style="width:170px" placeholder="本机程序名（可空）"><input id="web-url" class="input code-field" style="flex:1;min-width:240px" placeholder="官网或下载页 URL（https://...）"></div><div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-ver-re" class="input code-field" style="flex:1;min-width:220px" placeholder="版本正则（可选，捕获组 1 为版本号）"><input id="web-dl-re" class="input code-field" style="flex:1;min-width:220px" placeholder="下载链接正则（可选，抓取 .exe/.msi 链接）"><button id="web-add" class="btn btn-sm btn-signal" type="button">添加网页源</button><button id="web-check" class="btn btn-sm" type="button">核对全部</button></div><div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-manual-ver" class="input code-field" style="flex:1;min-width:220px" placeholder="固定版本号（可选，如 1.0.0；用于点击后才显示文件名的页面）"><input id="web-direct-dl" class="input code-field" style="flex:1;min-width:260px" placeholder="安装包直链（可选，点击下载后复制 .exe 的最终 URL）"></div><div class="callout" style="margin:6px 0 10px;align-items:flex-start"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><div class="small"><strong>填写教程：</strong>① 链接本身就会直接下载安装包（例如 <code>https://cn.3dhome.life/download/windows</code>）：只填页面 URL，固定版本号、安装包直链和正则都留空。核对时会用 HEAD 读取响应头 Content-Disposition 里的真实文件名，自动得到版本号（如 3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe → 1.0.0.1224.2112）和文件名；以后官网发新版，保持同一个页面 URL 即可自动识别，不用改直链和版本号。② 普通静态下载页：只填页面 URL，留空正则会自动找版本号和 exe/msi 链接；自动找不到时填版本/下载链接正则，捕获组 1 为结果。③ 真正点击后才生成链接且无法直接下载的 JS 页面：才需要从浏览器 F12 → Network 复制最终 .exe 请求 URL 填到「安装包直链」、版本号填「固定版本号」；只填直链时也会自动尝试从响应头文件名提取版本。④ 本机程序名与安装登记同名时自动读取本地版本。</div></div><div id="web-list"></div></div>';
     root.appendChild(panel);
+    [["web-name", "web.name"], ["web-program", "web.program"], ["web-url", "web.url"], ["web-ver-re", "web.ver"], ["web-dl-re", "web.dl"], ["web-manual-ver", "web.manual"], ["web-direct-dl", "web.direct"]].forEach(([id, key]) => bindDraftInput($("#" + id, panel), key));
     const list = $("#web-list", panel);
     const paint = async () => {
       let r; try { r = await invoke("list_web_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
@@ -604,7 +616,7 @@
       const name = $("#web-name", panel).value.trim(), program = $("#web-program", panel).value.trim(), url = $("#web-url", panel).value.trim(), ver = $("#web-ver-re", panel).value.trim(), dl = $("#web-dl-re", panel).value.trim();
       const manualVersion = $("#web-manual-ver", panel).value.trim(), directDl = $("#web-direct-dl", panel).value.trim();
       if (!url && !directDl) return toast("请填写官网/下载页 URL，或填写安装包直链", true);
-      try { const out = await invoke("add_web_source", { name, program, url, versionRegex: ver, downloadRegex: dl, localVersion: "", manualVersion, directDownloadUrl: directDl }); if (!out || !out.ok) return toast((out && out.error) || "添加失败", true); toast("已添加网页源，正在核对最新版本…"); await invoke("check_web_sources"); $("#web-name", panel).value = ""; $("#web-program", panel).value = ""; $("#web-url", panel).value = ""; $("#web-ver-re", panel).value = ""; $("#web-dl-re", panel).value = ""; $("#web-manual-ver", panel).value = ""; $("#web-direct-dl", panel).value = ""; await paint(); } catch (e) { toast(String(e), true); }
+      try { const out = await invoke("add_web_source", { name, program, url, versionRegex: ver, downloadRegex: dl, localVersion: "", manualVersion, directDownloadUrl: directDl }); if (!out || !out.ok) return toast((out && out.error) || "添加失败", true); toast("已添加网页源，正在核对最新版本…"); await invoke("check_web_sources"); $("#web-name", panel).value = ""; $("#web-program", panel).value = ""; $("#web-url", panel).value = ""; $("#web-ver-re", panel).value = ""; $("#web-dl-re", panel).value = ""; $("#web-manual-ver", panel).value = ""; $("#web-direct-dl", panel).value = ""; clearDraft(["web.name", "web.program", "web.url", "web.ver", "web.dl", "web.manual", "web.direct"]); await paint(); } catch (e) { toast(String(e), true); }
     };
     const addBtn = $("#web-add", panel); if (addBtn) addBtn.onclick = add;
     const checkBtn = $("#web-check", panel); if (checkBtn) checkBtn.onclick = async () => { checkBtn.disabled = true; try { const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { checkBtn.disabled = false; } };
@@ -1432,6 +1444,7 @@
   async function bindCapturePanel(root) {
     const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
     if (!wrap || !st || !go) return;
+    bindDraftInput(input, "capture.path");
     const traces = async () => {
       wrap.innerHTML = skeletonListHtml("正在读取追踪记录…", 3);
       try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
@@ -1570,7 +1583,7 @@
     root.innerHTML = PAGE_TEMPLATE;
     setTopMeta(progs.length + " 个带安装目录的程序可评估");
     setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI 或带服务项会标为不可迁移", "按已登记大小估算"]);
-    let selectedId = null, results = new Map(), targetRoot = "D:\\StackDeckMoved";
+    let selectedId = null, results = new Map(), targetRoot = uiSessionGet("migrate.target", "D:\\StackDeckMoved");
     const targetOf = (p) => targetRoot.replace(/[\\/]+$/,"") + "\\" + String(p.name || "app").replace(/[<>:"/\\|?*]/g, "_");
     const w = $(".wizard", root);
     const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
@@ -1588,7 +1601,7 @@
       const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.needs_restart ? " · 需要重启" : "");
       right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : targetRoot) + '" aria-label="迁移目标目录" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-apply-target" type="button">应用</button></div></dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、驱动、MSI 和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会停止占用进程，可回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希 → 删源」<span class="hint">同卷才用原子改名</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后自动试启动</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div></div></section>';
       const inp = $("#mig-target", right); const apply = $("#mig-apply-target", right);
-      if (apply) apply.onclick = () => { if (inp && inp.value.trim()) { targetRoot = inp.value.trim(); if (selectedId) { const pp = progs.find((x) => x.id === selectedId); if (pp && results.get(pp.id)) results.delete(pp.id); } renderRows(); renderRight(); toast("目标目录已更新，请重新评估"); } };
+      if (apply) apply.onclick = () => { if (inp && inp.value.trim()) { targetRoot = inp.value.trim(); uiSessionSet("migrate.target", targetRoot); if (selectedId) { const pp = progs.find((x) => x.id === selectedId); if (pp && results.get(pp.id)) results.delete(pp.id); } renderRows(); renderRight(); toast("目标目录已更新，请重新评估"); } };
       if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (apply) apply.click(); } };
     };
     const renderRows = () => {
