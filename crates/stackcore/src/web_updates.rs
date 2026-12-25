@@ -14,10 +14,22 @@ fn fetch(url: &str) -> Result<String, String> {
     if !(u.starts_with("https://") || u.starts_with("http://")) { return Err("链接必须以 http:// 或 https:// 开头".into()); }
     let mut resp = agent().get(u).header("User-Agent", concat!("StackDeck/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| format!("网页请求失败：{e}"))?;
     if !resp.status().is_success() { return Err(format!("网页返回 HTTP {}", resp.status().as_u16())); }
-    let mut s = String::new();
+    let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+    // 二进制安装包不是网页：交给直链逻辑处理，不能按 UTF-8 读整个响应体。
+    if ct.contains("octet-stream") || ct.contains("application/x-ms") || ct.contains("exe") || ct.contains("zip") || ct.contains("application/x-7z") {
+        return Ok(String::new());
+    }
+    let mut buf = Vec::new();
     use std::io::Read;
-    resp.body_mut().as_reader().take(8 * 1024 * 1024).read_to_string(&mut s).map_err(|e| format!("读取网页失败：{e}"))?;
-    Ok(s)
+    resp.body_mut().as_reader().take(8 * 1024 * 1024).read_to_end(&mut buf).map_err(|e| format!("读取网页失败：{e}"))?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn url_installer_name(url: &str) -> Option<String> {
+    let clean = url.split(['?', '#']).next().unwrap_or(url);
+    let name = clean.rsplit('/').next().unwrap_or("").to_string();
+    let lower = name.to_lowercase();
+    if lower.ends_with(".exe") || lower.ends_with(".msi") { Some(name) } else { None }
 }
 
 fn resolve(base: &str, link: &str) -> String {
@@ -108,6 +120,14 @@ pub fn check_source(src: &WebSource) -> WebSource {
     let mut manual_version = s.manual_version.trim().trim_start_matches(['v', 'V']).to_string();
     let mut direct_download = s.direct_download_url.trim().to_string();
     let mut probed_name = String::new();
+    // URL 本身以 .exe/.msi 结尾时，直接视为安装包直链：不抓 HTML，也不依赖 HEAD 是否成功。
+    if direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && manual_version.is_empty() {
+        if let Some(name) = url_installer_name(&s.url) {
+            direct_download = s.url.trim().to_string();
+            probed_name = name.clone();
+            manual_version = version_from_filename(&name);
+        }
+    }
     // 官网“下载”按钮直接返回安装包（如 /download/windows 返回 exe）时，用 HEAD 读取 Content-Disposition 自动得到文件名与版本。
     if !direct_download.is_empty() {
         if let Some(name) = head_installer_filename(&direct_download) {
@@ -133,7 +153,7 @@ pub fn check_source(src: &WebSource) -> WebSource {
         let generic = s.name.trim().is_empty() || s.name.trim() == host || s.name.starts_with("http") || s.name == "网页更新源";
         if derived.len() >= 2 && generic {
             s.name = derived.clone();
-            if s.program.trim().is_empty() { s.program = derived; }
+            if s.program.trim().is_empty() || s.program.trim() == host { s.program = derived; }
         }
     }
     let html = if s.url.trim().is_empty() || (!manual_version.is_empty() && !direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty()) {
@@ -240,6 +260,12 @@ mod tests {
         assert_eq!(version_from_filename("3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe"), "1.0.0.1224.2112");
         assert_eq!(version_from_filename("Nomo_0.8.1_x64-setup.exe"), "0.8.1");
         assert_eq!(header_filename("attachment; filename=\"3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe\""), "3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe");
+    }
+    #[test]
+    fn detects_binary_installer_url_without_fetching() {
+        let url = "https://issuepcdn.baidupcs.com/issue/netdisk/yunguanjia/x64/BaiduNetdisk_8.11.7.101_x64.exe";
+        assert_eq!(url_installer_name(url).as_deref(), Some("BaiduNetdisk_8.11.7.101_x64.exe"));
+        assert_eq!(version_from_filename("BaiduNetdisk_8.11.7.101_x64.exe"), "8.11.7.101");
     }
     #[test]
     fn manual_version_and_direct_link_work_without_page_parse() {
