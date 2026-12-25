@@ -518,6 +518,42 @@ fn open_project_link(kind: String) -> Value {
 }
 
 #[tauri::command]
+fn log_frontend(level: String, scope: String, message: String) -> Value {
+    let lvl = match level.as_str() { "error" => "ERROR", "warn" => "WARN", _ => "INFO" };
+    let sc = format!("ui:{}", scope.chars().take(40).collect::<String>());
+    let msg: String = message.chars().take(4000).collect();
+    stackcore::diagnostics::write(lvl, &sc, &msg);
+    json!({"ok": true})
+}
+
+#[tauri::command]
+fn diagnostics_info() -> Value {
+    let dir = stackcore::diagnostics::log_dir();
+    json!({"ok": true, "dir": dir.to_string_lossy(), "file": stackcore::diagnostics::log_path().to_string_lossy()})
+}
+
+#[tauri::command]
+fn open_diagnostics_dir() -> Value {
+    let dir = stackcore::diagnostics::log_dir();
+    let _ = stackcore::paths::ensure();
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(windows)]
+    {
+        match std::process::Command::new("explorer").arg(&dir).spawn() {
+            Ok(_) => json!({"ok": true}),
+            Err(e) => json!({"ok": false, "error": format!("无法打开日志目录：{e}")}),
+        }
+    }
+    #[cfg(not(windows))]
+    { json!({"ok": false, "error": "仅 Windows 可用"}) }
+}
+
+#[tauri::command]
+fn clear_diagnostics() -> Value {
+    match stackcore::diagnostics::clear() { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
 async fn rollback_operation(history_id: String) -> Value {
     match tokio::task::spawn_blocking(move || stackcore::features::rollback_operation(&history_id)).await {
         Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("回滚任务失败: {e}")}),
@@ -596,6 +632,13 @@ pub fn quit_app(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = format!("未捕获的崩溃：{info}");
+        stackcore::diagnostics::error("panic", &message);
+        eprintln!("{message}");
+        previous_hook(info);
+    }));
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -606,11 +649,13 @@ pub fn run() {
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
+            log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
         ])
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            stackcore::diagnostics::info("app", &format!("StackDeck {} 启动 · 日志目录 {}", app.package_info().version, stackcore::diagnostics::log_dir().to_string_lossy()));
             let resume_handle = app.handle().clone();
             std::thread::spawn(move || {
                 let days = store::load().settings.quarantine_days; let _ = stackcore::features::purge_expired_quarantine(days);

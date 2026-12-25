@@ -39,6 +39,7 @@
             <a class="side-link" href="#network"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span>网络</span></a>
             <a class="side-link" href="#update"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>更新</span></a>
             <a class="side-link" href="#about"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span>关于</span></a>
+            <a class="side-link" href="#diagnostics"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-terminal"></use></svg><span>诊断日志</span></a>
           </nav>
 
           <div class="settings-col">
@@ -311,7 +312,7 @@
                   <div class="setting-name">StackDeck · 栈台</div>
                   <div class="setting-desc">本机软件清单、无损迁移与可回滚的软件管家。</div>
                 </div>
-                <div class="setting-ctl"><span class="version-chip">v1.2.1</span></div>
+                <div class="setting-ctl"><span class="version-chip">v1.2.2</span></div>
               </div>
               <div class="setting-row">
                 <div class="setting-txt">
@@ -329,6 +330,21 @@
                   <div class="setting-desc">Windows x64 · 正式版 · 每次发布都附带可校验的更新包。</div>
                 </div>
                 <div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="releases">查看发布记录</button></div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="diagnostics">
+              <h3>诊断日志</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">错误与诊断记录</div>
+                  <div class="setting-desc">界面报错、GitHub 请求失败、凭据保存失败和崩溃信息都会追加到日志文件。默认保存在安装目录的 data\logs 下，修改「数据目录」时一起迁移。</div>
+                  <div class="setting-desc mono" id="diag-log-path">正在读取日志位置…</div>
+                </div>
+                <div class="setting-ctl">
+                  <button class="btn btn-sm" id="diag-open-dir" type="button">打开日志目录</button>
+                  <button class="btn btn-sm btn-quiet" id="diag-clear" type="button">清空日志</button>
+                </div>
               </div>
             </section>
 

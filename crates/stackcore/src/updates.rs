@@ -182,6 +182,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
     s.checked_at = util::now_unix();
     match fetch_releases(&src.repo, token) {
         Err(e) => {
+            crate::diagnostics::warn("github", &format!("核对 {} 失败：{}", src.repo, e));
             s.status = "error".into();
             s.reason = e;
             s
@@ -193,6 +194,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                 .collect();
             releases.retain(|r| !r.draft);
             if releases.is_empty() {
+                crate::diagnostics::warn("github", &format!("核对 {} 失败：仓库没有可用的发布", src.repo));
                 s.status = "error".into();
                 s.reason = "仓库没有可用的发布".into();
                 return s;

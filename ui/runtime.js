@@ -116,6 +116,11 @@
     } catch (_) { /* 取不到就当非管理员 */ }
   }
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  function logDiag(level, scope, message) {
+    try { invoke("log_frontend", { level: String(level || "info"), scope: String(scope || "runtime"), message: String(message == null ? "" : message).slice(0, 4000) }).catch(() => {}); } catch (_) {}
+  }
+  window.addEventListener("error", (e) => logDiag("error", "window", (e.message || "script error") + (e.filename ? " @ " + e.filename + ":" + e.lineno : "")));
+  window.addEventListener("unhandledrejection", (e) => logDiag("error", "promise", (e.reason && (e.reason.stack || e.reason.message)) || String(e.reason)));
   clearDemo();
 
   function human(bytes) {
@@ -140,6 +145,7 @@
     }
     el.style.background = bad ? "#9E352B" : "#0D1A16";
     el.textContent = msg;
+    if (bad) logDiag("error", "toast", msg);
     el.style.opacity = "1";
     clearTimeout(el._t);
     el._t = setTimeout(() => { el.style.opacity = "0"; }, 2600);
@@ -633,7 +639,7 @@
     const info = (r && r.ok) ? r : { version: "FIELD_UNKNOWN", data_dir: "", repo_dir: "" };
     // 设计稿里的样例控件只保留已接通真实数据的行；其余真实设置按分组放进现有卡片。
     $$(".settings-card").forEach((card) => {
-      if (["update", "about", "startup"].includes(card.id)) return;
+      if (["update", "about", "startup", "diagnostics"].includes(card.id)) return;
       $$(".setting-row", card).forEach((row) => {
         const keep = row.querySelector("#theme-select, #data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
         if (!keep) row.remove();
@@ -688,7 +694,7 @@
         if (fallback) fallback.appendChild(row);
       }
       $$(".settings-card", col).forEach((card) => {
-        if (["update", "about", "startup"].includes(card.id)) return;
+        if (["update", "about", "startup", "diagnostics"].includes(card.id)) return;
         if (!card.querySelector(".setting-row")) card.remove();
       });
     }
@@ -728,7 +734,7 @@
     try { const ri = await invoke("repo_dir_info"); if (ri && ri.ok) { const inp = $("#repo-dir-input"); inp.value = ri.current; $("#repo-loc-status").textContent = (ri.custom ? "自定义位置" : "默认位置（数据目录下的 repo）") + " · " + ri.current + (ri.env_fixed ? " · 由 STACKDECK_REPO 固定" : ""); inp.disabled = !!ri.env_fixed; $("#repo-dir-save").disabled = !!ri.env_fixed; $("#repo-dir-reset").disabled = !ri.custom; $("#repo-dir-save").onclick = async () => { const to = inp.value.trim(); if (!to) return toast("先填写仓库目录", true); if (!confirm("把安装包仓库完整复制到新目录，核对文件数后切换并删除旧目录？")) return; const b = $("#repo-dir-save"); b.disabled = true; b.textContent = "迁移中…"; try { const out = await invoke("move_repo_dir", { to }); toast(out.ok ? ("已迁移 " + out.moved_files + " 个文件") : (out.error || "迁移失败"), !out.ok); if (out.ok) setTimeout(() => location.reload(), 800); } finally { b.disabled = false; b.textContent = "迁移"; } }; $("#repo-dir-reset").onclick = async () => { if (!confirm("把仓库迁回默认位置？")) return; const b = $("#repo-dir-reset"); b.disabled = true; try { const out = await invoke("reset_repo_dir"); toast(out.ok ? ("已迁回默认位置，移动 " + out.moved_files + " 个文件") : (out.error || "重置失败"), !out.ok); if (out.ok) setTimeout(() => location.reload(), 800); } finally { b.disabled = false; } }; } } catch (e) { const s = $("#repo-loc-status"); if (s) s.textContent = String(e); }
     (async () => { try { const ea = await invoke("is_admin"); const b = $("#admin-restart"); if (ea) { b.disabled = true; b.textContent = "已是管理员"; $("#admin-status").textContent = "当前进程已具有管理员权限。"; } else { b.onclick = async () => { if (!confirm("Windows 会弹出 UAC 确认。同意后 StackDeck 将以管理员身份重新启动，当前未保存的输入会丢失。继续吗？")) return; b.disabled = true; try { const out = await invoke("restart_as_admin"); if (!out.ok) { toast(out.error || "提权失败", true); b.disabled = false; } } catch (e) { toast(String(e), true); b.disabled = false; } }; } } catch (_) {} })();
     if ($("#gh-token-save")) { $("#gh-token-save").onclick = async () => { const inp = $("#gh-token-input"); const t = inp.value.trim(); if (!t) return toast("先粘贴令牌", true); const b = $("#gh-token-save"); b.disabled = true; try { const out = await invoke("set_github_token", { token: t }); if (out.ok) { inp.value = ""; toast(out.message || "令牌已保存"); } else { inp.value = ""; toast(out.error || "保存失败", true); } } finally { b.disabled = false; await ghPaint(); } }; $("#gh-token-clear").onclick = async () => { if (!confirm("清除本机保存的 GitHub 令牌？之后核对更新源将匿名访问。")) return; const out = await invoke("clear_github_token"); if (!out.ok) toast(out.error || "清除失败", true); else toast("令牌已清除"); await ghPaint(); }; await ghPaint(); }
-    } catch (e) { console.warn("general settings:", e); }
+    } catch (e) { console.warn("general settings:", e); logDiag("warn", "general-settings", (e && (e.stack || e.message)) || e); }
     if (col && !$("#update")) col.insertAdjacentHTML("beforeend", `<section class="settings-card" id="update"><h3>更新</h3><div id="update-region"></div></section>
       <section class="settings-card" id="about"><h3>关于</h3>
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">StackDeck · 栈台</div><div class="setting-desc">本机软件清单、无损迁移与可回滚的软件管家。</div></div><div class="setting-ctl"><span class="version-chip">v${esc(info.version)}</span></div></div>
@@ -804,7 +810,7 @@
         if (mv && mv.ok) { toast("已恢复默认位置"); setTimeout(() => location.reload(), 800); }
         else toast((mv && mv.error) || "恢复失败", true);
       };
-    } catch (e) { console.warn("data dir:", e); }
+    } catch (e) { console.warn("data dir:", e); logDiag("warn", "data-dir", (e && (e.stack || e.message)) || e); }
 
     try {
       const closeSel = $('select[aria-label="关闭窗口时"]');
@@ -817,7 +823,24 @@
           toast(toTray ? "关闭窗口会退回托盘" : "关闭窗口会直接退出");
         };
       }
-    } catch (e) { console.warn("close behavior:", e); }
+    } catch (e) { console.warn("close behavior:", e); logDiag("warn", "close-behavior", (e && (e.stack || e.message)) || e); }
+
+    try {
+      const di = await invoke("diagnostics_info");
+      const logPath = $("#diag-log-path");
+      if (logPath && di && di.ok) logPath.textContent = di.file || di.dir || "FIELD_UNKNOWN";
+      const openDiag = $("#diag-open-dir");
+      if (openDiag) openDiag.onclick = async () => {
+        const out = await invoke("open_diagnostics_dir");
+        toast(out && out.ok ? "已打开日志目录" : ((out && out.error) || "没能打开日志目录"), !(out && out.ok));
+      };
+      const clearDiag = $("#diag-clear");
+      if (clearDiag) clearDiag.onclick = async () => {
+        if (!confirm("清空诊断日志？之前的错误记录会被删除。")) return;
+        const out = await invoke("clear_diagnostics");
+        toast(out && out.ok ? "诊断日志已清空" : ((out && out.error) || "清空失败"), !(out && out.ok));
+      };
+    } catch (e) { console.warn("diagnostics:", e); logDiag("warn", "diagnostics", (e && (e.stack || e.message)) || e); }
 
     if (nav) {
       $$(".side-link", nav).forEach((link) => {
@@ -865,6 +888,7 @@
     $$(".sd-data-loading").forEach((box) => box.remove());
   }
   function bootError(error) {
+    logDiag("error", "boot", (error && (error.stack || error.message)) || String(error));
     showDataLoading();
     const box = $(".sd-data-loading");
     const message = esc((error && error.message) || error || "请稍后重试。");
@@ -1113,6 +1137,7 @@
       if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
     } catch (e) {
       console.warn("StackDeck runtime:", e);
+      logDiag("error", "route", (e && (e.stack || e.message)) || e);
       bootError(e);
     }
   })();

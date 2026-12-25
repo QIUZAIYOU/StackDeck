@@ -83,7 +83,7 @@ fn now_ms() -> u64 { util::now_unix().saturating_mul(1000) }
 fn remember_check(at_ms: u64) {
     let mut db = store::load();
     db.settings.update.last_checked_at_ms = at_ms;
-    if let Err(error) = store::save(&db) { eprintln!("remember update check: {error}"); }
+    if let Err(error) = store::save(&db) { stackcore::diagnostics::warn("updater", &format!("保存更新检查时间失败：{error}")); eprintln!("remember update check: {error}"); }
 }
 
 async fn download_locked(app: &AppHandle, rt: &UpdateRuntime, update: &tauri_plugin_updater::Update) -> Result<Vec<u8>, String> {
@@ -126,6 +126,7 @@ fn start_background_download(app: AppHandle, update: tauri_plugin_updater::Updat
                 rt.publish(&app, view);
             }
             Err(message) => {
+                stackcore::diagnostics::error("updater", &format!("后台下载更新失败：{message}"));
                 let mut view = rt.view();
                 view.phase = UpdatePhase::Error;
                 view.error = Some(message);
@@ -196,6 +197,7 @@ async fn run_check(app: &AppHandle, rt: &UpdateRuntime, manual: bool) -> Result<
             Ok(next)
         }
         Err(message) => {
+            stackcore::diagnostics::error("updater", &format!("检查更新失败：{message}"));
             next.phase = UpdatePhase::Error;
             next.error = Some(message.clone());
             rt.publish(app, next);
@@ -241,6 +243,7 @@ pub async fn install_update(app: AppHandle, runtime: State<'_, UpdateRuntime>) -
         None => match download_locked(&app, rt, &update).await {
             Ok(bytes) => bytes,
             Err(message) => {
+                stackcore::diagnostics::error("updater", &format!("安装前下载更新失败：{message}"));
                 let mut current = rt.view();
                 current.phase = UpdatePhase::Error;
                 current.error = Some(message.clone());
@@ -262,6 +265,7 @@ pub async fn install_update(app: AppHandle, runtime: State<'_, UpdateRuntime>) -
         }
         Err(error) => {
             let message = friendly_error(&error.to_string());
+            stackcore::diagnostics::error("updater", &format!("启动更新安装器失败：{message}"));
             let mut view = rt.view();
             view.phase = UpdatePhase::Error;
             view.error = Some(message.clone());

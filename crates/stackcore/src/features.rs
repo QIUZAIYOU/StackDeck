@@ -188,25 +188,89 @@ pub fn enforce_repo_cap(max_mb: u64) -> Value {
 
 fn github_token_path() -> PathBuf { crate::paths::data_dir().join("github.token") }
 
-/// 用 Windows DPAPI（ConvertFrom-SecureString，当前用户）加密保存 GitHub 令牌。明文不写入数据库。
+#[cfg(windows)]
+fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
+    let input = CRYPT_INTEGER_BLOB { cbData: plain.len() as u32, pbData: plain.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let ok = unsafe { CryptProtectData(&input, std::ptr::null(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output) };
+    if ok == 0 { return Err(format!("Windows DPAPI 加密失败（错误码 {}）", std::io::Error::last_os_error().raw_os_error().unwrap_or(0))); }
+    let bytes = if output.pbData.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() } };
+    if !output.pbData.is_null() { unsafe { LocalFree(output.pbData as _); } }
+    if bytes.is_empty() { return Err("Windows DPAPI 加密没有返回内容".into()); }
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(cipher: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
+    let input = CRYPT_INTEGER_BLOB { cbData: cipher.len() as u32, pbData: cipher.as_ptr() as *mut u8 };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let ok = unsafe { CryptUnprotectData(&input, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), std::ptr::null(), CRYPTPROTECT_UI_FORBIDDEN, &mut output) };
+    if ok == 0 { return Err(format!("Windows DPAPI 解密失败（错误码 {}）", std::io::Error::last_os_error().raw_os_error().unwrap_or(0))); }
+    let bytes = if output.pbData.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() } };
+    if !output.pbData.is_null() { unsafe { LocalFree(output.pbData as _); } }
+    Ok(bytes)
+}
+
+#[cfg(not(windows))]
+fn dpapi_protect(_plain: &[u8]) -> Result<Vec<u8>, String> { Err("Windows DPAPI 仅支持 Windows".into()) }
+#[cfg(not(windows))]
+fn dpapi_unprotect(_cipher: &[u8]) -> Result<Vec<u8>, String> { Err("Windows DPAPI 仅支持 Windows".into()) }
+
+fn decode_hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || bytes.len() % 2 != 0 { return None; }
+    fn nibble(b: u8) -> Option<u8> { match b { b'0'..=b'9' => Some(b - b'0'), b'a'..=b'f' => Some(b - b'a' + 10), b'A'..=b'F' => Some(b - b'A' + 10), _ => None } }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) { out.push((nibble(pair[0])? << 4) | nibble(pair[1])?); }
+    Some(out)
+}
+
+/// 兼容旧版 PowerShell 写出的十六进制 DPAPI 文件；新版直接保存原始 DPAPI 二进制。
+fn token_blob_from_file(raw: &[u8]) -> Vec<u8> {
+    if let Ok(text) = std::str::from_utf8(raw) {
+        let trimmed = text.trim();
+        if trimmed.len() >= 32 && trimmed.len() % 2 == 0 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+            if let Some(decoded) = decode_hex_bytes(trimmed) { return decoded; }
+        }
+    }
+    raw.to_vec()
+}
+
+/// 用 Windows DPAPI（当前用户）直接加密保存 GitHub 令牌，不依赖 PowerShell 模块。明文不写入数据库。
 pub fn save_github_token(token: &str) -> Result<(), String> {
-    let t = token.trim(); if t.len() < 20 || t.len() > 512 || t.chars().any(|c| c.is_whitespace() || c.is_control()) || !(t.starts_with("ghp_") || t.starts_with("github_pat_") || t.starts_with("gho_") || t.starts_with("ghu_")) { return Err("令牌格式不对：应为 GitHub 个人访问令牌（ghp_ 或 github_pat_ 开头，无空白）。".into()); }
-    crate::paths::ensure().map_err(|e| e.to_string())?;
-    let mut cmd = crate::util::quiet_powershell("$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString $env:STACKDECK_TOKEN_IN -AsPlainText -Force; ConvertFrom-SecureString $s"); cmd.env("STACKDECK_TOKEN_IN", t);
-    let out = cmd.output().map_err(|e| format!("无法调用凭据加密：{e}"))?;
-    if !out.status.success() { return Err(format!("凭据加密失败：{}", String::from_utf8_lossy(&out.stderr).chars().take(300).collect::<String>())); }
-    let encrypted = String::from_utf8_lossy(&out.stdout).trim().to_string(); if encrypted.is_empty() { return Err("凭据加密没有返回内容".into()); }
-    std::fs::write(github_token_path(), encrypted).map_err(|e| e.to_string())?;
-    let mut db = store::load(); db.settings.github_token_set = true; store::save(&db)?; Ok(())
+    let t = token.trim();
+    if t.len() < 20 || t.len() > 512 || t.chars().any(|c| c.is_whitespace() || c.is_control()) || !(t.starts_with("ghp_") || t.starts_with("github_pat_") || t.starts_with("gho_") || t.starts_with("ghu_")) {
+        let msg = "令牌格式不对：应为 GitHub 个人访问令牌（ghp_ 或 github_pat_ 开头，无空白）。";
+        crate::diagnostics::warn("github-token", msg);
+        return Err(msg.into());
+    }
+    let result = (|| -> Result<(), String> {
+        crate::paths::ensure().map_err(|e| format!("无法创建数据目录：{e}"))?;
+        let encrypted = dpapi_protect(t.as_bytes())?;
+        std::fs::write(github_token_path(), &encrypted).map_err(|e| format!("写入凭据文件失败：{e}"))?;
+        let mut db = store::load(); db.settings.github_token_set = true; store::save(&db)?; Ok(())
+    })();
+    match &result {
+        Ok(()) => crate::diagnostics::info("github-token", "GitHub 令牌已用 Windows DPAPI 加密保存"),
+        Err(e) => crate::diagnostics::error("github-token", &format!("保存 GitHub 令牌失败：{e}")),
+    }
+    result
 }
 
 /// 读取并解密当前用户保存的令牌；未保存或解密失败时返回 None（不阻断公开仓库访问）。
 pub fn stored_github_token() -> Option<String> {
-    if !github_token_path().is_file() { return None; }
-    let script = "$ErrorActionPreference='Stop'; $sec=ConvertTo-SecureString (Get-Content -Raw -LiteralPath $env:STACKDECK_TOKEN_FILE); $b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec); try { [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
-    let mut cmd = crate::util::quiet_powershell(script); cmd.env("STACKDECK_TOKEN_FILE", github_token_path());
-    let out = cmd.output().ok()?; if !out.status.success() { return None; }
-    let t = String::from_utf8_lossy(&out.stdout).trim().to_string(); if t.is_empty() { None } else { Some(t) }
+    let raw = std::fs::read(github_token_path()).ok()?;
+    let blob = token_blob_from_file(&raw);
+    let plain = match dpapi_unprotect(&blob) {
+        Ok(v) => v,
+        Err(e) => { crate::diagnostics::warn("github-token", &format!("读取已保存的 GitHub 令牌失败：{e}")); return None; }
+    };
+    let t = String::from_utf8(plain).ok()?.trim().to_string();
+    if t.is_empty() { None } else { Some(t) }
 }
 
 pub fn github_token_status() -> Value { let set = stored_github_token().is_some(); let mut db = store::load(); if db.settings.github_token_set != set { db.settings.github_token_set = set; let _ = store::save(&db); } json!({"ok":true,"set":set}) }
@@ -497,5 +561,28 @@ pub fn cleanup_residuals(program_id: &str, ids: Vec<String>) -> Result<Value, St
     });
     store::save(&db)?;
     Ok(json!({"ok":true,"cleaned":cleaned,"skipped":skipped}))
+}
+
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpapi_roundtrip_keeps_token_secret() {
+        let token = b"ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+        let encrypted = dpapi_protect(token).expect("dpapi protect");
+        assert_ne!(encrypted, token);
+        assert!(!encrypted.windows(token.len()).any(|w| w == token));
+        assert_eq!(dpapi_unprotect(&encrypted).expect("dpapi unprotect"), token);
+    }
+
+    #[test]
+    fn token_file_accepts_legacy_hex_and_raw_blob() {
+        let hex = "01000000d08c9ddf0115d1118c7a00c04fc297eb";
+        assert_eq!(token_blob_from_file(hex.as_bytes()), decode_hex_bytes(hex).unwrap());
+        let raw = [0u8, 1, 2, 3, 255, 254];
+        assert_eq!(token_blob_from_file(&raw), raw);
+    }
 }
 

@@ -181,16 +181,19 @@ pub struct RepoItem {
 pub fn load() -> Db {
     let p = crate::paths::db_path();
     if let Ok(s) = std::fs::read_to_string(&p) {
-        if let Ok(d) = serde_json::from_str::<Db>(&s) { return d; }
+        match serde_json::from_str::<Db>(&s) {
+            Ok(d) => return d,
+            Err(e) => crate::diagnostics::warn("store", &format!("数据库解析失败，暂用默认设置：{}；{e}", p.to_string_lossy())),
+        }
     }
     Db { version: 1, settings: Settings::default(), ..Default::default() }
 }
 
 pub fn save(db: &Db) -> std::result::Result<(), String> {
-    crate::paths::ensure().map_err(|e| e.to_string())?;
+    crate::paths::ensure().map_err(|e| { let msg = format!("创建数据目录失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
     let p = crate::paths::db_path();
-    let s = serde_json::to_string_pretty(db).map_err(|e| e.to_string())?;
-    std::fs::write(p, s).map_err(|e| e.to_string())
+    let s = serde_json::to_string_pretty(db).map_err(|e| { let msg = format!("序列化数据库失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
+    std::fs::write(&p, s).map_err(|e| { let msg = format!("写入数据库失败（{}）：{e}", p.to_string_lossy()); crate::diagnostics::error("store", &msg); msg })
 }
 
 pub fn add_history(db: &mut Db, entry: HistoryEntry) {

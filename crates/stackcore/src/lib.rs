@@ -12,3 +12,4 @@ pub mod store;
 pub mod updates;
 pub mod util;
 pub mod elevation;
+pub mod diagnostics;
