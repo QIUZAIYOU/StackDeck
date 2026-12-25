@@ -29,6 +29,7 @@ struct Asset {
 }
 
 pub const API: &str = "https://api.github.com";
+const USER_AGENT: &str = concat!("StackDeck/", env!("CARGO_PKG_VERSION"));
 
 /// 比较两个版本号：返回 Ordering。容忍 v 前缀、日期版本、后缀
 pub fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
@@ -88,20 +89,82 @@ fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
 
 fn agent() -> ureq::Agent {
     let proxy_url = crate::store::load().settings.proxy_url.trim().to_string();
-    let mut builder = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20)));
+    let mut builder = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).http_status_as_error(false);
     if !proxy_url.is_empty() { if let Ok(proxy) = ureq::Proxy::new(&proxy_url) { builder = builder.proxy(Some(proxy)); } }
     builder.build().into()
 }
 
+fn wait_suffix(seconds: u64) -> String {
+    if seconds == 0 { String::new() }
+    else if seconds < 60 { format!("，约 {seconds} 秒后重置") }
+    else { format!("，约 {} 分钟后重置", (seconds + 59) / 60) }
+}
+
+fn github_status_error(code: u16, token_present: bool, remaining: &str, reset: Option<u64>, retry_after: Option<u64>, now: u64) -> String {
+    if code == 401 {
+        return "GitHub 令牌无效或已过期（HTTP 401）。请到「设置 → 更新与发现」重新填写个人访问令牌。".into();
+    }
+    if code == 403 || code == 429 {
+        let exhausted = code == 429 || remaining == "0" || retry_after.is_some();
+        let wait = wait_suffix(retry_after.or_else(|| reset.map(|r| r.saturating_sub(now))).unwrap_or(0));
+        if token_present {
+            if exhausted {
+                return format!("GitHub 令牌调用额度已用完（HTTP {code}）{wait}。请稍后重试，或换一个有额度的令牌。");
+            }
+            return "GitHub 拒绝访问（HTTP 403）。请检查令牌权限：Classic 令牌至少勾选 public_repo（私有仓库用 repo）；Fine-grained 令牌要给对应仓库 Contents 只读权限。".into();
+        }
+        if exhausted {
+            return format!("GitHub 匿名额度已用完（HTTP 403）{wait}。请到「设置 → 更新与发现」填写 GitHub 个人访问令牌；匿名额度每小时只有 60 次。");
+        }
+        return "GitHub 拒绝访问（HTTP 403）。请到「设置 → 更新与发现」填写 GitHub 个人访问令牌后重试。".into();
+    }
+    if code == 404 {
+        return "GitHub 仓库不存在、已删除或为私有仓库（HTTP 404）。".into();
+    }
+    format!("GitHub 请求失败：HTTP {code}")
+}
+
+/// GitHub 仓库名是否为合法的 owner/repo（低置信猜测和手动添加都按这个校验，避免把证书主题当组织名）。
+pub fn valid_repo(repo: &str) -> bool {
+    let mut parts = repo.split('/');
+    let (Some(owner), Some(name), None) = (parts.next(), parts.next(), parts.next()) else { return false; };
+    let owner_ok = !owner.is_empty() && owner.len() <= 39 && !owner.starts_with('-') && !owner.ends_with('-')
+        && owner.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    let name_ok = !name.is_empty() && name.len() <= 100 && name != "." && name != ".."
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    owner_ok && name_ok
+}
+
+fn repo_name_slug(name: &str) -> Option<String> {
+    let mut s = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() { s.push(c.to_ascii_lowercase()); }
+        else if c == ' ' || c == '-' || c == '_' || c == '.' { s.push(if c == ' ' { '-' } else { c }); }
+        else { return None; }
+    }
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() || s.len() > 80 || s == "." || s == ".." { None } else { Some(s) }
+}
+
 /// 取一个仓库的 release 列表
 pub fn fetch_releases(repo: &str, token: Option<&str>) -> std::result::Result<Vec<serde_json::Value>, String> {
+    if !valid_repo(repo) { return Err("仓库名不是有效的 GitHub owner/repo 格式。".into()); }
+    let token = token.filter(|t| !t.is_empty());
     let url = format!("{}/repos/{}/releases?per_page=10", API, repo);
     let agent = agent();
-    let mut req = agent.get(&url).header("User-Agent", "StackDeck/0.9.3");
-    if let Some(t) = token.filter(|t| !t.is_empty()) {
+    let mut req = agent.get(&url).header("User-Agent", USER_AGENT);
+    if let Some(t) = token {
         req = req.header("Authorization", &format!("Bearer {}", t));
     }
     let mut resp = req.call().map_err(|e| format!("GitHub 请求失败: {}", e))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let headers = resp.headers();
+        let remaining = headers.get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let reset = headers.get("x-ratelimit-reset").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        let retry_after = headers.get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        return Err(github_status_error(status.as_u16(), token.is_some(), remaining, reset, retry_after, util::now_unix()));
+    }
     let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     if let Some(arr) = v.as_array() {
@@ -171,9 +234,10 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
     // shortcut: 镜像只改写 github.com 资产地址；第三方镜像拿不到令牌，避免把凭据交给镜像。
     let via_mirror = !mirror.is_empty() && url.starts_with("https://github.com/");
     let final_url = if via_mirror { format!("{}/{}", mirror, url) } else { url.to_string() };
-    let mut req = agent.get(&final_url).header("User-Agent", "StackDeck/0.17.0");
+    let mut req = agent.get(&final_url).header("User-Agent", USER_AGENT);
     if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
     let mut resp = req.call().map_err(|e| format!("下载失败: {}", e))?;
+    if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
     let bytes = resp.body_mut().read_to_vec().map_err(|e| e.to_string())?;
     std::fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
     Ok(util::sha256_bytes(&bytes))
@@ -183,8 +247,11 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
 pub fn guess_repo(p: &Program) -> Vec<(String, String)> {
     // 返回 (仓库, 理由)
     let mut out = Vec::new();
+    // 商店包的发布者是证书主题，不是 GitHub 组织；也不靠猜。
+    if p.provenance == Some(Provenance::Store) { return out; }
     let pub_l = p.publisher.to_lowercase();
-    let name_slug = p.name.to_lowercase().replace(' ', "-");
+    if pub_l.trim_start().starts_with("cn=") { return out; }
+    let Some(name_slug) = repo_name_slug(&p.name) else { return out; };
     let org = pub_l
         .replace(" corporation", "")
         .replace(" inc.", "")
@@ -192,7 +259,7 @@ pub fn guess_repo(p: &Program) -> Vec<(String, String)> {
         .replace(" llc", "")
         .replace(" software", "")
         .replace(' ', "");
-    if org.len() >= 2 {
+    if valid_repo(&format!("{}/{}", org, name_slug)) {
         out.push((format!("{}/{}", org, name_slug), "按发布者与程序名推测".to_string()));
     }
     out
@@ -276,5 +343,35 @@ mod tests {
     fn arch_preference_rejects_arm_builds() {
         assert!(prefer_arch("Tool-win64-x64.exe"));
         assert!(!prefer_arch("Tool-arm64.exe"));
+    }
+    #[test]
+    fn repo_validation_rejects_certificate_subjects_and_garbled_guesses() {
+        assert!(valid_repo("microsoft/PowerToys"));
+        assert!(valid_repo("Rem0o/FanControl.Releases"));
+        assert!(!valid_repo("cn=microsoftwindows,o=microsoft,l=redmond,s=washington,c=us/word"));
+        assert!(!valid_repo("chen08209/flclash-版本-0.9.4+2026111907"));
+        assert!(!valid_repo("only-owner"));
+        assert!(!valid_repo("owner/.."));
+    }
+    #[test]
+    fn github_errors_explain_rate_limit_and_token_permissions() {
+        let now = 1_000_000;
+        let anon = github_status_error(403, false, "0", Some(now + 125), None, now);
+        assert!(anon.contains("匿名额度已用完") && anon.contains("约 3 分钟后重置") && anon.contains("个人访问令牌"), "{anon}");
+        let invalid = github_status_error(401, true, "", None, None, now);
+        assert!(invalid.contains("令牌无效或已过期"), "{invalid}");
+        let scope = github_status_error(403, true, "10", None, None, now);
+        assert!(scope.contains("public_repo") && scope.contains("Contents"), "{scope}");
+        let missing = github_status_error(404, false, "", None, None, now);
+        assert!(missing.contains("仓库不存在"), "{missing}");
+    }
+    #[test]
+    fn guesses_skip_store_packages_and_non_repo_text() {
+        let store = Program { name: "记事本".into(), publisher: "CN=MicrosoftWindows, O=Microsoft, L=Redmond, S=Washington, C=US".into(), provenance: Some(Provenance::Store), ..Default::default() };
+        assert!(guess_repo(&store).is_empty());
+        let cert = Program { name: "记事本".into(), publisher: "CN=MicrosoftWindows, O=Microsoft, L=Redmond, S=Washington, C=US".into(), ..Default::default() };
+        assert!(guess_repo(&cert).is_empty());
+        let normal = Program { name: "Argus".into(), publisher: "Argus Contributors".into(), ..Default::default() };
+        assert_eq!(guess_repo(&normal), vec![("arguscontributors/argus".to_string(), "按发布者与程序名推测".to_string())]);
     }
 }

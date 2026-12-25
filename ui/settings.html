@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dsh-design" content="desktop windows">
   <title>设置 · StackDeck</title>
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
-  <style id="sd-boot-style">html[data-booting] .app{visibility:hidden}html[data-booting] #sd-boot{display:flex}#sd-boot{display:none;position:fixed;inset:0;z-index:9999;align-items:center;justify-content:center;background:#0B1915;color:#EAF7F1;font:14px "Microsoft YaHei UI",system-ui,sans-serif;letter-spacing:.02em}#sd-boot .box{display:flex;align-items:center;gap:12px;max-width:440px;padding:18px 22px;border:1px solid rgba(53,224,164,.22);border-radius:14px;background:#10251E}#sd-boot i{width:18px;height:18px;border:2px solid rgba(53,224,164,.25);border-top-color:#35E0A4;border-radius:50%;animation:sdspin .8s linear infinite}#sd-boot strong{display:block;font-size:14px}#sd-boot small{display:block;margin-top:3px;color:#9BB8AC;font-size:12px}@keyframes sdspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#sd-boot i{animation:none}}</style><script>document.documentElement.setAttribute("data-booting","1");</script>
+  <style id="sd-boot-style">html[data-booting] .app{visibility:hidden}html[data-booting] #sd-boot{display:flex}#sd-boot{display:none;position:fixed;inset:0;z-index:9999;align-items:center;justify-content:center;background:var(--rail);color:var(--rail-text);font:14px "Microsoft YaHei UI",system-ui,sans-serif;letter-spacing:.02em}#sd-boot .box{display:flex;align-items:center;gap:12px;max-width:440px;padding:18px 22px;border:1px solid var(--rail-line);border-radius:14px;background:var(--rail-2)}#sd-boot i{width:18px;height:18px;border:2px solid rgba(53,224,164,.25);border-top-color:#35E0A4;border-radius:50%;animation:sdspin .8s linear infinite}#sd-boot strong{display:block;font-size:14px}#sd-boot small{display:block;margin-top:3px;color:var(--rail-muted);font-size:12px}@keyframes sdspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#sd-boot i{animation:none}}</style><script>document.documentElement.setAttribute("data-booting","1");</script>
 </head>
 <body>
 <div id="sd-boot" role="status" aria-live="polite"><div class="box"><i aria-hidden="true"></i><div><strong>StackDeck 正在读取本机数据</strong><small>真实结果准备好后才会显示这一页。</small></div></div></div>
@@ -54,7 +55,7 @@
 
   <div class="rail-foot">
     <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
-    <span class="rail-version">v0.9.3</span>
+    <span class="rail-version">v1.2.0</span>
   </div>
 </aside>
 
@@ -87,6 +88,7 @@
           <nav class="side-nav" aria-label="设置分组">
             <p class="side-label">分组</p>
             <a class="side-link is-active" href="#general"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>常规</span></a>
+            <a class="side-link" href="#appearance"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-window"></use></svg><span>外观</span></a>
             <a class="side-link" href="#uninstall"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载与残留</span></a>
             <a class="side-link" href="#sources"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg><span>更新与发现</span></a>
             <a class="side-link" href="#repo"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg><span>安装包仓库</span></a>
@@ -140,6 +142,23 @@
                   <select class="select" aria-label="界面语言">
                     <option>简体中文</option>
                     <option>English</option>
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-card" id="appearance">
+              <h3>外观</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">主题</div>
+                  <div class="setting-desc">深色界面适合夜间和长时间使用；跟随系统会沿用 Windows 的浅色或深色设置。</div>
+                </div>
+                <div class="setting-ctl">
+                  <select class="select" id="theme-select" aria-label="主题">
+                    <option value="system">跟随系统</option>
+                    <option value="light">浅色</option>
+                    <option value="dark">深色</option>
                   </select>
                 </div>
               </div>
@@ -215,11 +234,17 @@
               <div class="setting-row">
                 <div class="setting-txt">
                   <div class="setting-name">GitHub 个人访问令牌</div>
-                  <div class="setting-desc">不填就用匿名额度（每小时 60 次）。令牌存进系统凭据管理器，不进配置文件。</div>
+                  <div class="setting-desc" id="gh-token-status">正在读取凭据状态…</div>
+                  <div class="setting-desc gh-token-help">
+                    <p>不填时按匿名额度请求：每小时 60 次，用完会收到 HTTP 403。令牌用当前用户的 Windows 凭据加密保存，不进配置文件。</p>
+                    <p>Classic 令牌（ghp_…）：至少勾选 public_repo；要核对私有仓库再勾 repo。 <button class="link-btn" type="button" data-project-link="github_pat_classic">生成 Classic 令牌</button></p>
+                    <p>Fine-grained 令牌（github_pat_…）：Repository access 选 Public repositories，Repository permissions → Contents 设为 Read-only；要核对私有仓库时改选对应仓库。 <button class="link-btn" type="button" data-project-link="github_pat_fine">生成 Fine-grained 令牌</button></p>
+                  </div>
                 </div>
                 <div class="setting-ctl">
-                  <input class="input code-field" type="password" value="ghp_••••••••••••••••••••" aria-label="GitHub 个人访问令牌" style="width:210px">
-                  <button class="btn btn-sm" type="button">验证</button>
+                  <input class="input code-field" id="gh-token-input" type="password" autocomplete="off" placeholder="ghp_… 或 github_pat_…" aria-label="GitHub 个人访问令牌" style="width:210px">
+                  <button class="btn btn-sm" id="gh-token-save" type="button">保存</button>
+                  <button class="btn btn-sm btn-quiet" id="gh-token-clear" type="button">清除</button>
                 </div>
               </div>
               <div class="setting-row">

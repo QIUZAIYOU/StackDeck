@@ -1,5 +1,5 @@
 /* StackDeck 安装程序 · 安装 / 覆盖更新 / 卸载 共用的窗口样式
-   640×440，左侧深绿竖条 + 右侧白色舞台。 */
+   640×440，左侧深绿竖条 + 右侧主题舞台。 */
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -15,7 +15,7 @@ button, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: inherit; text-decoration: none; }
 h1, p { margin: 0; }
-:focus-visible { outline: 2px solid var(--signal-deep); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: 2px; border-radius: 4px; }
 
 .installer {
   width: 100vw; height: 100vh;
@@ -82,11 +82,11 @@ h1, p { margin: 0; }
   border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface);
   font-family: var(--font-mono); font-size: 12px; color: var(--ink);
 }
-.field:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 3px rgba(15, 155, 110, .14); }
+.field:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 3px var(--focus-ring); }
 
 .opt-list { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; }
 .opt { display: flex; align-items: flex-start; gap: 9px; min-height: 28px; padding: 3px 0; font-size: 12px; color: var(--ink-2); cursor: pointer; }
-.opt input { width: 24px; height: 24px; flex: none; margin: -2px 0 0 -4px; accent-color: var(--signal-deep); cursor: pointer; }
+.opt input { width: 24px; height: 24px; flex: none; margin: -2px 0 0 -4px; accent-color: var(--signal); cursor: pointer; }
 .opt-hint { display: block; color: var(--muted); font-size: 11px; }
 
 .opt-card {
@@ -99,7 +99,7 @@ h1, p { margin: 0; }
 
 .badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 500; }
 .badge-opt { background: var(--surface-3); color: var(--ink-2); }
-.badge-ok { background: var(--signal-soft); color: var(--signal-deep); }
+.badge-ok { background: var(--signal-soft); color: var(--signal-ink); }
 .badge-warn { background: var(--amber-soft); color: var(--amber); }
 
 .inst-note {
@@ -108,12 +108,12 @@ h1, p { margin: 0; }
   background: var(--surface-2); font-size: 12px; color: var(--ink-2); line-height: 1.5;
 }
 .inst-note svg { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--muted); }
-.inst-note.is-warn { background: var(--amber-soft); border-color: #E8CFA4; color: #6E480F; }
+.inst-note.is-warn { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-ink); }
 .inst-note.is-warn svg { color: var(--amber); }
 
 /* 进度 */
 .progress-track { height: 7px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
-.progress-track i { display: block; height: 100%; border-radius: 4px; background: var(--signal-deep); }
+.progress-track i { display: block; height: 100%; border-radius: 4px; background: var(--signal); }
 .progress-meta { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .inst-steps { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
@@ -122,7 +122,7 @@ h1, p { margin: 0; }
 .step-item.is-done { color: var(--ink-2); }
 .step-item.is-done .step-dot { background: var(--signal-deep); border-color: var(--signal-deep); color: #fff; }
 .step-item.is-current { color: var(--ink); font-weight: 600; }
-.step-item.is-current .step-dot { border-color: var(--signal); color: var(--signal-deep); box-shadow: 0 0 0 3px rgba(15, 155, 110, .14); }
+.step-item.is-current .step-dot { border-color: var(--signal); color: var(--signal-ink); box-shadow: 0 0 0 3px var(--focus-ring); }
 .step-state { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
 
 /* 底部动作 */
@@ -130,10 +130,10 @@ h1, p { margin: 0; }
 .inst-primary {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 34px; padding: 0 16px; border-radius: 8px; border: 1px solid transparent;
-  background: var(--signal-deep); color: #FFFFFF; font-size: 13px; font-weight: 600;
+  background: var(--action-bg); color: var(--action-text); font-size: 13px; font-weight: 600;
   transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
-.inst-primary:hover { background: var(--signal-darker); }
+.inst-primary:hover { background: var(--action-hover); }
 .inst-primary:active { transform: scale(.975); }
 .inst-primary svg { width: 15px; height: 15px; }
 .inst-secondary {
@@ -143,13 +143,13 @@ h1, p { margin: 0; }
 }
 .inst-secondary:hover { background: var(--surface-2); }
 .inst-secondary:active { transform: scale(.975); }
-.inst-link { margin-left: auto; padding: 4px 2px; border: 0; background: none; color: var(--signal-deep); font-size: 12px; font-weight: 500; }
+.inst-link { margin-left: auto; padding: 4px 2px; border: 0; background: none; color: var(--signal-ink); font-size: 12px; font-weight: 500; }
 .inst-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .finish-list { list-style: none; margin: 14px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .finish-list li { display: flex; align-items: flex-start; gap: 9px; font-size: 12px; color: var(--ink-2); }
 .finish-list .tick { width: 16px; height: 16px; flex: none; margin-top: 2px; border-radius: 50%; background: var(--signal-soft); display: grid; place-items: center; }
-.finish-list .tick svg { width: 10px; height: 10px; color: var(--signal-deep); }
+.finish-list .tick svg { width: 10px; height: 10px; color: var(--signal-ink); }
 .finish-list .hint { display: block; font-size: 11px; color: var(--muted); }
 
 .version-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; }

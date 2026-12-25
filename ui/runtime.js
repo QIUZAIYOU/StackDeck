@@ -331,13 +331,18 @@
     let srcs = [];
     let filter = "all";
     let query = "";
+    let tokenSet = true;
     const paint = () => {
       const visible = srcs.filter((s) => {
         const typeOk = filter === "all" || (filter === "attention" ? s.status !== "ok" : filter === "stable" ? (s.status === "ok" && !s.prerelease) : filter === "pre" ? (s.prerelease || s.status === "prerelease_only") : filter === "paused" ? s.status === "paused" : true);
         const hay = (s.repo + " " + s.program + " " + (s.reason || "")).toLowerCase();
         return typeOk && (!query || hay.includes(query));
       });
-      if (grid) grid.innerHTML = visible.map((s) => {
+      const needToken = !tokenSet && visible.some((s) => /HTTP (401|403)|匿名额度|令牌调用额度/.test(s.reason || ""));
+      const tokenBanner = needToken ? (window.__sdLang === "en-US"
+        ? '<div class="callout is-warn" style="grid-column:1/-1"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg><div><strong>GitHub anonymous limit reached.</strong> Open <a class="link-btn" href="settings.html#sources">Settings → Updates &amp; discovery</a> and add a personal access token. The anonymous limit is 60 requests per hour.</div></div>'
+        : '<div class="callout is-warn" style="grid-column:1/-1"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg><div><strong>GitHub 匿名额度用完了。</strong> 到 <a class="link-btn" href="settings.html#sources">设置 → 更新与发现</a> 填写个人访问令牌。匿名额度每小时只有 60 次。</div></div>') : "";
+      if (grid) grid.innerHTML = tokenBanner + (visible.map((s) => {
         const info = SOURCE_STATUS[s.status] || [s.status || "未知", "is-red"];
         const dot = info[1] ? `<span class="live-dot ${info[1]}"></span>` : "";
         const versions = s.latest_version ? `${esc(s.local_version || "?")} → ${esc(s.latest_version)}` : `本地 ${esc(s.local_version || "?")}`;
@@ -347,10 +352,21 @@
             <div style="flex:1;min-width:0"><div class="gh-repo" title="${esc(s.repo)}">${esc(s.repo)}</div><div class="gh-sub">本地 ${esc(s.program)} ${esc(s.local_version || "")}</div></div>
             <span class="status-chip">${dot}${esc(info[0])}</span>
           </div>
-          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"}</span></div>
+          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
           ${s.reason ? `<div class="small muted" title="${esc(s.reason)}" style="overflow-wrap:anywhere">${esc(s.reason)}</div>` : ""}
         </article>`;
-      }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "去「自动发现」看看本机程序能匹配到哪些仓库。");
+      }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "去「自动发现」看看本机程序能匹配到哪些仓库。"));
+      $$("[data-remove-source]", grid).forEach((b) => { b.onclick = async () => {
+        const en = window.__sdLang === "en-US";
+        if (!confirm(en ? "Remove this update source?" : "移除这个更新源？")) return;
+        b.disabled = true;
+        try {
+          const out = await invoke("remove_source", { id: b.dataset.removeSource });
+          if (!out || !out.ok) { toast((out && out.error) || (en ? "Could not remove the source" : "移除失败"), true); b.disabled = false; return; }
+          toast(en ? "Update source removed" : "已移除更新源");
+          setTimeout(() => location.reload(), 250);
+        } catch (e) { toast(String(e), true); b.disabled = false; }
+      }; });
       const footNote = $(".toolbar .small, .page-heading .small"); if (footNote) footNote.textContent = "";
     };
     let r;
@@ -360,6 +376,7 @@
       return;
     }
     srcs = r.items || [];
+    try { const ts = await invoke("github_token_status"); tokenSet = !!(ts && ts.ok && ts.set); } catch (_) { tokenSet = true; }
     const n = srcs.length;
     const newer = srcs.filter(hasNewer).length;
     const attention = srcs.filter((s) => s.status !== "ok").length;
@@ -530,7 +547,7 @@
     // 设计稿里重复或已由真实卡片替代的示例控件直接移出 DOM，不留隐藏占位。
     $$(".settings-card").forEach((card) => {
       $$(".setting-row", card).forEach((row) => {
-        const keep = row.querySelector("#data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
+        const keep = row.querySelector("#theme-select, #data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
         const ctl = $(".setting-ctl", row);
         if (!keep && ctl && $(".switch, select, input, button", ctl)) row.remove();
       });
@@ -542,7 +559,7 @@
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载后自动扫描残留</div><div class="setting-desc">关闭后，卸载结束只记录结果，不自动展开残留清单；仍可稍后手动扫描。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="scan_residual_after_uninstall" aria-label="卸载后自动扫描残留"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载前创建系统还原点</div><div class="setting-desc">官方卸载程序会改注册表；开启时先调用 Windows 还原点，失败原因会写入历史。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="restore_point_before_reg" aria-label="卸载前创建系统还原点"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">自动发现 GitHub 更新源</div><div class="setting-desc">启动时按内置官方仓库映射登记高置信来源，已有来源不重复。后台到期的来源按核对间隔逐个检查并保存结果。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="auto_discover" aria-label="自动发现 GitHub 更新源"></button></div></div>' +
-      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">GitHub 个人访问令牌</div><div class="setting-desc" id="gh-token-status">正在读取凭据状态…</div></div><div class="setting-ctl"><input class="input code-field" id="gh-token-input" type="password" autocomplete="off" placeholder="ghp_… 或 github_pat_…" aria-label="GitHub 个人访问令牌" style="width:190px"><button class="btn btn-sm btn-signal" id="gh-token-save" type="button">保存</button><button class="btn btn-sm btn-quiet" id="gh-token-clear" type="button">清除</button></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">GitHub 个人访问令牌</div><div class="setting-desc" id="gh-token-status">正在读取凭据状态…</div><div class="setting-desc gh-token-help"><p>不填时按匿名额度请求：每小时 60 次，用完会收到 HTTP 403。令牌用当前用户的 Windows 凭据加密保存，不进配置文件。</p><p>Classic 令牌（ghp_…）：至少勾选 public_repo；要核对私有仓库再勾 repo。 <button class="link-btn" type="button" data-project-link="github_pat_classic">生成 Classic 令牌</button></p><p>Fine-grained 令牌（github_pat_…）：Repository access 选 Public repositories，Repository permissions → Contents 设为 Read-only；要核对私有仓库时改选对应仓库。 <button class="link-btn" type="button" data-project-link="github_pat_fine">生成 Fine-grained 令牌</button></p></div></div><div class="setting-ctl"><input class="input code-field" id="gh-token-input" type="password" autocomplete="off" placeholder="ghp_… 或 github_pat_…" aria-label="GitHub 个人访问令牌" style="width:190px"><button class="btn btn-sm btn-signal" id="gh-token-save" type="button">保存</button><button class="btn btn-sm btn-quiet" id="gh-token-clear" type="button">清除</button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">校验下载签名</div><div class="setting-desc">开启时，下载的更新资产会重新计算 Authenticode 并记录 SHA-256；关闭后跳过签名校验，按无签名策略处理。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="verify_signature" aria-label="校验下载签名"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">无签名安装包</div><div class="setting-desc">拦截：签名未通过就不能升级；确认：下载后每次升级都要再次确认；允许：按策略直接进入升级队列。</div></div><div class="setting-ctl"><select class="select" data-gen-select="unsigned_policy" aria-label="无签名安装包"><option value="block">拦截</option><option value="confirm">升级前确认</option><option value="allow">允许</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">下载代理</div><div class="setting-desc">更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连或使用系统环境。</div></div><div class="setting-ctl"><input class="input code-field" type="text" data-gen-text="proxy_url" value="" aria-label="下载代理" placeholder="http://127.0.0.1:7890" style="width:230px"></div></div>' +
@@ -558,6 +575,32 @@
     if (col && !$("#runtime-general")) col.insertAdjacentHTML("beforeend", generalHtml);
     try {
       const gs = await invoke("get_settings"); const gset = gs && gs.ok ? gs.settings : {}; const langSel = $("#language-select"); if (langSel) { langSel.value = gset.language === "en-US" ? "en-US" : "zh-CN"; langSel.onchange = async () => { const out = await invoke("set_general_setting", { key: "language", value: langSel.value }); if (!out.ok) { toast(out.error || "保存失败", true); return; } if (langSel.value === "en-US") { window.__sdLang = "en-US"; applyLanguage(); toast("Language set to English"); } else { toast("界面语言已切换为简体中文"); setTimeout(() => location.reload(), 250); } }; }
+      const themeSel = $("#theme-select");
+      if (themeSel) {
+        const normTheme = (v) => ["system", "light", "dark"].includes(v) ? v : "system";
+        let savedTheme = normTheme(gset.theme);
+        themeSel.value = savedTheme;
+        themeSel.dataset.sdThemeBound = "1";
+        themeSel.onchange = async () => {
+          const next = normTheme(themeSel.value);
+          if (window.SDTheme) window.SDTheme.apply(next);
+          try {
+            const out = await invoke("set_general_setting", { key: "theme", value: next });
+            if (out && out.ok) {
+              savedTheme = next;
+              toast(window.__sdLang === "en-US" ? "Theme updated" : "主题已切换");
+            } else {
+              if (window.SDTheme) window.SDTheme.apply(savedTheme);
+              themeSel.value = savedTheme;
+              toast((out && out.error) || (window.__sdLang === "en-US" ? "Could not save the theme" : "主题没有保存"), true);
+            }
+          } catch (e) {
+            if (window.SDTheme) window.SDTheme.apply(savedTheme);
+            themeSel.value = savedTheme;
+            toast(String(e), true);
+          }
+        };
+      }
       $$("[data-gen-bool]", col).forEach((sw) => { const k = sw.dataset.genBool; sw.setAttribute("aria-checked", String(!!gset[k])); sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_general_setting", { key: k, value: next }); if (out.ok) { sw.setAttribute("aria-checked", String(next)); toast("设置已保存"); } else toast(out.error || "保存失败", true); } finally { sw.disabled = false; } }; });
       $$("[data-gen-select]", col).forEach((sel) => { const k = sel.dataset.genSelect; const allowed = [...sel.options].map((o) => o.value); const fallback = k === "unsigned_policy" ? "block" : "show"; sel.value = allowed.includes(gset[k]) ? gset[k] : fallback; sel.onchange = async () => { const out = await invoke("set_general_setting", { key: k, value: sel.value }); if (!out.ok) { toast(out.error || "保存失败", true); } else toast("设置已保存"); }; });
       $$("[data-gen-text]", col).forEach((inp) => { inp.value = gset[inp.dataset.genText] || ""; inp.onchange = async () => { const out = await invoke("set_general_setting", { key: inp.dataset.genText, value: inp.value.trim() }); if (!out.ok) { toast(out.error || "保存失败", true); } else { inp.value = (out.settings && out.settings[inp.dataset.genText]) || ""; toast("设置已保存"); } }; });
@@ -903,7 +946,21 @@
     wireChrome();
     markAdmin();
     try {
-      try { const ls = await invoke("get_settings"); if (ls && ls.ok && ls.settings && ls.settings.language === "en-US") window.__sdLang = "en-US"; } catch (_) {}
+      try {
+        const ls = await invoke("get_settings");
+        if (ls && ls.ok && ls.settings) {
+          if (ls.settings.theme && window.SDTheme) window.SDTheme.apply(ls.settings.theme);
+          if (ls.settings.language === "en-US") window.__sdLang = "en-US";
+        }
+      } catch (_) {}
+      try {
+        const ai = await invoke("app_info");
+        if (ai && ai.ok && ai.version) {
+          const version = String(ai.version);
+          $$(".rail-version").forEach((el) => { el.textContent = "v" + version; });
+          $$(".footer-bar .mono").forEach((el) => { if (el.textContent.startsWith("StackDeck v")) el.textContent = el.textContent.replace(/StackDeck v\S+/, "StackDeck v" + version); });
+        }
+      } catch (_) {}
       // 每页只取自己需要的真实数据；首次完整渲染后才揭开加载壳，样例永远不是可见回退。
       const routes = {
         all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,

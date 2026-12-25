@@ -20,7 +20,9 @@ pub fn quiet_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Com
 /// 静默执行一段 PowerShell，返回输出
 pub fn quiet_powershell(script: &str) -> std::process::Command {
     let mut c = quiet_command("powershell");
-    c.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    // Windows PowerShell 默认按系统 ANSI 代码页写标准输出；先切 UTF-8，否则中文程序名会被按 UTF-8 解码成乱码。
+    let wrapped = format!("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[Console]::OutputEncoding; {script}");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", &wrapped]);
     c
 }
 
@@ -127,4 +129,17 @@ pub fn touch_parent(p: &Path) -> std::io::Result<()> {
 #[allow(dead_code)]
 pub fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powershell_stdout_keeps_chinese_as_utf8() {
+        let out = quiet_powershell("Write-Output '测试中文'").output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("测试中文"), "PowerShell stdout was not UTF-8: {text:?}");
+    }
 }

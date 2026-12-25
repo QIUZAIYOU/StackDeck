@@ -217,6 +217,10 @@ async fn discover_sources() -> Value {
 
 #[tauri::command]
 fn add_source(repo: String, program: String, local_version: String) -> Value {
+    let repo = repo.trim().to_string();
+    if !updates::valid_repo(&repo) {
+        return json!({"ok": false, "error": "仓库名应为 owner/repo，只能包含英文字母、数字和 - _ ."});
+    }
     let mut db = store::load();
     let src = store::GithubSource {
         id: format!("src-{}", util::slug(&repo)),
@@ -236,6 +240,15 @@ fn add_source(repo: String, program: String, local_version: String) -> Value {
     };
     let _ = updates::upsert_source(&mut db, src);
     json!({"ok": true})
+}
+
+#[tauri::command]
+fn remove_source(id: String) -> Value {
+    let mut db = store::load();
+    let before = db.sources.len();
+    db.sources.retain(|s| s.id != id);
+    if db.sources.len() == before { return json!({"ok": false, "error": "没有找到这个更新源"}); }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
 
 #[tauri::command]
@@ -376,6 +389,7 @@ fn save_settings(s: Value) -> Value {
     };
     if ![1, 6, 12, 24, 168].contains(&ns.check_interval_hours) { return json!({"ok":false,"error":"更新源核对间隔无效"}); }
     if ns.quarantine_days == 0 || ns.quarantine_days > 365 { return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}); }
+    if !["system", "light", "dark"].contains(&ns.theme.as_str()) { return json!({"ok":false,"error":"外观主题只支持 system、light 或 dark"}); }
     let mut db = store::load();
     let mut next = ns;
     // 自有更新器的偏好走独立命令；这里保留原值，避免旧设置页覆盖它。
@@ -413,6 +427,7 @@ fn set_general_setting(key: String, value: Value) -> Value {
         "scan_residual_after_uninstall" => match as_bool(&value) { Some(v) => db.settings.scan_residual_after_uninstall = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "restore_point_before_reg" => match as_bool(&value) { Some(v) => db.settings.restore_point_before_reg = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "language" => match value.as_str() { Some(v @ ("zh-CN" | "en-US")) => db.settings.language = v.into(), _ => return json!({"ok":false,"error":"界面语言只支持 zh-CN 或 en-US"}) },
+        "theme" => match value.as_str() { Some(v @ ("system" | "light" | "dark")) => db.settings.theme = v.into(), _ => return json!({"ok":false,"error":"外观主题只支持 system、light 或 dark"}) },
         "verify_signature" => match as_bool(&value) { Some(v) => db.settings.verify_signature = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "unsigned_policy" => match value.as_str() { Some(v @ ("block" | "confirm" | "allow")) => db.settings.unsigned_policy = v.into(), _ => return json!({"ok":false,"error":"无签名策略无效"}) },
         "proxy_url" => match value.as_str() { Some(v) if v.trim().is_empty() || ((v.starts_with("http://") || v.starts_with("https://") || v.starts_with("socks5://") || v.starts_with("socks4://")) && !v.chars().any(|c| c.is_whitespace())) => db.settings.proxy_url = v.trim().to_string(), _ => return json!({"ok":false,"error":"代理应为 http://、https://、socks5:// 或 socks4:// 地址，且不含空白"}) },
@@ -473,6 +488,8 @@ fn open_project_link(kind: String) -> Value {
         "repo" => "https://github.com/QIUZAIYOU/StackDeck",
         "releases" => "https://github.com/QIUZAIYOU/StackDeck/releases",
         "issues" => "https://github.com/QIUZAIYOU/StackDeck/issues",
+        "github_pat_classic" => "https://github.com/settings/tokens/new?scopes=public_repo&description=StackDeck",
+        "github_pat_fine" => "https://github.com/settings/personal-access-tokens/new",
         _ => return json!({"ok": false, "error": "未知链接"}),
     };
     let ok = stackcore::util::open_url(url);
@@ -563,7 +580,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
-            add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
+ add_source, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,

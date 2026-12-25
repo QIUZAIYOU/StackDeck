@@ -76,6 +76,8 @@ pub struct Settings {
     pub autostart_tray: bool,
     pub check_interval_hours: u32,
     pub language: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     pub scan_residual_after_uninstall: bool,
     pub quarantine_days: u32,
     pub keep_user_data: bool,
@@ -104,6 +106,7 @@ pub struct Settings {
 }
 
 fn default_true() -> bool { true }
+fn default_theme() -> String { "system".into() }
 fn default_repo_keep() -> u32 { 3 }
 fn default_repo_max() -> u64 { 2048 }
 
@@ -129,6 +132,7 @@ impl Default for Settings {
             autostart_tray: true,
             check_interval_hours: 6,
             language: "zh-CN".into(),
+            theme: "system".into(),
             scan_residual_after_uninstall: true,
             quarantine_days: 7,
             keep_user_data: true,
@@ -304,7 +308,7 @@ mod tests {
     #[test]
     fn older_database_gets_safe_defaults_for_new_settings() {
         let mut value = serde_json::to_value(Settings::default()).unwrap();
-        for key in ["start_with_windows", "verify_signature", "unsigned_policy", "proxy_url", "mirror_url", "repo_keep", "repo_max_mb"] {
+        for key in ["start_with_windows", "verify_signature", "unsigned_policy", "proxy_url", "mirror_url", "repo_keep", "repo_max_mb", "theme"] {
             value.as_object_mut().unwrap().remove(key);
         }
         let s: Settings = serde_json::from_value(value).unwrap();
@@ -314,6 +318,7 @@ mod tests {
         assert!(s.proxy_url.is_empty() && s.mirror_url.is_empty());
         assert_eq!(s.repo_keep, 3);
         assert_eq!(s.repo_max_mb, 2048);
+        assert_eq!(s.theme, "system");
     }
 
     #[test]
@@ -326,4 +331,3 @@ mod tests {
         assert!(db.history.is_empty());
     }
 }
-

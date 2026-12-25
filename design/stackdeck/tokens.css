@@ -1,6 +1,8 @@
 /* StackDeck · 栈台 — 设计变量
-   机柜深绿 + 冷灰纸面 + 信号绿。版本号一律等宽数字，是关键读数。 */
+   机柜深绿 + 冷灰纸面 + 信号绿。版本号一律等宽数字，是关键读数。
+   工作区支持浅色、深色与跟随系统；侧栏在两种主题下都保持机柜深绿。 */
 :root {
+  color-scheme: light;
   --paper: #ECEFEF;
   --surface: #FFFFFF;
   --surface-2: #F4F6F6;
@@ -11,25 +13,84 @@
   --muted-2: #5F6E68;
   --line: #D6DDDC;
   --line-strong: #B7C3C0;
+  --app-bg: var(--paper);
 
   --rail: #0D1A16;
   --rail-2: #13251E;
   --rail-line: #1E3229;
   --rail-text: #D9E6DF;
   --rail-muted: #93ADA1;
+  --rail-edge: #07120E;
 
   --signal: #0F9B6E;
   --signal-deep: #0A7554;
+  --signal-ink: #0A7554;
   --signal-darker: #075C42;
   --signal-bright: #35E0A4;
   --signal-soft: #DFF3EB;
+  --signal-border: #A8D8C3;
+  --signal-border-soft: #B9DCCB;
+  --signal-wash-top: #F4FCF8;
+  --signal-wash: #F3FBF7;
+  --signal-wash-end: #FFFFFF;
+  --signal-line: #BFE0D0;
+  --action-bg: #0A7554;
+  --action-text: #FFFFFF;
+  --action-hover: #075C42;
   --ink-btn: #12352A;
   --ink-btn-hi: #1A4A3A;
+  --btn-primary-bg: #12352A;
+  --btn-primary-text: #F2FBF7;
+  --btn-primary-hover: #1A4A3A;
+  --switch-thumb: #FFFFFF;
 
   --amber: #935D12;
   --amber-soft: #FAF0DB;
+  --amber-border: #E8CFA4;
+  --amber-ink: #6E480F;
   --red: #9E352B;
   --red-soft: #F9E9E6;
+  --red-border: #E3B9B2;
+  --red-ink: #7A2A22;
+  --red-border-soft: #D8AFA9;
+  --red-border-strong: #C99890;
+  --red-hover: #F5DCD8;
+  --warn-icon: #C98A2E;
+
+  --topbar: #F6F8F7;
+  --topbar-line: rgba(15, 26, 23, .075);
+  --row-line: rgba(15, 26, 23, .06);
+  --row-hover: #F8FBFA;
+  --row-active: #EFF8F4;
+  --row-checked: #F2FAF6;
+  --btn-hover-border: #A9B8B4;
+  --back-hover: #EDF1EF;
+  --twin-bg: #E3EBE7;
+  --twin-text: #26483A;
+  --chip-on-bg: #102019;
+  --chip-on-border: #102019;
+  --chip-on-text: #EAF7F1;
+  --chip-on-count: #35E0A4;
+
+  --tag-github-bg: #E6EBEF;
+  --tag-github-ink: #2C3B48;
+  --tag-msi-bg: #E3EAF6;
+  --tag-msi-ink: #2C4A7C;
+  --tag-store-bg: #E2EFF1;
+  --tag-store-ink: #175761;
+  --tag-winget-bg: #EFE8F5;
+  --tag-winget-ink: #57367E;
+
+  --badge-amber-bg: #C98A2E;
+  --badge-ink: #FFFFFF;
+  --badge-muted-bg: #B7C3C0;
+  --badge-muted-ink: #0F1A17;
+
+  --focus-ring: rgba(15, 155, 110, .14);
+  --focus-outline: #0A7554;
+  --scroll-thumb: #CDD6D4;
+  --scroll-track: #F0F3F2;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2356655F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 
   --shadow-sm: 0 1px 2px rgba(13, 30, 24, .05), 0 2px 6px rgba(13, 30, 24, .04);
   --shadow-md: 0 4px 14px rgba(11, 28, 22, .08), 0 14px 34px rgba(11, 28, 22, .07);
@@ -47,4 +108,101 @@
   --ease: cubic-bezier(.22, 1, .36, 1);
   --dur-fast: 110ms;
   --dur: 190ms;
+}
+
+/* 深色主题：墨绿近黑底、低对比纸面层级、薄荷绿信号色。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0B1310;
+  --surface: #111B17;
+  --surface-2: #16221D;
+  --surface-3: #1E2E27;
+  --ink: #EAF2EE;
+  --ink-2: #C2D0C9;
+  --muted: #94A79D;
+  --muted-2: #82968C;
+  --line: #23352D;
+  --line-strong: #365046;
+  --app-bg: radial-gradient(1100px 600px at 78% -12%, rgba(53, 224, 164, .065), transparent 62%), var(--paper);
+
+  --rail: #070E0C;
+  --rail-2: #14271F;
+  --rail-line: #1D3329;
+  --rail-text: #DCE8E1;
+  --rail-muted: #91A89C;
+  --rail-edge: #050A08;
+
+  --signal: #1CA17B;
+  --signal-deep: #117A5D;
+  --signal-ink: #5FDFB3;
+  --signal-darker: #0D6149;
+  --signal-bright: #4BE6B5;
+  --signal-soft: #11382C;
+  --signal-border: #245845;
+  --signal-border-soft: #2A6351;
+  --signal-wash-top: #102A21;
+  --signal-wash: #0E261E;
+  --signal-wash-end: #111B17;
+  --signal-line: #295B4B;
+  --action-bg: #4AD3A2;
+  --action-text: #041B13;
+  --action-hover: #6BE5BC;
+  --ink-btn: #4AD3A2;
+  --ink-btn-hi: #6BE5BC;
+  --btn-primary-bg: #4AD3A2;
+  --btn-primary-text: #041B13;
+  --btn-primary-hover: #6BE5BC;
+  --switch-thumb: #F4FBF8;
+
+  --amber: #E2AB55;
+  --amber-soft: #302410;
+  --amber-border: #5E4620;
+  --amber-ink: #F2CB86;
+  --red: #F08B7F;
+  --red-soft: #351B19;
+  --red-border: #65342F;
+  --red-ink: #F6AAA1;
+  --red-border-soft: #60322D;
+  --red-border-strong: #86453D;
+  --red-hover: #49231F;
+  --warn-icon: #E2AB55;
+
+  --topbar: #0D1613;
+  --topbar-line: rgba(234, 246, 240, .07);
+  --row-line: rgba(234, 246, 240, .065);
+  --row-hover: #14211C;
+  --row-active: #122C23;
+  --row-checked: #132B22;
+  --btn-hover-border: #48655A;
+  --back-hover: #192923;
+  --twin-bg: #183127;
+  --twin-text: #B8DACE;
+  --chip-on-bg: #193D31;
+  --chip-on-border: #2E735D;
+  --chip-on-text: #ECFFF7;
+  --chip-on-count: #74EAC3;
+
+  --tag-github-bg: #202C34;
+  --tag-github-ink: #C8D5E0;
+  --tag-msi-bg: #1B2A42;
+  --tag-msi-ink: #ACC8F7;
+  --tag-store-bg: #143138;
+  --tag-store-ink: #8DD8E2;
+  --tag-winget-bg: #2A213A;
+  --tag-winget-ink: #CCB4EF;
+
+  --badge-amber-bg: #C28A30;
+  --badge-ink: #041B13;
+  --badge-muted-bg: #365046;
+  --badge-muted-ink: #EAF2EE;
+
+  --focus-ring: rgba(95, 224, 180, .22);
+  --focus-outline: #5FDFB3;
+  --scroll-thumb: #2B4238;
+  --scroll-track: #0D1613;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394A79D' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+
+  --shadow-sm: 0 1px 2px rgba(0, 8, 6, .35), 0 2px 6px rgba(0, 8, 6, .18);
+  --shadow-md: 0 4px 14px rgba(0, 8, 6, .34), 0 14px 34px rgba(0, 8, 6, .24);
+  --shadow-lg: 0 2px 6px rgba(0, 8, 6, .42), 0 28px 64px -16px rgba(0, 8, 6, .62);
 }

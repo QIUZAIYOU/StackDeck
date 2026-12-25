@@ -43,7 +43,7 @@ for (const f of fs.readdirSync(SRC)) {
   let withJs = html;
   if (!f.startsWith("installer-")) {
     // 在样式和任何正文绘制之前先进入加载态，设计稿样例不得出现在正式窗口的第一帧。
-    const bootStyle = '<style id="sd-boot-style">html[data-booting] .app{visibility:hidden}html[data-booting] #sd-boot{display:flex}#sd-boot{display:none;position:fixed;inset:0;z-index:9999;align-items:center;justify-content:center;background:#0B1915;color:#EAF7F1;font:14px "Microsoft YaHei UI",system-ui,sans-serif;letter-spacing:.02em}#sd-boot .box{display:flex;align-items:center;gap:12px;max-width:440px;padding:18px 22px;border:1px solid rgba(53,224,164,.22);border-radius:14px;background:#10251E}#sd-boot i{width:18px;height:18px;border:2px solid rgba(53,224,164,.25);border-top-color:#35E0A4;border-radius:50%;animation:sdspin .8s linear infinite}#sd-boot strong{display:block;font-size:14px}#sd-boot small{display:block;margin-top:3px;color:#9BB8AC;font-size:12px}@keyframes sdspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#sd-boot i{animation:none}}</style><script>document.documentElement.setAttribute("data-booting","1");</script>';
+    const bootStyle = '<style id="sd-boot-style">html[data-booting] .app{visibility:hidden}html[data-booting] #sd-boot{display:flex}#sd-boot{display:none;position:fixed;inset:0;z-index:9999;align-items:center;justify-content:center;background:var(--rail);color:var(--rail-text);font:14px "Microsoft YaHei UI",system-ui,sans-serif;letter-spacing:.02em}#sd-boot .box{display:flex;align-items:center;gap:12px;max-width:440px;padding:18px 22px;border:1px solid var(--rail-line);border-radius:14px;background:var(--rail-2)}#sd-boot i{width:18px;height:18px;border:2px solid rgba(53,224,164,.25);border-top-color:#35E0A4;border-radius:50%;animation:sdspin .8s linear infinite}#sd-boot strong{display:block;font-size:14px}#sd-boot small{display:block;margin-top:3px;color:var(--rail-muted);font-size:12px}@keyframes sdspin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){#sd-boot i{animation:none}}</style><script>document.documentElement.setAttribute("data-booting","1");</script>';
     const bootMarkup = '<div id="sd-boot" role="status" aria-live="polite"><div class="box"><i aria-hidden="true"></i><div><strong>StackDeck 正在读取本机数据</strong><small>真实结果准备好后才会显示这一页。</small></div></div></div>';
     withJs = withJs.replace("</head>", "  " + bootStyle + "\n</head>").replace("<body>", "<body>\n" + bootMarkup);
   }
@@ -53,7 +53,7 @@ for (const f of fs.readdirSync(SRC)) {
   n++;
 }
 
-for (const f of ["tokens.css", "app.css", "installer.css", "icons.svg"]) {
+for (const f of ["tokens.css", "app.css", "installer.css", "theme.js", "icons.svg"]) {
   fs.copyFileSync(path.join(SRC, f), path.join(OUT, f));
 }
 
