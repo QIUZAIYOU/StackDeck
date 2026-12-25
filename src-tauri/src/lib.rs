@@ -387,6 +387,7 @@ fn set_general_setting(key: String, value: Value) -> Value {
     match key.as_str() {
         "scan_residual_after_uninstall" => match as_bool(&value) { Some(v) => db.settings.scan_residual_after_uninstall = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "restore_point_before_reg" => match as_bool(&value) { Some(v) => db.settings.restore_point_before_reg = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
+        "auto_discover" => match as_bool(&value) { Some(v) => db.settings.auto_discover = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "prerelease_policy" => match value.as_str() { Some(v @ ("allow" | "show" | "hide")) => db.settings.prerelease_policy = v.into(), _ => return json!({"ok":false,"error":"预发布策略只能是 allow 或 show"}) },
         "quarantine_days" => match value.as_u64() { Some(v @ 1..=365) => db.settings.quarantine_days = v as u32, _ => return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}) },
         "check_interval_hours" => match value.as_u64() { Some(v) if [1,6,12,24,168].contains(&v) => db.settings.check_interval_hours = v as u32, _ => return json!({"ok":false,"error":"更新源核对间隔无效"}) },
@@ -545,6 +546,15 @@ pub fn run() {
                 let days = store::load().settings.quarantine_days; let _ = stackcore::features::purge_expired_quarantine(days);
                 if let Ok(Some(rec)) = stackcore::features::resume_pending_capture() {
                     let _ = resume_handle.emit("capture-progress", json!({"phase": "resumed", "progress": 100, "message": "已续接上次未完成的安装捕获", "trace_id": rec.get("id")}));
+                }
+            });
+            let source_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if store::load().settings.auto_discover { let added = stackcore::features::auto_discover_sources(); if !added.is_empty() { let _ = source_handle.emit("sources-updated", json!({"added": added})); } }
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    let checked = stackcore::features::auto_check_due_sources();
+                    if checked > 0 { let _ = source_handle.emit("sources-updated", json!({"checked": checked})); }
                 }
             });
             updater::start_background(app.handle().clone());

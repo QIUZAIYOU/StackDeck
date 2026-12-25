@@ -160,6 +160,34 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+/// 按内置官方映射自动登记高置信更新源；已在清单里的仓库不重复添加。返回新登记的仓库列表。
+pub fn auto_discover_sources() -> Vec<String> {
+    let mut db = store::load(); let mut added = Vec::new();
+    if let Ok(list) = inventory::list_programs() {
+        for p in list.iter() {
+            let Some(repo) = crate::updates::lookup_known(&p.name) else { continue; };
+            if db.sources.iter().any(|s| s.repo.eq_ignore_ascii_case(&repo)) { continue; }
+            db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
+            added.push(repo);
+        }
+    }
+    if !added.is_empty() { let _ = store::save(&db); }
+    added
+}
+
+/// 后台周期核对到期源。每核对完一个就保存，避免网络中断丢掉已完成结果。返回本轮核对数量。
+pub fn auto_check_due_sources() -> usize {
+    let db = store::load(); let interval = db.settings.check_interval_hours.max(1) as u64 * 3600; let now = util::now_unix();
+    let due: Vec<store::GithubSource> = db.sources.iter().filter(|s| s.checked_at == 0 || now.saturating_sub(s.checked_at) >= interval).cloned().collect();
+    let mut n = 0;
+    for s in due {
+        let checked = crate::updates::check_source(&s, None);
+        let mut fresh = store::load(); if let Some(slot) = fresh.sources.iter_mut().find(|x| x.id == s.id) { *slot = checked; } let _ = store::save(&fresh); n += 1;
+    }
+    n
+}
+
+
 /// 删除超过保留期限的隔离目录。返回实际删除的目录数和释放字节。
 pub fn purge_expired_quarantine(days: u32) -> Result<Value, String> {
     let root = crate::paths::quarantine_dir(); if !root.is_dir() { return Ok(json!({"removed":0,"freed":0})); }
