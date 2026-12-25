@@ -24,7 +24,30 @@
   /* 设计稿里的样例只属于设计台。正式窗口在后端返回前不展示任何样例数字、程序名或活动。 */
   function loadingText(text) { return `<p class="small muted" style="padding:16px;margin:0">${esc(text)}</p>`; }
   function emptyHtml(title, desc) { return `<div class="state-card" style="margin:14px;border:0;box-shadow:none"><h3>${esc(title)}</h3><p>${esc(desc)}</p></div>`; }
+  function loadingHtml() {
+    const stat = '<i class="sd-skel"></i>'.repeat(4);
+    const row = '<i class="sd-skel"></i>'.repeat(5);
+    return '<p class="sd-load-title"><i class="sd-spinner" aria-hidden="true"></i><span>正在读取本机数据…</span></p>'
+      + '<div class="sd-skel is-heading"></div><div class="sd-skel is-line"></div><div class="sd-skel is-line is-short"></div>'
+      + '<div class="sd-skel-stats">' + stat + '</div><div class="sd-skel-rows">' + row + '</div>';
+  }
+  function showDataLoading() {
+    document.documentElement.setAttribute("data-booting", "1");
+    const pageInner = $(".page-inner");
+    if (!pageInner || $(".sd-data-loading", pageInner)) return;
+    pageInner.setAttribute("aria-busy", "true");
+    const box = document.createElement("div");
+    box.className = "sd-data-loading";
+    box.setAttribute("role", "status");
+    box.setAttribute("aria-live", "polite");
+    box.setAttribute("aria-label", "正在读取本机数据");
+    box.innerHTML = loadingHtml();
+    const heading = $(".page-heading", pageInner);
+    if (heading && heading.parentNode === pageInner) pageInner.insertBefore(box, heading.nextSibling);
+    else pageInner.appendChild(box);
+  }
   function clearDemo() {
+    showDataLoading();
     $$(".nav-count").forEach((e) => { e.textContent = ""; });
     const meta = $(".topmeta"); if (meta) meta.textContent = "正在读取本机数据…";
     if (page === "sources") {
@@ -132,6 +155,45 @@
     set(".n-sources .nav-count", (state.sources || []).length);
     set(".n-installers .nav-count", (state.repo || []).length);
     set(".n-uninstall .nav-count", (state.programs || []).length);
+  }
+  async function refreshNavCounts() {
+    const set = (sel, n) => { const e = $(sel); if (e) e.textContent = n; };
+    const results = await Promise.all([
+      invoke("list_programs").catch(() => null),
+      invoke("list_github_sources").catch(() => null),
+      invoke("index_repo").catch(() => null),
+      invoke("discover_sources").catch(() => null),
+    ]);
+    const progs = (results[0] && results[0].ok && results[0].items) || [];
+    const srcs = (results[1] && results[1].ok && results[1].items) || [];
+    const repo = (results[2] && results[2].ok && results[2].items) || [];
+    const discovered = (results[3] && results[3].ok && results[3].items) || [];
+    set(".n-all .nav-count", progs.length);
+    set(".n-uninstall .nav-count", progs.length);
+    set(".n-migrate .nav-count", progs.filter((p) => String(p.install_location || "").trim()).length);
+    set(".n-updates .nav-count", srcs.filter(hasNewer).length);
+    set(".n-sources .nav-count", srcs.length);
+    set(".n-install .nav-count", repo.length);
+    set(".n-installers .nav-count", repo.length);
+    const existing = new Set(srcs.map((s) => String(s.repo || "").toLowerCase()));
+    const seen = new Set();
+    let pending = 0;
+    for (const it of discovered) {
+      const key = String(it.program || "") + "|" + String(it.repo || "");
+      if (seen.has(key.toLowerCase())) continue;
+      seen.add(key.toLowerCase());
+      if (!existing.has(String(it.repo || "").toLowerCase())) pending++;
+    }
+    set(".n-discover .nav-count", pending);
+  }
+  async function refreshDriverCount() {
+    try {
+      const r = await invoke("scan_drivers", { force: false });
+      if (r && r.ok) {
+        const data = r.data || {};
+        const el = $(".n-drivers .nav-count"); if (el) el.textContent = (data.problems || []).length;
+      }
+    } catch (_) {}
   }
   function setTopMeta(text) { const e = $(".topmeta"); if (e) e.textContent = text; }
 
@@ -326,6 +388,15 @@
     for (let i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] || 0) !== (b[i] || 0)) return (b[i] || 0) > (a[i] || 0); }
     return false;
   }
+  function normalizeGithubRepo(input) {
+    let s = String(input || "").trim();
+    s = s.replace(/^git@github\.com:/i, "");
+    s = s.replace(/^https?:\/\/(www\.)?github\.com\//i, "");
+    s = s.replace(/^github\.com\//i, "");
+    s = s.split(/[?#]/)[0].replace(/\.git$/i, "").replace(/\/+$/, "");
+    const parts = s.split("/").filter(Boolean);
+    return parts.length >= 2 ? parts[0] + "/" + parts[1] : s;
+  }
   async function pageSources() {
     const grid = $(".gh-grid");
     let srcs = [];
@@ -352,10 +423,26 @@
             <div style="flex:1;min-width:0"><div class="gh-repo" title="${esc(s.repo)}">${esc(s.repo)}</div><div class="gh-sub">本地 ${esc(s.program)} ${esc(s.local_version || "")}</div></div>
             <span class="status-chip">${dot}${esc(info[0])}</span>
           </div>
-          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
+          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-rename-source="${esc(s.id)}" data-repo="${esc(s.repo)}" type="button">${window.__sdLang === "en-US" ? "Rename" : "改名"}</button><button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
           ${s.reason ? `<div class="small muted" title="${esc(s.reason)}" style="overflow-wrap:anywhere">${esc(s.reason)}</div>` : ""}
         </article>`;
       }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "去「自动发现」看看本机程序能匹配到哪些仓库。"));
+      $$("[data-rename-source]", grid).forEach((b) => { b.onclick = async () => {
+        const en = window.__sdLang === "en-US";
+        const input = prompt(en ? "GitHub repository (owner/repo) or repository URL:" : "填写正确的 GitHub 仓库（owner/repo）或仓库链接：", b.dataset.repo);
+        if (input == null) return;
+        const repo = normalizeGithubRepo(input);
+        if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return toast(en ? "Repository must be owner/repo" : "仓库名应为 owner/repo", true);
+        b.disabled = true;
+        try {
+          const out = await invoke("update_source_repo", { id: b.dataset.renameSource, repo });
+          if (!out || !out.ok) { toast((out && out.error) || (en ? "Could not update the repository" : "改名失败"), true); b.disabled = false; return; }
+          toast(en ? "Repository updated, checking…" : "仓库已更新，正在重新核对…");
+          const res = await invoke("check_sources", { token: null });
+          toast(res && res.ok ? (en ? "Repository updated and checked" : "仓库已更新并完成核对") : ((res && res.error) || (en ? "Updated, but check failed" : "已改名，但核对失败")), !(res && res.ok));
+          setTimeout(() => location.reload(), 300);
+        } catch (e) { toast(String(e), true); b.disabled = false; }
+      }; });
       $$("[data-remove-source]", grid).forEach((b) => { b.onclick = async () => {
         const en = window.__sdLang === "en-US";
         if (!confirm(en ? "Remove this update source?" : "移除这个更新源？")) return;
@@ -544,12 +631,12 @@
     const r = await invoke("app_info");
     if (r && r.ok) setTopMeta(`v${r.version} · 数据目录 ${r.data_dir}`);
     const info = (r && r.ok) ? r : { version: "FIELD_UNKNOWN", data_dir: "", repo_dir: "" };
-    // 设计稿里重复或已由真实卡片替代的示例控件直接移出 DOM，不留隐藏占位。
+    // 设计稿里的样例控件只保留已接通真实数据的行；其余真实设置按分组放进现有卡片。
     $$(".settings-card").forEach((card) => {
+      if (["update", "about", "startup"].includes(card.id)) return;
       $$(".setting-row", card).forEach((row) => {
         const keep = row.querySelector("#theme-select, #data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
-        const ctl = $(".setting-ctl", row);
-        if (!keep && ctl && $(".switch, select, input, button", ctl)) row.remove();
+        if (!keep) row.remove();
       });
     });
     const nav = $(".side-nav");
@@ -572,7 +659,39 @@
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">预发布版本</div><div class="setting-desc">仅稳定版时只采用正式发布；采用最新预发布时按仓库最新发布选取，包括预发布。</div></div><div class="setting-ctl"><select class="select" data-gen-select="prerelease_policy" aria-label="预发布版本"><option value="show">仅稳定版</option><option value="allow">采用最新预发布</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">隔离区保留天数</div><div class="setting-desc">超过天数的残留隔离目录会在下次启动时删除，用于恢复的原始文件也随之清除。</div></div><div class="setting-ctl"><select class="select" data-gen-number="quarantine_days" aria-label="隔离区保留天数"><option value="1">1 天</option><option value="3">3 天</option><option value="7">7 天</option><option value="14">14 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">更新源核对间隔</div><div class="setting-desc">保存到本机设置，作为更新源周期核对的间隔；手动核对不受间隔限制。</div></div><div class="setting-ctl"><select class="select" data-gen-number="check_interval_hours" aria-label="更新源核对间隔"><option value="1">每 1 小时</option><option value="6">每 6 小时</option><option value="12">每 12 小时</option><option value="24">每 24 小时</option><option value="168">每 7 天</option></select></div></div></section>';
-    if (col && !$("#runtime-general")) col.insertAdjacentHTML("beforeend", generalHtml);
+    if (col) {
+      // 把真实控件分配到对应分组，避免所有内容挤在「系统与更新源」而其他卡片空白。
+      const tpl = document.createElement("template");
+      tpl.innerHTML = generalHtml;
+      const rows = Array.from(tpl.content.querySelectorAll(".setting-row"));
+      const groups = [
+        ["general", "#language-select"],
+        ["uninstall", "[data-gen-bool='scan_residual_after_uninstall'], [data-gen-bool='restore_point_before_reg'], [data-gen-number='quarantine_days']"],
+        ["sources", "[data-gen-bool='auto_discover'], [data-gen-select='prerelease_policy'], #gh-token-input, [data-gen-number='check_interval_hours']"],
+        ["repo", "#repo-dir-input, [data-gen-number='repo_keep'], [data-gen-number='repo_max_mb']"],
+        ["security", "[data-gen-bool='verify_signature'], [data-gen-select='unsigned_policy'], #admin-restart"],
+        ["network", "[data-gen-text='proxy_url'], [data-gen-text='mirror_url']"],
+      ];
+      const placed = new Set();
+      for (const [id, sel] of groups) {
+        const card = $("#" + id, col);
+        if (!card) continue;
+        for (const row of rows) {
+          if (placed.has(row) || !row.querySelector(sel)) continue;
+          card.appendChild(row);
+          placed.add(row);
+        }
+      }
+      for (const row of rows) {
+        if (placed.has(row)) continue;
+        const fallback = $("#general", col);
+        if (fallback) fallback.appendChild(row);
+      }
+      $$(".settings-card", col).forEach((card) => {
+        if (["update", "about", "startup"].includes(card.id)) return;
+        if (!card.querySelector(".setting-row")) card.remove();
+      });
+    }
     try {
       const gs = await invoke("get_settings"); const gset = gs && gs.ok ? gs.settings : {}; const langSel = $("#language-select"); if (langSel) { langSel.value = gset.language === "en-US" ? "en-US" : "zh-CN"; langSel.onchange = async () => { const out = await invoke("set_general_setting", { key: "language", value: langSel.value }); if (!out.ok) { toast(out.error || "保存失败", true); return; } if (langSel.value === "en-US") { window.__sdLang = "en-US"; applyLanguage(); toast("Language set to English"); } else { toast("界面语言已切换为简体中文"); setTimeout(() => location.reload(), 250); } }; }
       const themeSel = $("#theme-select");
@@ -699,6 +818,13 @@
         };
       }
     } catch (e) { console.warn("close behavior:", e); }
+
+    if (nav) {
+      $$(".side-link", nav).forEach((link) => {
+        const target = (link.getAttribute("href") || "").replace(/^#/, "");
+        if (target && !document.getElementById(target)) link.remove();
+      });
+    }
   }
 
   async function pageInstallers() {
@@ -733,11 +859,21 @@
     });
   }
 
-  function ready() { document.documentElement.removeAttribute("data-booting"); }
+  function ready() {
+    document.documentElement.removeAttribute("data-booting");
+    const pageInner = $(".page-inner"); if (pageInner) pageInner.removeAttribute("aria-busy");
+    $$(".sd-data-loading").forEach((box) => box.remove());
+  }
   function bootError(error) {
-    const boot = $("#sd-boot");
+    showDataLoading();
+    const box = $(".sd-data-loading");
     const message = esc((error && error.message) || error || "请稍后重试。");
-    if (boot) boot.innerHTML = `<div class="box" style="display:block"><strong>这一页没有读出来</strong><small style="margin:8px 0 12px;white-space:pre-wrap">${message}</small><button type="button" onclick="location.reload()" style="height:32px;padding:0 14px;border-radius:8px;border:0;background:#35E0A4;color:#06231A;font-weight:600;cursor:pointer">重试</button></div>`;
+    if (box) {
+      box.classList.add("is-error");
+      box.removeAttribute("role"); box.removeAttribute("aria-live"); box.removeAttribute("aria-label");
+      box.innerHTML = `<div class="sd-load-error"><strong>这一页没有读出来</strong><p>${message}</p><button type="button">重试</button></div>`;
+      const retry = $("button", box); if (retry) retry.onclick = () => location.reload();
+    }
     document.documentElement.setAttribute("data-booting", "1");
   }
   function pageHeader(eyebrow, title, lede) {
@@ -958,6 +1094,7 @@
         if (ai && ai.ok && ai.version) {
           const version = String(ai.version);
           $$(".rail-version").forEach((el) => { el.textContent = "v" + version; });
+          const aboutVer = $("#about .version-chip"); if (aboutVer) aboutVer.textContent = "v" + version;
           $$(".footer-bar .mono").forEach((el) => { if (el.textContent.startsWith("StackDeck v")) el.textContent = el.textContent.replace(/StackDeck v\S+/, "StackDeck v" + version); });
         }
       } catch (_) {}
@@ -968,8 +1105,11 @@
         sources: pageSources, discover: pageDiscover, history: pageHistory, activity: pageActivity, settings: pageSettings,
       };
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
+      const navCounts = refreshNavCounts();
       await routes[page]();
+      await navCounts;
       ready();
+      refreshDriverCount();
       if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
     } catch (e) {
       console.warn("StackDeck runtime:", e);

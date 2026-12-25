@@ -60,6 +60,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .nav-item.is-active .icon { color: var(--signal-bright); }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-count { min-width: 20px; text-align: center; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-variant-numeric: tabular-nums; color: #93ADA1; background: rgba(255,255,255,.06); }
+.nav-count:empty { display: none; }
 .nav-item.is-active .nav-count { color: #0B1D16; background: var(--signal-bright); font-weight: 600; }
 .nav-count.is-signal { color: var(--signal-bright); background: rgba(53,224,164,.12); }
 .rail-spacer { flex: 1; min-height: 18px; }
@@ -545,6 +546,27 @@ kbd.k { font-family: var(--font-mono); font-size: 11px; color: var(--muted); bac
 .rail[data-active="discover"] .n-discover::before,
 .rail[data-active="activity"] .n-activity::before,
 .rail[data-active="history"] .n-history::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--signal-bright); }
+
+/* 数据区加载骨架：只占据标题下方的内容区域，侧栏、顶栏和页面标题保持可见。 */
+html[data-booting] .page-inner > :not(.page-heading):not(.sd-data-loading) { display: none !important; }
+.sd-data-loading { flex: 1 1 auto; min-height: 260px; margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.sd-load-title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; }
+.sd-spinner { width: 14px; height: 14px; flex: none; border: 2px solid var(--line-strong); border-top-color: var(--signal); border-radius: 50%; animation: sd-spin .8s linear infinite; }
+.sd-skel { display: block; border-radius: 7px; background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 45%, var(--surface-2) 90%); background-size: 200% 100%; animation: sd-shimmer 1.4s linear infinite; }
+.sd-skel.is-heading { width: 160px; height: 16px; }
+.sd-skel.is-line { width: 42%; height: 11px; }
+.sd-skel.is-line.is-short { width: 24%; }
+.sd-skel-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.sd-skel-stats .sd-skel { height: 72px; border-radius: 11px; }
+.sd-skel-rows { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.sd-skel-rows .sd-skel { flex: none; height: 42px; }
+.sd-load-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 560px; color: var(--ink-2); font-size: 13px; }
+.sd-load-error strong { color: var(--ink); font-size: 14px; }
+.sd-load-error p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); line-height: 1.6; }
+.sd-load-error button { height: 32px; padding: 0 14px; border-radius: 8px; border: 0; background: var(--action-bg); color: var(--action-text); font-weight: 600; cursor: pointer; }
+@keyframes sd-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes sd-spin { to { transform: rotate(360deg); } }
+@media (max-width: 979px) { .sd-skel-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* rail 变高后的节奏收紧，保证 1280×800 一屏放得下 */
 .brand { margin-bottom: 18px; }

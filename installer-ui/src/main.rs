@@ -62,7 +62,7 @@ fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &s
 fn poll_progress() -> Option<ProgressView> { PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 
 #[tauri::command]
-fn start_install(app: AppHandle, target: String, auto_launch: bool) -> Result<(), String> {
+fn start_install(target: String, auto_launch: bool) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) { return Err("安装正在进行中。".into()); }
     let target = target.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
     if target.len() < 4 || !target.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
@@ -73,7 +73,7 @@ fn start_install(app: AppHandle, target: String, auto_launch: bool) -> Result<()
     }
     set_progress(2, "prepare", "正在准备安装", "正在准备安装文件。", "running", "");
     thread::spawn(move || {
-        let result = run_engine(&app, &target);
+        let result = run_engine(&target);
         match result {
             Ok(()) => {
                 if auto_launch { let _ = launch_app(target.clone()); }
@@ -86,7 +86,7 @@ fn start_install(app: AppHandle, target: String, auto_launch: bool) -> Result<()
     Ok(())
 }
 
-fn run_engine(app: &AppHandle, target: &str) -> Result<(), String> {
+fn run_engine(target: &str) -> Result<(), String> {
     let dir: PathBuf = std::env::temp_dir().join(format!("StackDeck-Setup-{}", std::process::id()));
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建临时安装目录：{e}"))?;
     let exe = dir.join(format!("StackDeck-{VERSION}-engine.exe"));
@@ -111,7 +111,6 @@ fn run_engine(app: &AppHandle, target: &str) -> Result<(), String> {
                 "register" => ("正在登记卸载信息", "正在创建快捷方式并写入当前用户的安装信息。"),
                 _ => ("正在核对安装结果", "即将核对版本与安装目录。"),
             };
-            let _ = app;
             set_progress(percent, stage, title, caption, "running", "");
             last_stage = stage;
         }
@@ -147,6 +146,18 @@ fn close_setup(app: AppHandle) { app.exit(0); }
 fn reset_gate() { BUSY.store(false, Ordering::SeqCst); PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take(); }
 
 fn main() {
+    // 本机脚本更新走 --silent；不改变应用内更新默认弹出的自定义安装界面。
+    if std::env::args().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S")) {
+        let target = installed().map(|(_, location)| location).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_TARGET.to_string());
+        if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) { std::process::exit(2); }
+        match run_engine(&target) {
+            Ok(()) => std::process::exit(0),
+            Err(message) => {
+                let _ = fs::write(std::env::temp_dir().join("StackDeck-Setup-silent-error.txt"), &message);
+                std::process::exit(1);
+            }
+        }
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![probe, start_install, poll_progress, launch_app, close_setup, reset_gate])
         .setup(|app| {

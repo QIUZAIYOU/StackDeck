@@ -243,6 +243,27 @@ fn add_source(repo: String, program: String, local_version: String) -> Value {
 }
 
 #[tauri::command]
+fn update_source_repo(id: String, repo: String) -> Value {
+    let repo = repo.trim().to_string();
+    if !updates::valid_repo(&repo) {
+        return json!({"ok": false, "error": "仓库名应为 owner/repo，只能包含英文字母、数字和 - _ ."});
+    }
+    let mut db = store::load();
+    let Some(slot) = db.sources.iter_mut().find(|s| s.id == id) else {
+        return json!({"ok": false, "error": "没有找到这个更新源"});
+    };
+    slot.repo = repo;
+    slot.latest_version.clear();
+    slot.asset.clear();
+    slot.asset_url.clear();
+    slot.release_date.clear();
+    slot.status = "ok".into();
+    slot.reason.clear();
+    slot.checked_at = 0;
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
 fn remove_source(id: String) -> Value {
     let mut db = store::load();
     let before = db.sources.len();
@@ -580,7 +601,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
- add_source, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
+            add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,

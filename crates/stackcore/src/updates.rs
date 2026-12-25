@@ -217,9 +217,11 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                 s.asset_url = a.browser_download_url.clone();
             }
             s.status = if s.latest_version.is_empty() { "error".into() } else if s.status == "prerelease_only" { "prerelease_only".into() } else { "ok".into() };
-            if s.reason.is_empty() {
-                s.reason = format!("本地 {} ，源上 {}", s.local_version, s.latest_version);
-            }
+            s.reason = if s.status == "prerelease_only" {
+                "只有预发布版本".into()
+            } else {
+                format!("本地 {} ，源上 {}", s.local_version, s.latest_version)
+            };
             s
         }
     }
