@@ -123,7 +123,19 @@ pub fn check_source(src: &WebSource) -> WebSource {
     } else if !s.url.trim().is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && manual_version.is_empty() {
         if let Some(name) = head_installer_filename(&s.url) { direct_download = s.url.trim().to_string(); probed_name = name.clone(); manual_version = version_from_filename(&name); }
     }
-    if !probed_name.is_empty() { s.download_filename = probed_name.clone(); }
+    if !probed_name.is_empty() {
+        s.download_filename = probed_name.clone();
+        // 只给了下载链接时，名称/程序名默认取文件名里的产品名（去掉版本号及之后的部分）。
+        let stem = probed_name.rsplit_once('.').map(|(a, _)| a).unwrap_or(probed_name.as_str());
+        let cut = Regex::new(r"(?i)[-_ ]?v?\d+\.\d+").ok().and_then(|re| re.find(stem)).map(|m| m.start()).unwrap_or(stem.len());
+        let derived = stem[..cut].trim_matches(|c: char| c == '-' || c == '_' || c == ' ').to_string();
+        let host = s.url.split('/').nth(2).unwrap_or("").to_string();
+        let generic = s.name.trim().is_empty() || s.name.trim() == host || s.name.starts_with("http") || s.name == "网页更新源";
+        if derived.len() >= 2 && generic {
+            s.name = derived.clone();
+            if s.program.trim().is_empty() { s.program = derived; }
+        }
+    }
     let html = if s.url.trim().is_empty() || (!manual_version.is_empty() && !direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty()) {
         String::new()
     } else {
