@@ -64,6 +64,11 @@ pub struct UndoSnapshot {
     /// 被改的注册表值：ROOT\path|name → 旧值
     pub regs: Vec<(String, String, String)>, // root\path, name, old value
     pub created_dirs: Vec<String>,
+    /// 升级回滚：升级前的版本和仓库里保留的旧安装包文件名。
+    #[serde(default)]
+    pub old_version: String,
+    #[serde(default)]
+    pub rollback_asset: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

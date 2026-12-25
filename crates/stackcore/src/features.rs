@@ -314,14 +314,14 @@ pub fn capture_install_events<F: Fn(&str, u32, &str) + Send>(installer: &str, ca
     std::fs::write(pending_dir.join("pending-meta.json"), serde_json::json!({"installer":path.to_string_lossy(),"started":started}).to_string()).map_err(|e| e.to_string())?;
     progress("running_installer", 20, "安装前快照完成，正在运行安装程序并等待退出");
     let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c } else { std::process::Command::new(&path) };
-    let mut child = cmd.stdin(Stdio::null()).spawn().map_err(|e| format!("无法启动安装程序：{e}"))?;
+    let mut child = match cmd.stdin(Stdio::null()).spawn() { Ok(c) => c, Err(e) => { let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err(format!("无法启动安装程序：{e}")); } };
     let status = loop {
-        if cancel.load(Ordering::SeqCst) { let _ = child.kill(); return Err("录制已取消；安装程序已终止，未写入追踪记录。".into()); }
-        match child.try_wait().map_err(|e| format!("无法读取安装器状态：{e}"))? { Some(st) => break st, None => std::thread::sleep(std::time::Duration::from_millis(250)) }
+        if cancel.load(Ordering::SeqCst) { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err("录制已取消；安装程序已终止，未写入追踪记录。".into()); }
+        match child.try_wait() { Ok(Some(st)) => break st, Ok(None) => std::thread::sleep(std::time::Duration::from_millis(250)), Err(e) => { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err(format!("无法读取安装器状态：{e}")); } }
     };
     progress("snapshot_after", 65, "安装程序已退出，正在拍安装后快照");
     let after = crate::snapshot::capture(7);
-    if cancel.load(Ordering::SeqCst) { return Err("录制已取消，未写入追踪记录。".into()); }
+    if cancel.load(Ordering::SeqCst) { let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err("录制已取消，未写入追踪记录。".into()); }
     progress("diff", 88, "正在比对新增、改写和删除项");
     let events = trace::diff(&before, &after);
     let meta = std::fs::metadata(&path).ok();
@@ -364,7 +364,22 @@ pub fn rollback_operation(history_id: &str) -> Result<Value, String> {
     let mut db = store::load();
     let entry = db.history.iter_mut().find(|h| h.id == history_id).ok_or("找不到这条历史记录")?;
     if entry.rollback_state != "available" { return Err("这条记录当前没有可用的回滚存根".into()); }
-    if entry.action != "cleanup" { return Err("这条记录的回滚需要对应执行器；当前可自动恢复的是残留清理移入隔离区的文件。".into()); }
+    if entry.action == "upgrade" {
+        let undo = entry.undo.clone().ok_or("这条升级记录没有保存旧版本安装包")?;
+        if undo.rollback_asset.is_empty() { return Err("升级前没有保留旧版本安装包，无法自动退回。可使用系统还原点恢复。".into()); }
+        let path = store::repo_path().join(&undo.rollback_asset); if !path.is_file() { return Err(format!("仓库里已找不到旧版本安装包 {}，无法自动退回。", undo.rollback_asset)); }
+        let (signed, sig, detail) = authenticode(&path); if !signed { return Err(format!("旧版本安装包签名未通过（{sig}：{detail}），未执行回滚。")); }
+        let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c } else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c } else { return Err("旧版本资产不是可静默安装的格式。".into()); };
+        let out = cmd.status().map_err(|e| format!("无法启动旧版本安装包：{e}"))?; let code = out.code().unwrap_or(-1); let ok = out.success() || code == 3010 || code == 1641;
+        let mut fresh = store::load(); let now = util::now_unix(); let program_name = fresh.history.iter().find(|h| h.id == history_id).map(|h| h.program.clone()).unwrap_or_default();
+        if let Some(e) = fresh.history.iter_mut().find(|h| h.id == history_id) { e.rollback_state = if ok { "rolled_back".into() } else { "available".into() }; e.detail = format!("{}\n回滚尝试：旧版本 {}，资产 {}，退出码 {code}{}", e.detail, undo.old_version, undo.rollback_asset, if ok { "，已执行旧包安装" } else { "，旧包安装失败" }); }
+        if ok { if let Some(s) = fresh.sources.iter_mut().find(|s| s.program.eq_ignore_ascii_case(&program_name)) { s.local_version = undo.old_version.clone(); s.download_ready = false; s.reason = format!("已回滚到 {}", undo.old_version); } }
+        store::add_history(&mut fresh, store::HistoryEntry { id: format!("h-{now}-upgrade-rollback"), created: now, title: "回滚升级到旧版本".into(), action: "rollback".into(), program: program_name, result: if ok { "ok".into() } else { "warn".into() }, detail: format!("从历史 {} 退回 {}，旧包 {}，退出码 {code}", history_id, undo.old_version, undo.rollback_asset), undo: None, rollback_state: "none".into() });
+        store::save(&fresh)?;
+        return Ok(json!({"ok":ok,"code":code,"message":if ok { format!("已运行旧版本 {} 的安装包，退出码 {code}；需要时请重启", undo.old_version) } else { format!("旧版本安装包返回退出码 {code}，回滚未完成，记录仍可重试") }}));
+    }
+    if entry.action != "cleanup" { return Err("这条记录没有可自动执行的回滚器。".into()); }
     let undo = entry.undo.clone().ok_or("这条记录没有保存原始位置")?;
     let mut restored = Vec::new(); let mut skipped = Vec::new();
     for (from, backup) in undo.moved.iter().rev() {
@@ -417,6 +432,8 @@ pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
         if policy == "block" { return Err(format!("安装包签名未通过（{status}：{detail}），当前无签名策略为拦截，不能升级。")); }
         if policy == "confirm" && !allow_unsigned { return Err(format!("安装包签名未通过（{status}：{detail}），当前策略为升级前确认。确认来源后选择仍要升级。")); }
     }
+    let old_version = src.local_version.clone();
+    let previous_asset = store::index_repo().into_iter().find(|it| !it.version.trim().is_empty() && it.version.trim_start_matches('v').eq_ignore_ascii_case(old_version.trim_start_matches('v')) && (it.program.eq_ignore_ascii_case(&src.program) || it.file == src.asset)).map(|it| it.file).unwrap_or_default();
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
     let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c }
         else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
@@ -428,7 +445,7 @@ pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
     let success = status_out.success() || wait_restart;
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，退出码 {code}{}，签名 {}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, if wait_restart { "（等待重启）" } else { "" }, status, src.asset), undo: None, rollback_state: "none".into() });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，退出码 {code}{}，签名 {}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, if wait_restart { "（等待重启）" } else { "" }, status, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;
     Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
 }
@@ -455,7 +472,7 @@ pub fn cleanup_residuals(program_id: &str, ids: Vec<String>) -> Result<Value, St
     store::add_history(&mut db, store::HistoryEntry {
         id: format!("h-{now}-cleanup"), created: now, title: format!("清理 {} 的残留", p.name), action: "cleanup".into(), program: p.name.clone(),
         result: if skipped.is_empty() { "ok".into() } else { "warn".into() }, detail: format!("移入隔离区 {} 项；跳过 {} 项。{}{}", cleaned.len(), skipped.len(), if skipped.is_empty() { "" } else { "跳过：" }, skipped.join("；")),
-        undo: Some(store::UndoSnapshot { moved, regs: Vec::new(), created_dirs: Vec::new() }), rollback_state: "available".into(),
+        undo: Some(store::UndoSnapshot { moved, regs: Vec::new(), created_dirs: Vec::new(), old_version: String::new(), rollback_asset: String::new() }), rollback_state: "available".into(),
     });
     store::save(&db)?;
     Ok(json!({"ok":true,"cleaned":cleaned,"skipped":skipped}))
