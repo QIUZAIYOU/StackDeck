@@ -535,6 +535,8 @@
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">项目仓库</div><div class="setting-desc">QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="repo">打开仓库</button><button class="btn btn-sm btn-quiet" type="button" data-project-link="issues">问题反馈</button></div></div>
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">发布说明</div><div class="setting-desc">Windows x64 · 正式版 · 每次发布都附带可校验的更新包。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="releases">查看发布记录</button></div></div>
       </section>`);
+    if (col && !$("#startup")) col.insertAdjacentHTML("beforeend", '<section class="settings-card" id="startup"><h3>启动与托盘</h3><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录 Windows 后自动启动 StackDeck</div><div class="setting-desc">写入当前用户的登录启动项，带 --tray 参数启动并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div></div><div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录启动项状态</div><div class="setting-desc" id="startup-copy">正在读取当前用户的启动项…</div></div></div></section>');
+    try { const st = await invoke("startup_enabled"); const sw = $("#startup-switch"); if (sw && st && st.ok) { sw.setAttribute("aria-checked", String(st.enabled)); $("#startup-copy").textContent = st.enabled ? ("已登记：" + st.value) : "当前用户没有 StackDeck 登录启动项。"; sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_startup_enabled", { enabled: next }); if (out.ok) { sw.setAttribute("aria-checked", String(out.enabled)); $("#startup-copy").textContent = out.message || (out.enabled ? "已登记登录启动项" : "已移除登录启动项"); toast(out.message || (out.enabled ? "已开启登录启动" : "已关闭登录启动")); } else toast(out.error || "启动项更新失败", true); } finally { sw.disabled = false; } }; } } catch (e) { const c = $("#startup-copy"); if (c) c.textContent = String(e); }
     $$("[data-project-link]").forEach((b) => { b.onclick = async () => { const res = await invoke("open_project_link", { kind: b.dataset.projectLink }); if (!res || !res.ok) toast("没能打开浏览器", true); }; });
 
     // 更新配置与状态：全部走后端的真实命令，不再从页面样例回填。
@@ -755,7 +757,7 @@
         $$("[data-reinstall]", body).forEach((b) => { b.onclick = async () => {
           const info = await invoke("app_info"); const path = (info.repo_dir || "").replace(/[\\/]+$/, "") + "\\" + b.dataset.reinstall;
           if (!confirm("运行 " + b.dataset.reinstall + " 并捕获安装前后变化？")) return; b.disabled = true; toast("正在录制安装，请在安装器里完成操作…");
-          try { const rr = await invoke("capture_install", { installer: path }); toast(rr && rr.id ? "安装完成，追踪已保存" : ((rr && rr.error) || "未完成"), !(rr && rr.id)); if (rr && rr.id) await paint(); } finally { b.disabled = false; }
+          try { const bar = document.createElement("div"); bar.className = "panel"; bar.style.marginTop = "10px"; body.prepend(bar); const rr = await runTrackedCapture(path, bar, b); toast(rr && rr.id ? "安装完成，追踪已保存" : ((rr && rr.error) || "未完成"), !(rr && rr.id)); if (rr && rr.id) await paint(); } finally { b.disabled = false; }
         }; });
       } catch (e) { body.innerHTML = emptyHtml("仓库读取失败", String(e)); }
     };
@@ -768,6 +770,12 @@
   async function renderInstallers() { await renderRepoPage(false); }
 
 
+  async function runTrackedCapture(path, st, go) {
+    if (go) go.disabled = true; let finished = false;
+    const draw = (s) => { st.innerHTML = '<div style="padding:12px"><div class="small" style="display:flex;justify-content:space-between;margin-bottom:6px"><span>' + esc(s.message || "正在准备捕获") + '</span><span>' + esc(String(s.progress || 0)) + '%</span></div><div style="height:6px;border-radius:3px;background:var(--line,#e5e7eb);overflow:hidden"><div style="height:100%;width:' + Math.max(0, Math.min(100, Number(s.progress) || 0)) + '%;background:var(--signal,#2563eb);transition:width .25s"></div></div><div style="margin-top:10px"><button class="btn btn-sm btn-danger" id="cap-cancel" type="button">取消录制</button></div></div>'; const c = $("[id=cap-cancel]", st); if (c) c.onclick = async () => { c.disabled = true; c.textContent = "正在取消…"; try { await invoke("cancel_capture"); } catch (e) { toast(String(e), true); } }; };
+    const timer = setInterval(async () => { if (finished) return; try { const s = await invoke("capture_status"); if (!finished && s && s.ok) draw(s); } catch (_) {} }, 400);
+    try { draw({ progress: 0, message: "正在准备捕获" }); return await invoke("capture_install", { installer: path }); } finally { finished = true; clearInterval(timer); if (go) go.disabled = false; }
+  }
   async function renderCapture() {
     const root = $(".page-inner");
     root.innerHTML = pageHeader("安装追踪", "捕获安装", "路线 A：先拍程序目录与卸载登记的快照，再运行你选的安装程序，退出后重新拍快照并逐项比对。安装器自建又自删的临时对象看不见，其余真实新增、改写和删除都会写入追踪记录。")
@@ -784,9 +792,8 @@
       const path = $("#cap-path").value.trim(); const st = $("#cap-status"); const go = $("#cap-go");
       if (!path) return toast("先填写安装程序路径", true);
       if (!confirm("将运行所选安装程序。安装前后的全盘约定目录和注册表快照会用于比对，过程可能需要一段时间。继续吗？")) return;
-      go.disabled = true; st.innerHTML = loadingText("正在拍安装前快照，然后会启动安装程序。请在安装界面完成操作；安装器退出后会自动比对。");
-      try { const r = await invoke("capture_install", { installer: path }); if (!r || r.ok === false && r.error) throw new Error(r.error || "捕获失败"); st.innerHTML = emptyHtml("捕获完成", `${r.events.length} 条变化 · 安装包 SHA-256 已记录 · ${r.note || ""}`); toast("追踪记录已保存"); await traces(); }
-      catch (e) { st.innerHTML = emptyHtml("捕获没有完成", String(e)); toast("捕获没有完成", true); } finally { go.disabled = false; }
+      try { const r = await runTrackedCapture(path, st, go); if (!r || r.ok === false && r.error) throw new Error(r.error || "捕获失败"); st.innerHTML = emptyHtml("捕获完成", `${r.events.length} 条变化 · 安装包 SHA-256 已记录 · ${r.note || ""}`); toast("追踪记录已保存"); await traces(); }
+      catch (e) { st.innerHTML = emptyHtml("捕获没有完成", String(e)); toast("捕获没有完成", true); }
     };
     await traces();
   }

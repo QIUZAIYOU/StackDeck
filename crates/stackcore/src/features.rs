@@ -160,6 +160,71 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+/// 带真实阶段进度和取消的捕获。进度只在动作实际发生时推进；取消会终止由本程序启动的安装进程。
+pub fn capture_install_events<F: Fn(&str, u32, &str) + Send>(installer: &str, cancel: &std::sync::atomic::AtomicBool, progress: F) -> Result<Value, String> {
+    use std::sync::atomic::Ordering;
+    let path = PathBuf::from(installer.trim().trim_matches('"'));
+    if !path.is_file() { return Err("找不到安装程序文件。".into()); }
+    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    if !matches!(ext.as_str(), "exe" | "msi" | "msix") { return Err("安装捕获只支持 exe、msi 或 msix 安装包。".into()); }
+    if cancel.load(Ordering::SeqCst) { return Err("录制已取消。".into()); }
+    progress("snapshot_before", 5, "正在拍安装前快照：文件、卸载登记、运行项与服务");
+    let started = util::now_unix();
+    let before = crate::snapshot::capture(7);
+    if cancel.load(Ordering::SeqCst) { return Err("录制已取消，安装程序尚未运行。".into()); }
+    // 给重启后续接留下安装前基准；正常完成时删除。
+    crate::paths::ensure().map_err(|e| e.to_string())?;
+    let pending_dir = crate::paths::data_dir().join("captures");
+    std::fs::create_dir_all(&pending_dir).map_err(|e| e.to_string())?;
+    std::fs::write(pending_dir.join("pending-before.json"), serde_json::to_string(&before).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::write(pending_dir.join("pending-meta.json"), serde_json::json!({"installer":path.to_string_lossy(),"started":started}).to_string()).map_err(|e| e.to_string())?;
+    progress("running_installer", 20, "安装前快照完成，正在运行安装程序并等待退出");
+    let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c } else { std::process::Command::new(&path) };
+    let mut child = cmd.stdin(Stdio::null()).spawn().map_err(|e| format!("无法启动安装程序：{e}"))?;
+    let status = loop {
+        if cancel.load(Ordering::SeqCst) { let _ = child.kill(); return Err("录制已取消；安装程序已终止，未写入追踪记录。".into()); }
+        match child.try_wait().map_err(|e| format!("无法读取安装器状态：{e}"))? { Some(st) => break st, None => std::thread::sleep(std::time::Duration::from_millis(250)) }
+    };
+    progress("snapshot_after", 65, "安装程序已退出，正在拍安装后快照");
+    let after = crate::snapshot::capture(7);
+    if cancel.load(Ordering::SeqCst) { return Err("录制已取消，未写入追踪记录。".into()); }
+    progress("diff", 88, "正在比对新增、改写和删除项");
+    let events = trace::diff(&before, &after);
+    let meta = std::fs::metadata(&path).ok();
+    let (signed, _sig, signer) = authenticode(&path);
+    let now = util::now_unix();
+    let id = format!("tr-{now}");
+    let rec = trace::TraceRecord { id: id.clone(), created: now, duration_ms: now.saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: util::sha256_file(&path).unwrap_or_default(), installer_size: meta.map(|m| m.len()).unwrap_or(0), publisher: if signed { signer } else { String::new() }, version: String::new(), events: events.clone(), net_bytes: trace::net_bytes(&events), note: if status.success() { "安装程序正常退出".into() } else { format!("安装程序退出码：{:?}", status.code()) } };
+    trace::save(&rec)?;
+    let mut db = store::load();
+    db.captures.push(store::CaptureEntry { id: id.clone(), created: now, installer: rec.installer.clone(), program: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), event_count: events.len(), net_bytes: rec.net_bytes, done: true });
+    let ok = status.success();
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-capture"), created: now, title: format!("捕获安装 {}", path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()), action: "capture".into(), program: rec.program().unwrap_or_default(), result: if ok { "ok".into() } else { "warn".into() }, detail: format!("{} 条变化 · {} · {}", events.len(), util::human_size(rec.net_bytes.max(0) as u64), rec.note), undo: None, rollback_state: "none".into() });
+    let _ = store::save(&db);
+    let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json"));
+    let mut val = serde_json::to_value(&rec).unwrap_or(Value::Null); val["ok"] = json!(ok); val["events"] = json!(trace_events_json(&events));
+    progress("done", 100, "追踪记录已保存");
+    Ok(val)
+}
+
+/// 应用异常退出或安装期间重启后，用持久化的安装前快照完成补比对。
+pub fn resume_pending_capture() -> Result<Option<Value>, String> {
+    let pending_dir = crate::paths::data_dir().join("captures");
+    let before_path = pending_dir.join("pending-before.json"); let meta_path = pending_dir.join("pending-meta.json");
+    if !before_path.is_file() || !meta_path.is_file() { return Ok(None); }
+    let before: crate::snapshot::Snapshot = serde_json::from_str(&std::fs::read_to_string(&before_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(&meta_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let installer = meta.get("installer").and_then(Value::as_str).unwrap_or("未知安装包").to_string();
+    let started = meta.get("started").and_then(Value::as_u64).unwrap_or(util::now_unix());
+    let after = crate::snapshot::capture(7); let events = trace::diff(&before, &after); let path = PathBuf::from(&installer); let now = util::now_unix();
+    let rec = trace::TraceRecord { id: format!("tr-{now}"), created: now, duration_ms: now.saturating_sub(started) * 1000, installer: installer.clone(), installer_sha256: if path.is_file() { util::sha256_file(&path).unwrap_or_default() } else { String::new() }, installer_size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), publisher: String::new(), version: String::new(), events: events.clone(), net_bytes: trace::net_bytes(&events), note: "上次录制未正常结束；本次启动已用安装前基准补比对".into() };
+    trace::save(&rec)?; let mut db = store::load(); db.captures.push(store::CaptureEntry { id: rec.id.clone(), created: now, installer, program: path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), event_count: events.len(), net_bytes: rec.net_bytes, done: true });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-capture-resume"), created: now, title: "续接未完成的安装捕获".into(), action: "capture".into(), program: rec.program().unwrap_or_default(), result: "ok".into(), detail: format!("已恢复 {} 条变化 · {}", events.len(), rec.note), undo: None, rollback_state: "none".into() }); store::save(&db)?;
+    let _ = std::fs::remove_file(before_path); let _ = std::fs::remove_file(meta_path);
+    Ok(Some(serde_json::to_value(&rec).unwrap_or(Value::Null)))
+}
+
+
 /// 恢复由残留清理移入隔离区的文件；其他动作必须由各自执行器处理，这里不冒充通用回滚。
 pub fn rollback_operation(history_id: &str) -> Result<Value, String> {
     let mut db = store::load();

@@ -290,13 +290,34 @@ async fn prune_repo(keep: u32) -> Value {
     }
 }
 
+#[derive(Clone)]
+struct CaptureRuntime { active: bool, phase: String, progress: u32, message: String, error: String }
+static CAPTURE_RUNTIME: std::sync::OnceLock<std::sync::Mutex<CaptureRuntime>> = std::sync::OnceLock::new();
+static CAPTURE_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn capture_runtime() -> &'static std::sync::Mutex<CaptureRuntime> { CAPTURE_RUNTIME.get_or_init(|| std::sync::Mutex::new(CaptureRuntime { active: false, phase: "idle".into(), progress: 0, message: String::new(), error: String::new() })) }
+fn capture_state_json() -> Value { let s = capture_runtime().lock().unwrap().clone(); json!({"ok": true, "active": s.active, "phase": s.phase, "progress": s.progress, "message": s.message, "error": s.error}) }
+
 #[tauri::command]
-async fn capture_install(installer: String) -> Value {
-    match tokio::task::spawn_blocking(move || stackcore::features::capture_install(&installer)).await {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => json!({"ok": false, "error": e}),
-        Err(e) => json!({"ok": false, "error": format!("捕获任务失败: {e}")}),
-    }
+fn capture_status() -> Value { capture_state_json() }
+
+#[tauri::command]
+fn cancel_capture() -> Value { CAPTURE_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst); let mut s = capture_runtime().lock().unwrap(); if s.active { s.message = "正在取消并等待当前步骤停止…".into(); } json!({"ok": true}) }
+
+#[tauri::command]
+async fn capture_install(app: tauri::AppHandle, installer: String) -> Value {
+    { let mut s = capture_runtime().lock().unwrap(); if s.active { return json!({"ok": false, "error": "已有一次安装捕获正在运行，请等待完成或先取消。"}); } *s = CaptureRuntime { active: true, phase: "starting".into(), progress: 0, message: "正在准备捕获".into(), error: String::new() }; }
+    CAPTURE_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let handle = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        stackcore::features::capture_install_events(&installer, &CAPTURE_CANCEL, |phase, progress, message| {
+            { let mut s = capture_runtime().lock().unwrap(); s.phase = phase.into(); s.progress = progress; s.message = message.into(); }
+            let _ = handle.emit("capture-progress", json!({"phase": phase, "progress": progress, "message": message}));
+        })
+    }).await;
+    let value = match result { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("捕获任务失败: {e}")}) };
+    { let mut s = capture_runtime().lock().unwrap(); s.active = false; s.phase = if value.get("id").is_some() { "done".into() } else { "failed".into() }; s.error = value.get("error").and_then(Value::as_str).unwrap_or("").to_string(); if value.get("id").is_some() { s.progress = 100; s.message = "追踪记录已保存".into(); } else { s.message = s.error.clone(); } }
+    let _ = app.emit("capture-progress", capture_state_json());
+    value
 }
 
 #[tauri::command]
@@ -352,6 +373,33 @@ fn app_info() -> Value {
         "repo_dir": stackcore::paths::repo_dir().to_string_lossy(),
         "traces": trace::list().len(),
     })
+}
+
+const STARTUP_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+#[tauri::command]
+fn startup_enabled() -> Value {
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let value = stackcore::registry::get_str("HKCU", STARTUP_KEY, "StackDeck");
+    let enabled = value.as_deref().map(|v| v.to_lowercase().contains(&exe.to_lowercase())).unwrap_or(false);
+    json!({"ok": true, "enabled": enabled, "value": value.unwrap_or_default()})
+}
+
+#[tauri::command]
+fn set_startup_enabled(enabled: bool) -> Value {
+    let result = if enabled {
+        let exe = match std::env::current_exe() { Ok(p) => p, Err(e) => return json!({"ok": false, "error": format!("找不到程序路径：{e}")}) };
+        stackcore::registry::set_str("HKCU", STARTUP_KEY, "StackDeck", &format!("\"{}\" --tray", exe.to_string_lossy()))
+    } else {
+        match stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck") {
+            Ok(()) => Ok(()),
+            Err(e) if e.to_lowercase().contains("not") || e.to_lowercase().contains("找不到") => Ok(()),
+            Err(e) => Err(e),
+        }
+    };
+    if let Err(e) = result { return json!({"ok": false, "error": e}); }
+    let mut db = store::load(); db.settings.start_with_windows = enabled;
+    match store::save(&db) { Ok(()) => json!({"ok": true, "enabled": enabled, "message": if enabled { "已加入当前用户的登录启动项，启动后驻留托盘" } else { "已移除登录启动项" }}), Err(e) => json!({"ok": false, "error": e}) }
 }
 
 /// 关于页只允许打开项目自己的公开页面，不接受任意 URL。
@@ -454,13 +502,19 @@ pub fn run() {
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, app_info,
-            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page,
+            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
         ])
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            let resume_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Ok(Some(rec)) = stackcore::features::resume_pending_capture() {
+                    let _ = resume_handle.emit("capture-progress", json!({"phase": "resumed", "progress": 100, "message": "已续接上次未完成的安装捕获", "trace_id": rec.get("id")}));
+                }
+            });
             updater::start_background(app.handle().clone());
             // 数据目录默认在安装目录下的 data，启动时就把它建好
             let _ = stackcore::paths::ensure();
@@ -469,9 +523,9 @@ pub fn run() {
                 eprintln!("tray build failed: {e}");
             }
             // 窗口建好时先不显示，等页面首帧出来再亮，避免白屏闪一下
+            let start_hidden = std::env::args().any(|a| a == "--tray");
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
+                if !start_hidden { let _ = w.show(); let _ = w.set_focus(); }
             }
             Ok(())
         })

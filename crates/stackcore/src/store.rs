@@ -81,6 +81,8 @@ pub struct Settings {
     pub repo_dir: String,
     pub capture_default_on: bool,
     #[serde(default)]
+    pub start_with_windows: bool,
+    #[serde(default)]
     pub update: UpdatePreferences,
 }
 
@@ -115,6 +117,7 @@ impl Default for Settings {
             github_token_set: false,
             repo_dir: crate::paths::repo_dir().to_string_lossy().to_string(),
             capture_default_on: true,
+            start_with_windows: false,
             update: UpdatePreferences::default(),
         }
     }
