@@ -115,6 +115,28 @@ fn add_web_source(name: String, program: String, url: String, version_regex: Str
 }
 
 #[tauri::command]
+fn update_web_source(id: String, name: String, program: String, url: String, version_regex: String, download_regex: String, manual_version: Option<String>, direct_download_url: Option<String>) -> Value {
+    let url = url.trim().to_string();
+    let direct = direct_download_url.unwrap_or_default().trim().to_string();
+    if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
+    if url.is_empty() && direct.is_empty() { return json!({"ok": false, "error": "页面链接和安装包直链至少填写一个"}); }
+    if !direct.is_empty() && !(direct.starts_with("http://") || direct.starts_with("https://")) { return json!({"ok": false, "error": "安装包直链必须以 http:// 或 https:// 开头"}); }
+    let mut db = store::load();
+    let Some(slot) = db.web_sources.iter_mut().find(|s| s.id == id) else { return json!({"ok": false, "error": "找不到要编辑的网页更新源"}); };
+    let name = if name.trim().is_empty() { url.split('/').nth(2).unwrap_or("网页更新源").to_string() } else { name.trim().to_string() };
+    slot.name = name.clone();
+    slot.program = if program.trim().is_empty() { name } else { program.trim().to_string() };
+    slot.url = url; slot.version_regex = version_regex.trim().to_string(); slot.download_regex = download_regex.trim().to_string();
+    slot.manual_version = manual_version.unwrap_or_default().trim().to_string();
+    slot.direct_download_url = direct;
+    // 配置变更后旧的核对结果和下载缓存状态作废，交给下一次核对重新生成。
+    slot.local_version.clear(); slot.latest_version.clear(); slot.download_url.clear(); slot.download_filename.clear();
+    slot.status = "未核对".into(); slot.reason = "配置已修改，等待重新核对".into(); slot.checked_at = 0;
+    slot.download_ready = false; slot.asset.clear(); slot.asset_sha256.clear();
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
 fn remove_web_source(id: String) -> Value {
     let mut db = store::load();
     let before = db.web_sources.len(); db.web_sources.retain(|s| s.id != id);
@@ -747,7 +769,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, remove_web_source, check_web_sources, download_web_update, install_web_update,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
