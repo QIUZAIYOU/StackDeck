@@ -71,20 +71,21 @@ pub fn prefer_arch(name: &str) -> bool {
 }
 
 fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
-    // 优先：架构匹配 + 安装包形态
+    // 优先：架构匹配 + 可静默安装的 exe/msi 形态；zip 只作后备
     let installerish = |n: &str| {
         let l = n.to_lowercase();
         l.ends_with(".exe") || l.ends_with(".msi") || l.ends_with(".zip")
     };
-    let mut best: Option<&Asset> = None;
+    let mut best: Option<(&Asset, u8)> = None;
     for a in assets {
         if !installerish(&a.name) { continue; }
+        let l = a.name.to_lowercase();
         let score = (prefer_arch(&a.name) as u8) * 2
-            + (a.name.to_lowercase().ends_with(".exe") as u8)
-            + (!a.name.to_lowercase().contains("portable") as u8);
-        if best.is_none() || score > 2 { best = Some(a); }
+            + ((l.ends_with(".exe") || l.ends_with(".msi")) as u8)
+            + (!l.contains("portable") as u8);
+        if best.map(|(_, best_score)| score > best_score).unwrap_or(true) { best = Some((a, score)); }
     }
-    best.or_else(|| assets.first())
+    best.map(|(a, _)| a).or_else(|| assets.first())
 }
 
 fn agent() -> ureq::Agent {
@@ -368,6 +369,18 @@ mod tests {
         assert!(scope.contains("public_repo") && scope.contains("Contents"), "{scope}");
         let missing = github_status_error(404, false, "", None, None, now);
         assert!(missing.contains("仓库不存在"), "{missing}");
+    }
+    #[test]
+    fn asset_selection_prefers_x64_installer_over_portable_and_zip() {
+        let mk = |name: &str| Asset { name: name.into(), browser_download_url: String::new(), size: 0 };
+        let assets = vec![
+            mk("App-1.0-win64-portable.zip"),
+            mk("App-1.0-x64-portable.exe"),
+            mk("App-1.0-arm64-setup.exe"),
+            mk("App-1.0-x64-setup.exe"),
+            mk("App-1.0-x64.msi"),
+        ];
+        assert_eq!(pick_asset(&assets).unwrap().name, "App-1.0-x64-setup.exe");
     }
     #[test]
     fn guesses_skip_store_packages_and_non_repo_text() {

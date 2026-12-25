@@ -47,18 +47,60 @@ pub fn restore_point(description: &str) -> Result<String, String> {
     if out.status.success() { Ok("系统已创建还原点".into()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(500).collect::<String>()) }
 }
 
+#[cfg(windows)]
 pub fn authenticode(path: &Path) -> (bool, String, String) {
-    let script = format!("$s=Get-AuthenticodeSignature -LiteralPath {}; [pscustomobject]@{{status=[string]$s.Status; signer=[string]$s.SignerCertificate.Subject; message=[string]$s.StatusMessage}} | ConvertTo-Json -Compress", ps_quote(&path.to_string_lossy()));
-    match ps_json(&script) {
-        Ok(v) => {
-            let status = v.get("status").and_then(Value::as_str).unwrap_or("Unknown").to_string();
-            let signer = v.get("signer").and_then(Value::as_str).unwrap_or("").to_string();
-            let message = v.get("message").and_then(Value::as_str).unwrap_or("").to_string();
-            (status == "Valid", status, if message.is_empty() { signer } else { message })
-        }
-        Err(e) => (false, "Unknown".into(), e),
-    }
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::WinTrust::{
+        WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0,
+        WINTRUST_FILE_INFO, WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE,
+        WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE,
+        WTD_STATEACTION_VERIFY, WTD_UI_NONE,
+    };
+    if !path.is_file() { return (false, "MissingFile".into(), "找不到安装包文件。".into()); }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut file_info = WINTRUST_FILE_INFO {
+        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: wide.as_ptr(),
+        hFile: std::ptr::null_mut(),
+        pgKnownSubject: std::ptr::null_mut(),
+    };
+    let mut data: WINTRUST_DATA = unsafe { std::mem::zeroed() };
+    data.cbStruct = std::mem::size_of::<WINTRUST_DATA>() as u32;
+    data.dwUIChoice = WTD_UI_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.dwUnionChoice = WTD_CHOICE_FILE;
+    data.Anonymous = WINTRUST_DATA_0 { pFile: &mut file_info };
+    data.dwStateAction = WTD_STATEACTION_VERIFY;
+    data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE;
+    data.dwUIContext = 0;
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    let code = unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void) };
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    let _ = unsafe { WinVerifyTrust(std::ptr::null_mut(), &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void) };
+    if code == 0 { return (true, "Valid".into(), "数字签名有效。".into()); }
+    let (status, detail) = trust_error(code);
+    (false, status.into(), detail)
 }
+
+#[cfg(windows)]
+fn trust_error(code: i32) -> (&'static str, String) {
+    let raw = code as u32;
+    let (label, message) = match raw {
+        0x800B0100 => ("NotSigned", "文件没有数字签名。"),
+        0x80096010 => ("HashMismatch", "签名与文件内容不匹配，文件可能被修改。"),
+        0x800B0109 => ("UntrustedRoot", "签名证书链不受信任。"),
+        0x800B010A => ("UntrustedChain", "无法建立签名证书链。"),
+        0x800B0101 => ("Expired", "签名证书已过期。"),
+        0x800B010C => ("Revoked", "签名证书已吊销。"),
+        0x800B0111 => ("Distrusted", "签名证书被系统明确不信任。"),
+        0x800B0004 => ("NotTrusted", "签名主体不受信任。"),
+        _ => return ("UnknownError", format!("Windows 无法验证数字签名（0x{:08X}）。", raw)),
+    };
+    (label, message.into())
+}
+
+#[cfg(not(windows))]
+pub fn authenticode(_path: &Path) -> (bool, String, String) { (false, "Unsupported".into(), "Authenticode 仅支持 Windows。".into()) }
 
 pub fn verify_repo() -> Result<Vec<Value>, String> {
     let items = store::refresh_repo_index();
@@ -493,6 +535,7 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     let path = dest_dir.join(&name);
     let cfg = store::load().settings; let verify = cfg.verify_signature; let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
     let (signed, status, detail) = if verify { authenticode(&path) } else { (false, "Skipped".into(), "设置已关闭下载签名校验".into()) };
+    if verify && !signed { crate::diagnostics::warn("authenticode", &format!("{} 签名校验未通过：{} {}", name, status, detail)); }
     let ready = if verify { signed || policy != "block" } else { true };
     let mut db = store::load();
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = ready; s.reason = if !verify { "安装包已下载；签名校验已关闭，按当前设置可升级".into() } else if signed { "安装包已下载并通过签名校验".into() } else if policy == "block" { format!("安装包已下载，但签名未通过且策略为拦截：{status}") } else if policy == "confirm" { format!("安装包已下载但未签名；升级前需要确认：{status}") } else { format!("安装包已下载；策略允许未签名包升级：{status}") }; }
@@ -575,6 +618,14 @@ mod tests {
         assert_ne!(encrypted, token);
         assert!(!encrypted.windows(token.len()).any(|w| w == token));
         assert_eq!(dpapi_unprotect(&encrypted).expect("dpapi unprotect"), token);
+    }
+
+    #[test]
+    fn trust_errors_map_to_readable_statuses() {
+        assert_eq!(trust_error(0x800B0100u32 as i32).0, "NotSigned");
+        assert_eq!(trust_error(0x80096010u32 as i32).0, "HashMismatch");
+        assert_eq!(trust_error(0x800B0109u32 as i32).0, "UntrustedRoot");
+        assert_eq!(trust_error(0x12345678).0, "UnknownError");
     }
 
     #[test]
