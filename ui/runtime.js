@@ -427,7 +427,7 @@
           <div class="soft-side"><span class="version-chip is-update">${esc(s.local_version || "?")} → ${esc(s.latest_version)}</span><span class="tag tag-muted">未选中</span></div>
           <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
         </article>`;
-      }).join("") || '<p class="small muted" style="padding:16px">还没有可升级的项。去「GitHub 更新源」核对一遍。</p>';
+      }).join("") || '<p class="small muted" style="padding:16px">还没有可升级的项。去「更新源」核对一遍 GitHub 与网页更新源。</p>';
     }
     const n = srcs.length;
     setTopMeta(`上次核对 ${timeText(Date.now() / 1000)} · ${n} 个待升级`);
@@ -1114,19 +1114,21 @@
   async function renderAllPage() {
     const root = $(".page-inner");
     designLoadingShell("正在读取本机程序…", 8);
-    const results = await Promise.all([invoke("list_programs"), invoke("list_github_sources").catch(() => ({ ok: true, items: [] })), invoke("index_repo").catch(() => ({ ok: true, items: [] }))]);
+    const results = await Promise.all([invoke("list_programs"), invoke("list_github_sources").catch(() => ({ ok: true, items: [] })), invoke("index_repo").catch(() => ({ ok: true, items: [] })), invoke("list_web_sources").catch(() => ({ ok: true, items: [] }))]);
     const pr = resultError(results[0], "程序清单读取失败");
-    const progs = pr.items || []; const sources = (results[1] && results[1].items) || []; const repo = (results[2] && results[2].items) || [];
+    const progs = pr.items || []; const sources = (results[1] && results[1].items) || []; const repo = (results[2] && results[2].items) || []; const webs = (results[3] && results[3].items) || [];
     root.innerHTML = PAGE_TEMPLATE;
     const readySources = sources.filter((s) => hasNewer(s));
-    const upd = new Map(readySources.map((s) => [String(s.program).toLowerCase(), s.latest_version]));
+    const webReady = webs.filter(isPendingWebSource).map((w) => ({ program: w.program || w.name || "网页更新源", latest_version: w.latest_version, __web: true }));
+    const readyAll = readySources.concat(webReady);
+    const upd = new Map(readyAll.map((s) => [String(s.program).toLowerCase(), s.latest_version]));
     const untraced = progs.filter((p) => !p.traced).length;
     const repoBytes = repo.reduce((a, it) => a + Number(it.size || 0), 0);
-    setStats(root, [String(progs.length), String(readySources.length), String(untraced), repo.length + "<small>个</small>"], ["来自本机注册表与安装登记", "GitHub 与网页更新源已核对到新版本", "未做安装追踪", "占 " + human(repoBytes) + "，断网也能重装"]);
+    setStats(root, [String(progs.length), String(readyAll.length), String(untraced), repo.length + "<small>个</small>"], ["来自本机注册表与安装登记", "GitHub 源 " + readySources.length + " 个 · 网页源 " + webReady.length + " 个", "未做安装追踪", "占 " + human(repoBytes) + "，断网也能重装"]);
     setTopMeta("共 " + progs.length + " 个程序 · 刚刚读取");
     const nav = $(".n-all .nav-count"); if (nav) nav.textContent = progs.length;
     const acts = $$(".page-heading .heading-actions .btn", root);
-    if (acts[0]) acts[0].onclick = async () => { acts[0].disabled = true; toast("正在核对更新源…"); try { const res = await invoke("check_sources", { token: null }); toast(res && res.ok ? ("核对完成：" + res.checked + " 个") : ((res && res.error) || "核对失败"), !(res && res.ok)); if (res && res.ok) setTimeout(() => location.reload(), 800); } catch (e) { toast("核对失败：" + String(e), true); } finally { acts[0].disabled = false; } };
+    if (acts[0]) acts[0].onclick = async () => { acts[0].disabled = true; toast("正在核对更新源…"); try { const [res, wout] = await Promise.all([invoke("check_sources", { token: null }).catch((e) => ({ ok: false, error: String(e) })), invoke("check_web_sources").catch((e) => ({ ok: false, error: String(e) }))]); const g = res && res.ok ? res.checked : 0, w = wout && wout.ok ? wout.checked : 0; const bothOk = !!(res && res.ok) && !!(wout && wout.ok); toast(bothOk ? ("核对完成：GitHub " + g + " 个，网页源 " + w + " 个") : ((res && res.error) || (wout && wout.error) || "核对失败"), !bothOk); if (g + w > 0) setTimeout(() => location.reload(), 800); } catch (e) { toast("核对失败：" + String(e), true); } finally { acts[0].disabled = false; } };
     if (acts[1]) { acts[1].innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新源</span>'; acts[1].classList.remove("btn-primary"); acts[1].onclick = () => { location.href = "sources.html"; }; }
     let filter = "app", query = "", asc = true;
     const parseDate = (s) => { s = String(s || "").trim(); if (/^\d{8}$/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8); if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) return s.replace(/\//g, "-").slice(0, 10); return ""; };
