@@ -60,13 +60,70 @@ fn auto_download(html: &str, page_url: &str) -> String {
     String::new()
 }
 
+
+fn header_filename(cd: &str) -> String {
+    for part in cd.split(';') {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("filename=").or_else(|| p.strip_prefix("filename*=")) {
+            let val = rest.trim().trim_matches('"');
+            let val = val.rsplit("''").next().unwrap_or(val);
+            return val.rsplit(['/', '\\']).next().unwrap_or(val).to_string();
+        }
+    }
+    String::new()
+}
+
+fn version_from_filename(name: &str) -> String {
+    let base = Regex::new(r"(\d+\.\d+(?:\.\d+){0,3})").ok().and_then(|re| re.captures(name)).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default();
+    if base.is_empty() { return String::new(); }
+    let idx = name.find(&base).unwrap_or(0) + base.len();
+    let rest = &name[idx..];
+    if let Ok(re) = Regex::new(r"[-_](\d{3,}(?:\.\d+){1,3})") {
+        if let Some(m) = re.captures(rest).and_then(|c| c.get(1)) { return format!("{}.{}", base, m.as_str()); }
+    }
+    base
+}
+
+/// HEAD 探测直接下载链接：如果是 exe/msi 或响应头给出 attachment 文件名，则返回真实文件名。
+fn head_installer_filename(url: &str) -> Option<String> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://")) { return None; }
+    let resp = agent().head(u).header("User-Agent", concat!("StackDeck/", env!("CARGO_PKG_VERSION"))).call().ok()?;
+    if !resp.status().is_success() { return None; }
+    let h = resp.headers();
+    let ct = h.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+    let cd = h.get("content-disposition").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let mut name = header_filename(cd);
+    if name.is_empty() { name = u.split(['?', '#']).next().unwrap_or(u).rsplit('/').next().unwrap_or("").to_string(); }
+    let lower = name.to_lowercase();
+    let direct = lower.ends_with(".exe") || lower.ends_with(".msi") || (!cd.is_empty() && (ct.contains("octet-stream") || ct.contains("application/x-ms") || ct.contains("exe")));
+    if direct && (lower.ends_with(".exe") || lower.ends_with(".msi") || name.contains('.')) { Some(name) } else { None }
+}
+
 pub fn check_source(src: &WebSource) -> WebSource {
     let mut s = src.clone();
     s.checked_at = crate::util::now_unix();
     if s.program.trim().is_empty() && !s.name.trim().is_empty() { s.program = s.name.clone(); }
     if let Ok(programs) = crate::inventory::list_programs() { s.local_version = refresh_local(&s, &programs); }
-    let manual_version = s.manual_version.trim().trim_start_matches(['v', 'V']).to_string();
-    let direct_download = s.direct_download_url.trim().to_string();
+    let mut manual_version = s.manual_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let mut direct_download = s.direct_download_url.trim().to_string();
+    let mut probed_name = String::new();
+    // 官网“下载”按钮直接返回安装包（如 /download/windows 返回 exe）时，用 HEAD 读取 Content-Disposition 自动得到文件名与版本。
+    if !direct_download.is_empty() {
+        if let Some(name) = head_installer_filename(&direct_download) {
+            probed_name = name.clone();
+            if manual_version.is_empty() { manual_version = version_from_filename(&name); }
+        }
+    }
+    if direct_download.is_empty() && !s.url.trim().is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && manual_version.is_empty() {
+        if let Some(name) = head_installer_filename(&s.url) {
+            direct_download = s.url.trim().to_string(); probed_name = name.clone();
+            if manual_version.is_empty() { manual_version = version_from_filename(&name); }
+        }
+    } else if !s.url.trim().is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && manual_version.is_empty() {
+        if let Some(name) = head_installer_filename(&s.url) { direct_download = s.url.trim().to_string(); probed_name = name.clone(); manual_version = version_from_filename(&name); }
+    }
+    if !probed_name.is_empty() { s.download_filename = probed_name.clone(); }
     let html = if s.url.trim().is_empty() || (!manual_version.is_empty() && !direct_download.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty()) {
         String::new()
     } else {
@@ -95,7 +152,7 @@ pub fn upsert(db: &mut store::Db, src: WebSource) -> Result<(), String> {
 pub fn download(src: &WebSource) -> Result<serde_json::Value, String> {
     if src.download_url.trim().is_empty() { return Err("这个网页源没有解析到安装包下载链接，请填写下载链接正则".into()); }
     let clean_url = src.download_url.split(['?', '#']).next().unwrap_or(&src.download_url);
-    let mut name = clean_url.rsplit('/').next().unwrap_or("update.bin").to_string();
+    let mut name = if !src.download_filename.trim().is_empty() { src.download_filename.clone() } else { clean_url.rsplit('/').next().unwrap_or("update.bin").to_string() };
     if name.is_empty() || !name.contains('.') { name = "update.bin".into(); }
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || ". _-()".contains(*c)).collect();
     let dir = store::repo_path(); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -117,6 +174,12 @@ mod tests {
         let html = r#"<a href="/files/App-2.1.0-x64.exe">Download</a><p>Version: v2.1.0</p>"#;
         assert_eq!(auto_version(html), "2.1.0");
         assert_eq!(auto_download(html, "https://example.com/download/page.html"), "https://example.com/files/App-2.1.0-x64.exe");
+    }
+    #[test]
+    fn extracts_version_from_download_filename() {
+        assert_eq!(version_from_filename("3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe"), "1.0.0.1224.2112");
+        assert_eq!(version_from_filename("Nomo_0.8.1_x64-setup.exe"), "0.8.1");
+        assert_eq!(header_filename("attachment; filename=\"3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe\""), "3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe");
     }
     #[test]
     fn manual_version_and_direct_link_work_without_page_parse() {
