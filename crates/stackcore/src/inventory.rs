@@ -73,8 +73,26 @@ fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
         }
     }
 
+    out.retain(|p| !is_self_program(p));
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
+}
+
+/// StackDeck 自身不进入软件清单和可更新队列，更新自己走应用内更新器。
+pub fn is_self_program(p: &Program) -> bool {
+    let n = p.name.trim().to_lowercase();
+    n == "stackdeck" || n == "栈台" || n.starts_with("stackdeck ·") || p.id.to_lowercase().contains("stackdeck")
+}
+
+#[cfg(test)]
+mod self_filter_tests {
+    use super::*;
+    #[test]
+    fn stackdeck_is_excluded_from_program_list() {
+        assert!(is_self_program(&Program { name: "StackDeck".into(), ..Default::default() }));
+        assert!(is_self_program(&Program { name: "StackDeck · 栈台".into(), ..Default::default() }));
+        assert!(!is_self_program(&Program { name: "Git".into(), ..Default::default() }));
+    }
 }
 
 fn provenance_of(root: &str, key: &str, _sub: &str, _name: &str) -> Option<Provenance> {

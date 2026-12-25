@@ -77,7 +77,11 @@ async fn list_programs(force: Option<bool>) -> Value {
 
 #[tauri::command]
 fn list_github_sources() -> Value {
-    json!({"ok": true, "items": store::load().sources})
+    // StackDeck 自身不进入更新源列表，避免一键更新把自己当第三方程序静默覆盖或退出。
+    let items: Vec<_> = store::load().sources.into_iter().filter(|s| {
+        !s.repo.eq_ignore_ascii_case("QIUZAIYOU/StackDeck") && !s.program.eq_ignore_ascii_case("StackDeck") && !s.program.to_lowercase().starts_with("stackdeck ")
+    }).collect();
+    json!({"ok": true, "items": items})
 }
 
 #[tauri::command]
