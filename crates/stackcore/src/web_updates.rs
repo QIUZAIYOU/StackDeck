@@ -61,20 +61,54 @@ fn refresh_local(src: &WebSource, programs: &[crate::model::Program]) -> String 
 }
 
 fn auto_version(html: &str) -> String {
+    // 去掉脚本、样式和嵌入的 JSON 数据块，避免把 p2p-xy-sdk.2.1.12.1.min.js 这类资源版本当成软件版本。
+    let mut cleaned = html.to_string();
+    for pat in [r"(?is)<script\b[^>]*>.*?</script>", r"(?is)<style\b[^>]*>.*?</style>", r"(?is)<textarea\b[^>]*>.*?</textarea>"] {
+        if let Ok(re) = Regex::new(pat) { cleaned = re.replace_all(&cleaned, " ").into_owned(); }
+    }
     let patterns = [
         r"(?i)(?:version|版本|ver\.?)\s*[:：]?\s*v?(\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z._-]+)?)",
         r"(?i)\bv?(\d+\.\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z._-]+)?)\b",
     ];
-    for pat in patterns { if let Ok(re) = Regex::new(pat) { if let Some(c) = re.captures(html) { if let Some(m) = c.get(1).or_else(|| c.get(0)) { let v = m.as_str().trim().trim_start_matches(['v', 'V']).to_string(); if !v.is_empty() { return v; } } } } }
+    for pat in patterns {
+        if let Ok(re) = Regex::new(pat) {
+            for c in re.captures_iter(&cleaned) {
+                let Some(m) = c.get(1).or_else(|| c.get(0)) else { continue };
+                let after = &cleaned[m.end()..];
+                let after_l = after.trim_start().to_lowercase();
+                if after_l.starts_with(".js") || after_l.starts_with(".css") || after_l.starts_with(".min.js") || after_l.starts_with(".png") || after_l.starts_with(".svg") { continue; }
+                let before = &cleaned[..m.start()];
+                if before.ends_with('.') || before.ends_with('/') || before.ends_with('-') || before.ends_with('_') { continue; }
+                let v = m.as_str().trim().trim_start_matches(['v', 'V']).to_string();
+                if !v.is_empty() { return v; }
+            }
+        }
+    }
     String::new()
+}
+
+fn auto_download_candidates(html: &str, page_url: &str) -> Vec<String> {
+    let pats = [r#"(?i)href\s*=\s*["']([^"']+\.(?:exe|msi)(?:\?[^"']*)?)["']"#, r#"(?i)href\s*=\s*["']([^"']*(?:download|setup|installer)[^"']*)["']"#];
+    let mut out: Vec<String> = Vec::new();
+    for pat in pats {
+        if let Ok(re) = Regex::new(pat) {
+            for c in re.captures_iter(html) {
+                if let Some(m) = c.get(1) {
+                    let u = resolve(page_url, m.as_str());
+                    let ul = u.to_lowercase();
+                    if u.starts_with("http") && !u.contains("#/") && !ul.contains("javascript:") && !out.contains(&u) { out.push(u); }
+                }
+            }
+        }
+    }
+    // 优先 exe/msi 直链，其次带 latest 的稳定下载入口（如 /download/pc/latest）。
+    out.sort_by_key(|u| { let l = u.to_lowercase(); if l.contains(".exe") || l.contains(".msi") { 0 } else if l.contains("latest") { 1 } else { 2 } });
+    out
 }
 
 fn auto_download(html: &str, page_url: &str) -> String {
-    let pats = [r#"(?i)href\s*=\s*["']([^"']+\.(?:exe|msi)(?:\?[^"']*)?)["']"#, r#"(?i)href\s*=\s*["']([^"']*(?:download|setup|installer)[^"']*)["']"#];
-    for pat in pats { if let Ok(re) = Regex::new(pat) { for c in re.captures_iter(html) { if let Some(m) = c.get(1) { let u = resolve(page_url, m.as_str()); if u.starts_with("http") { return u; } } } } }
-    String::new()
+    auto_download_candidates(html, page_url).into_iter().next().unwrap_or_default()
 }
-
 
 fn header_filename(cd: &str) -> String {
     for part in cd.split(';') {
@@ -166,6 +200,16 @@ pub fn check_source(src: &WebSource) -> WebSource {
     } else {
         match fetch(&s.url) { Ok(h) => h, Err(e) => { if !manual_version.is_empty() && !direct_download.is_empty() { String::new() } else { s.status = "error".into(); s.reason = e; return s; } } }
     };
+    // 页面文本里没有可信版本号时（例如网易云音乐是 JS SPA），探测页面里的下载入口：跟随重定向读取最终安装包文件名和版本。
+    let mut probed_candidate_url = String::new();
+    if direct_download.is_empty() && manual_version.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && !html.is_empty() {
+        for u in auto_download_candidates(&html, &s.url) {
+            if let Some(name) = head_installer_filename(&u) {
+                let v = version_from_filename(&name);
+                if !v.is_empty() { manual_version = v; probed_candidate_url = u; s.download_filename = name; break; }
+            }
+        }
+    }
     let latest = if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
         match Regex::new(&s.version_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("版本正则无效：{e}"); return s; } }
     } else { auto_version(&html) };
@@ -173,7 +217,7 @@ pub fn check_source(src: &WebSource) -> WebSource {
     s.latest_version = latest;
     let download = if !direct_download.is_empty() { direct_download } else if !s.download_regex.trim().is_empty() {
         match Regex::new(&s.download_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| resolve(&s.url, m.as_str())).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("下载链接正则无效：{e}"); return s; } }
-    } else { auto_download(&html, &s.url) };
+    } else if !probed_candidate_url.is_empty() { probed_candidate_url } else { auto_download(&html, &s.url) };
     s.download_url = download;
     if s.download_url.is_empty() { s.status = "error".into(); s.reason = "未解析到下载链接：可填写固定版本号 + 安装包直链，或下载链接正则".into(); return s; }
     s.status = "ok".into();
@@ -302,6 +346,13 @@ mod tests {
         let url = "https://issuepcdn.baidupcs.com/issue/netdisk/yunguanjia/x64/BaiduNetdisk_8.11.7.101_x64.exe";
         assert_eq!(url_installer_name(url).as_deref(), Some("BaiduNetdisk_8.11.7.101_x64.exe"));
         assert_eq!(version_from_filename("BaiduNetdisk_8.11.7.101_x64.exe"), "8.11.7.101");
+    }
+    #[test]
+    fn ignores_script_versions_and_prefers_latest_download_entry() {
+        let html = r#"<script>var sdk='/static/js/p2p-xy-sdk.2.1.12.1.min.js';</script><a href="https://music.163.com/download">下载</a><a href="https://music.163.com/download/pc/latest">PC版下载</a>"#;
+        assert_eq!(auto_version(html), "");
+        let c = auto_download_candidates(html, "https://music.163.com/#/download");
+        assert_eq!(c.first().map(String::as_str), Some("https://music.163.com/download/pc/latest"));
     }
     #[test]
     fn manual_version_and_direct_link_work_without_page_parse() {
