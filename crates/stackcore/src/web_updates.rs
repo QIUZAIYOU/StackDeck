@@ -228,19 +228,38 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     let after = crate::snapshot::capture(7);
     let events = crate::trace::diff(&before, &after);
     let allowed: String = src.latest_version.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
-    let version = if allowed.is_empty() { src.latest_version.clone() } else { allowed };
+    let parsed_version = if allowed.is_empty() { src.latest_version.clone() } else { allowed };
+    // 安装后回读本机真实登记：优先按追踪事件命中的安装目录匹配，其次按程序名匹配，拿到安装后的程序名和版本。
+    let programs_after = if success { crate::inventory::list_programs().unwrap_or_default() } else { Vec::new() };
+    let target = base_program_name(if src.program.trim().is_empty() { &src.name } else { &src.program });
+    let target_norm: String = target.chars().filter(|c| c.is_alphanumeric()).collect();
+    let matched = programs_after.iter().find(|p| {
+        let loc = crate::util::norm_path(&p.install_location).to_lowercase();
+        !loc.is_empty() && events.iter().any(|e| match e { crate::trace::Event::CreateFile { path, .. } => crate::util::norm_path(path).to_lowercase().starts_with(&loc), _ => false })
+    }).or_else(|| programs_after.iter().find(|p| {
+        let n: String = p.name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        !target_norm.is_empty() && !n.is_empty() && (n == target_norm || n.contains(&target_norm) || target_norm.contains(&n))
+    }));
+    let actual_program = matched.map(|p| p.name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| if src.program.trim().is_empty() { src.name.clone() } else { src.program.clone() });
+    let actual_version = matched.map(|p| p.version.trim().trim_start_matches(['v', 'V']).to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| parsed_version.clone());
+    let matched_name = matched.map(|p| p.name.clone()).unwrap_or_default();
     let note = if wait_restart { "网页源安装包正常退出，等待重启".to_string() } else if success { "网页源安装包正常退出".to_string() } else { format!("网页源安装包退出码 {code}") };
-    let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: crate::util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: String::new(), version: version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: note.clone() };
+    let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: crate::util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: String::new(), version: actual_version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: note.clone() };
     let _ = crate::trace::save(&rec);
     let mut db = store::load();
     let now = crate::util::now_unix();
-    db.captures.push(store::CaptureEntry { id: trace_id.clone(), created: started, installer: rec.installer.clone(), program: src.program.clone(), event_count: events.len(), net_bytes: rec.net_bytes, done: success });
+    db.captures.push(store::CaptureEntry { id: trace_id.clone(), created: started, installer: rec.installer.clone(), program: actual_program.clone(), event_count: events.len(), net_bytes: rec.net_bytes, done: success });
     if let Some(slot) = db.web_sources.iter_mut().find(|s| s.id == id) {
         slot.download_ready = false;
-        if success { slot.local_version = version.clone(); slot.status = "ok".into(); slot.reason = format!("已追踪安装 {} · 记录 {} 条变化 · 退出码 {code}", version, events.len()); }
+        if success {
+            slot.program = actual_program.clone();
+            slot.local_version = actual_version.clone();
+            slot.status = "ok".into();
+            slot.reason = if matched_name.is_empty() { format!("已追踪安装 · 本地版本 {}（未找到匹配的安装登记）· 记录 {} 条变化 · 退出码 {code}", actual_version, events.len()) } else { format!("已追踪安装 · 本地程序 {} {} · 记录 {} 条变化 · 退出码 {code}", actual_program, actual_version, events.len()) };
+        }
         else { slot.reason = format!("安装程序返回退出码 {code}，追踪记录已保存 {}", events.len()); }
     }
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade-web"), created: now, title: format!("升级 {} 到 {}", if src.program.trim().is_empty() { &src.name } else { &src.program }, version), action: "upgrade".into(), program: if src.program.trim().is_empty() { src.name.clone() } else { src.program.clone() }, result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("网页源更新，旧版 {}，新版 {}，安装包 {}，SHA-256 {}，退出码 {code}；已自动记录追踪 {} 条变化（{}）", src.local_version, version, src.asset, sha, events.len(), note), undo: None, rollback_state: "none".into() });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade-web"), created: now, title: format!("升级 {} 到 {}", actual_program, actual_version), action: "upgrade".into(), program: actual_program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("网页源更新，旧版 {}，新版 {}，安装包 {}，SHA-256 {}，退出码 {code}；已自动记录追踪 {} 条变化（{}）", src.local_version, actual_version, src.asset, sha, events.len(), note), undo: None, rollback_state: "none".into() });
     store::save(&db)?;
     Ok(serde_json::json!({"ok":success,"code":code,"restart":wait_restart,"trace_id":trace_id,"events":events.len(),"message":if wait_restart { "安装完成，需要重启" } else if success { "追踪安装完成，已记录安装前后变化" } else { "安装程序返回非零退出码" }}))
 }

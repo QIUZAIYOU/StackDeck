@@ -235,21 +235,31 @@
     set(".n-installers .nav-count", (state.repo || []).length);
     set(".n-uninstall .nav-count", (state.programs || []).length);
   }
+  let sdGithubSourceCount = 0, sdWebSourceCount = 0;
+  function syncSourceCounts() {
+    const total = sdGithubSourceCount + sdWebSourceCount;
+    $$(".n-sources .nav-count").forEach((e) => { e.textContent = String(total); });
+    const gh = $("#source-tabs [data-src-count='github']"); if (gh) gh.textContent = String(sdGithubSourceCount);
+    const web = $("#source-tabs [data-src-count='web']"); if (web) web.textContent = String(sdWebSourceCount);
+  }
   async function refreshNavCounts() {
-    const set = (sel, n) => { const e = $(sel); if (e) e.textContent = n; };
+    const set = (sel, n, all) => { (all ? $$(sel) : [$(sel)]).forEach((e) => { if (e) e.textContent = n; }); };
     const results = await Promise.all([
       invoke("list_programs").catch(() => null),
       invoke("list_github_sources").catch(() => null),
       invoke("index_repo").catch(() => null),
+      invoke("list_web_sources").catch(() => null),
     ]);
     const progs = (results[0] && results[0].ok && results[0].items) || [];
     const srcs = (results[1] && results[1].ok && results[1].items) || [];
     const repo = (results[2] && results[2].ok && results[2].items) || [];
+    const webs = (results[3] && results[3].ok && results[3].items) || [];
+    sdGithubSourceCount = srcs.length; sdWebSourceCount = webs.length;
     set(".n-all .nav-count", progs.length);
     set(".n-uninstall .nav-count", progs.length);
     set(".n-migrate .nav-count", progs.filter((p) => String(p.install_location || "").trim()).length);
     set(".n-updates .nav-count", srcs.filter(hasNewer).length);
-    set(".n-sources .nav-count", srcs.length);
+    syncSourceCounts();
     set(".n-install .nav-count", repo.length);
     set(".n-installers .nav-count", repo.length);
   }
@@ -552,7 +562,7 @@
     const newer = srcs.filter(hasNewer).length;
     const attention = srcs.filter((s) => s.status !== "ok").length;
     const latest = Math.max(0, ...srcs.map((s) => Number(s.checked_at) || 0));
-    const navCount = $(".n-sources .nav-count"); if (navCount) navCount.textContent = n;
+    sdGithubSourceCount = n; syncSourceCounts();
     setTopMeta(`${n} 个源 · ${latest ? "上次核对 " + timeText(latest) : "尚未核对"}`);
     const labels = $$(".stats .stat-label");
     if (labels[0]) labels[0].lastChild.textContent = "已绑定源";
@@ -631,6 +641,7 @@
       if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
       const items = r.items || [];
       lastItems = items;
+      sdWebSourceCount = items.length; syncSourceCounts();
       if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
       list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '</div>').join("");
       $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
