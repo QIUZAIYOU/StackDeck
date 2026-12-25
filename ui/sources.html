@@ -58,7 +58,7 @@
   <div class="workspace">
     <header class="topbar" data-tone="normal">
   <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">更新源</span></div>
-  <div class="topmeta">58 个源 · 41 个已核对 · 下次 18:06</div>
+  <div class="topmeta">11 个源 · 8 个已核对 · 后台自动检查开启</div>
   <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
   <div class="winctl">
     <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
@@ -81,169 +81,206 @@
           </div>
         </header>
 
-        <div class="inline" id="source-tabs" role="tablist" aria-label="更新源类型" style="margin-top:14px"><button class="chip is-on" type="button" role="tab" data-src-tab="github" aria-selected="true">GitHub</button><button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页</button></div>
+        <div class="inline" id="source-tabs" role="tablist" aria-label="更新源类型" style="margin-top:14px">
+          <button class="chip is-on" type="button" role="tab" data-src-tab="github" aria-selected="true">GitHub</button>
+          <button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页</button>
+        </div>
 
-        <div class="stats">
-          <div class="stat">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>已绑定源</div>
-            <div class="stat-value">58</div>
-            <div class="stat-foot">由手动添加或安装时登记</div>
+        <div id="design-github-view">
+          <div class="stats">
+            <div class="stat">
+              <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>已绑定源</div>
+              <div class="stat-value">11</div>
+              <div class="stat-foot">由手动添加、猜仓库确认或安装时登记</div>
+            </div>
+            <div class="stat is-signal">
+              <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg>有新版本</div>
+              <div class="stat-value">3</div>
+              <div class="stat-foot">安装包已下载到本地仓库</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>需要处理</div>
+              <div class="stat-value">1</div>
+              <div class="stat-foot">源不可达，或需要填写凭据</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg>最近核对</div>
+              <div class="stat-value">19:58</div>
+              <div class="stat-foot">本机记录的最近核对时间</div>
+            </div>
           </div>
-          <div class="stat is-signal">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg>有新版本</div>
-            <div class="stat-value">9</div>
-            <div class="stat-foot">安装包已下载到本地仓库</div>
+
+          <div class="toolbar">
+            <div class="search">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+              <input type="search" placeholder="搜仓库名、程序名或发布者" aria-label="搜索更新源">
+              <kbd>Ctrl K</kbd>
+            </div>
+            <div class="chips">
+              <button class="chip is-on" type="button">全部<span class="count">11</span></button>
+              <button class="chip" type="button">稳定版<span class="count">9</span></button>
+              <button class="chip" type="button">预发布<span class="count">1</span></button>
+              <button class="chip" type="button">需处理<span class="count">1</span></button>
+              <button class="chip" type="button">已暂停<span class="count">0</span></button>
+            </div>
           </div>
-          <div class="stat">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>需要处理</div>
-            <div class="stat-value">3</div>
-            <div class="stat-foot">资产匹配不到，或只有预发布</div>
+
+          <div class="gh-grid">
+            <article class="gh-card">
+              <div class="gh-top">
+                <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+                <div style="flex:1;min-width:0">
+                  <div class="gh-repo" title="microsoft/PowerToys">microsoft/PowerToys</div>
+                  <div class="gh-sub">本地 PowerToys 0.92.1</div>
+                </div>
+                <span class="status-chip"><span class="live-dot"></span>正常</span>
+              </div>
+              <div class="gh-body">
+                <span class="mono">0.92.1 → 0.95.0</span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+              </div>
+              <div class="small muted" style="overflow-wrap:anywhere">本地 0.92.1，源上 0.95.0</div>
+            </article>
+
+            <article class="gh-card">
+              <div class="gh-top">
+                <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+                <div style="flex:1;min-width:0">
+                  <div class="gh-repo" title="Nomo-MD/Nomo">Nomo-MD/Nomo</div>
+                  <div class="gh-sub">本地 Nomo 0.8.1</div>
+                </div>
+                <span class="status-chip"><span class="live-dot"></span>已是最新</span>
+              </div>
+              <div class="gh-body">
+                <span class="mono">0.8.1 → 0.8.1</span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+              </div>
+              <div class="small muted" style="overflow-wrap:anywhere">已是最新：本地 0.8.1，源上 0.8.1</div>
+            </article>
+
+            <article class="gh-card">
+              <div class="gh-top">
+                <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
+                <div style="flex:1;min-width:0">
+                  <div class="gh-repo" title="SomeCorp/DeployTool">SomeCorp/DeployTool</div>
+                  <div class="gh-sub">本地 DeployTool 3.4.0</div>
+                </div>
+                <span class="status-chip"><span class="live-dot is-red"></span>源不可达</span>
+              </div>
+              <div class="gh-body">
+                <span class="mono">本地 3.4.0</span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+              </div>
+              <div class="small muted" style="overflow-wrap:anywhere">仓库返回 404，可能已改名或转为私有</div>
+            </article>
           </div>
-          <div class="stat">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg>最近核对</div>
-            <div class="stat-value">14:06</div>
-            <div class="stat-foot">本机记录的最近核对时间</div>
+
+          <div class="callout mt-3">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+            <div><strong>GitHub 源怎么用：</strong>点右上角「猜仓库」只会扫描一次，结果直接弹出，确认后写入更新源；平时由后台按核对间隔检查，也可以手动「全部核对」。</div>
           </div>
         </div>
 
-        <div class="toolbar">
-          <div class="search">
-            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
-            <input type="search" placeholder="搜仓库名、程序名或发布者" aria-label="搜索更新源">
-            <kbd>Ctrl K</kbd>
-          </div>
-          <div class="chips">
-            <button class="chip is-on" type="button">全部<span class="count">58</span></button>
-            <button class="chip" type="button">稳定版<span class="count">51</span></button>
-            <button class="chip" type="button">预发布<span class="count">7</span></button>
-            <button class="chip" type="button">需处理<span class="count">3</span></button>
-            <button class="chip" type="button">已暂停<span class="count">2</span></button>
-          </div>
-        </div>
-
-        <div class="gh-grid">
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">microsoft/PowerToys</div>
-                <div class="gh-sub">本地 PowerToys 0.92.1 · 匹配方式：安装目录名</div>
+        <div id="design-web-view" data-design-preview="web-view" style="display:none">
+          <section class="panel" style="margin-top:14px" aria-label="网页更新源">
+            <div class="panel-head"><h2>网页更新源</h2><span class="small muted">适用于没有 GitHub 仓库的官网/下载页</span></div>
+            <div class="panel-body" style="padding:12px 14px">
+              <div class="inline" style="flex-wrap:wrap;margin-bottom:8px">
+                <input id="web-name" class="input" style="width:150px" placeholder="名称，如 Everything" aria-label="名称">
+                <input id="web-program" class="input" style="width:170px" placeholder="本机程序名（可空）" aria-label="本机程序名">
+                <input id="web-url" class="input code-field" style="flex:1;min-width:240px" placeholder="官网或下载页 URL（https://...）" aria-label="官网或下载页 URL">
               </div>
-              <span class="status-chip"><span class="live-dot"></span>正常</span>
-            </div>
-            <div class="gh-body">
-              <span class="mono">0.92.1 → 0.95.0</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">microsoft/vscode</div>
-                <div class="gh-sub">本地 Visual Studio Code 1.104.0 · 匹配方式：发布者</div>
+              <div class="inline" style="flex-wrap:wrap;margin-bottom:8px">
+                <input id="web-ver-re" class="input code-field" style="flex:1;min-width:220px" placeholder="版本正则（可选，捕获组 1 为版本号）" aria-label="版本正则">
+                <input id="web-dl-re" class="input code-field" style="flex:1;min-width:220px" placeholder="下载链接正则（可选，抓取 .exe/.msi 链接）" aria-label="下载链接正则">
+                <button id="web-add" class="btn btn-sm btn-signal" type="button">添加网页源</button>
+                <button id="web-check" class="btn btn-sm" type="button">核对全部</button>
               </div>
-              <span class="status-chip"><span class="live-dot"></span>正常</span>
-            </div>
-            <div class="gh-body">
-              <span class="mono">1.104.0 → 1.105.1</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">Rem0o/FanControl.Releases</div>
-                <div class="gh-sub">本地 FanControl v213 · 只有预发布 v216</div>
+              <div class="inline" style="flex-wrap:wrap;margin-bottom:8px">
+                <input id="web-manual-ver" class="input code-field" style="flex:1;min-width:220px" placeholder="固定版本号（可选，如 1.0.0；用于点击后才显示文件名的页面）" aria-label="固定版本号">
+                <input id="web-direct-dl" class="input code-field" style="flex:1;min-width:260px" placeholder="安装包直链（可选，点击下载后复制 .exe 的最终 URL）" aria-label="安装包直链">
               </div>
-              <span class="status-chip"><span class="live-dot is-amber"></span>需要确认</span>
-            </div>
-            <div class="gh-body">
-              <span class="mono">v213 → v216</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>只有预发布 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">ShareX/ShareX</div>
-                <div class="gh-sub">本地 ShareX 17.1 · 匹配方式：程序文件名</div>
+              <div class="callout" style="margin:6px 0 10px;align-items:flex-start">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+                <div class="small"><strong>填写教程：</strong>① 链接本身就会直接下载安装包（例如 <code>https://cn.3dhome.life/download/windows</code>）：只填页面 URL，固定版本号、安装包直链和正则都留空。核对时会用 HEAD 读取响应头 Content-Disposition 里的真实文件名，自动得到版本号（如 3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe → 1.0.0.1224.2112）和文件名；以后官网发新版，保持同一个页面 URL 即可自动识别，不用改直链和版本号。② 普通静态下载页：只填页面 URL，留空正则会自动找版本号和 exe/msi 链接；自动找不到时填版本/下载链接正则，捕获组 1 为结果。③ 真正点击后才生成链接且无法直接下载的 JS 页面：才需要从浏览器 F12 → Network 复制最终 .exe 请求 URL 填到「安装包直链」、版本号填「固定版本号」；只填直链时也会自动尝试从响应头文件名提取版本。④ 本机程序名与安装登记同名时自动读取本地版本。</div>
               </div>
-              <span class="status-chip"><span class="live-dot"></span>正常</span>
-            </div>
-            <div class="gh-body">
-              <span class="mono">17.1 → 17.2</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">clash-verge-rev/clash-verge-rev</div>
-                <div class="gh-sub">本地 Clash Verge 2.2.3 · 匹配方式：程序文件名</div>
+              <div id="web-list">
+                <div class="gh-card" style="margin-top:8px">
+                  <div class="gh-top">
+                    <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                    <div style="flex:1;min-width:0">
+                      <div class="gh-repo">3D-Future-Home</div>
+                      <div class="gh-sub mono" style="overflow-wrap:anywhere">https://cn.3dhome.life/download/windows</div>
+                    </div>
+                    <span class="status-chip">有更新</span>
+                  </div>
+                  <div class="gh-body">
+                    <span class="mono">本地 1.0.0 → 1.0.0.1224.2112</span>
+                    <span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">下载安装包</button><a class="btn btn-sm" href="https://cn.3dhome.life/download/windows" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                  </div>
+                  <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">本地 1.0.0，源上 1.0.0.1224.2112 · 自动读取文件名 3D-Future-Home-1.0.0-Windows-x64-1224.2112.exe</div>
+                </div>
+                <div class="gh-card" style="margin-top:8px">
+                  <div class="gh-top">
+                    <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                    <div style="flex:1;min-width:0">
+                      <div class="gh-repo">Everything</div>
+                      <div class="gh-sub mono" style="overflow-wrap:anywhere">https://www.voidtools.com/downloads/</div>
+                    </div>
+                    <span class="status-chip">已是最新</span>
+                  </div>
+                  <div class="gh-body">
+                    <span class="mono">本地 1.4.1 → 1.4.1</span>
+                    <span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">下载安装包</button><a class="btn btn-sm" href="https://www.voidtools.com/downloads/" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                  </div>
+                  <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">已是最新：本地 1.4.1，源上 1.4.1</div>
+                </div>
+                <div class="gh-card" style="margin-top:8px">
+                  <div class="gh-top">
+                    <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                    <div style="flex:1;min-width:0">
+                      <div class="gh-repo">动态下载页示例</div>
+                      <div class="gh-sub mono" style="overflow-wrap:anywhere">https://example.com/download</div>
+                    </div>
+                    <span class="status-chip"><span class="live-dot is-red"></span>核对失败</span>
+                  </div>
+                  <div class="gh-body">
+                    <span class="mono">本地 ? → ?</span>
+                    <span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button" disabled>下载安装包</button><a class="btn btn-sm" href="https://example.com/download" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                  </div>
+                  <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">未解析到下载链接：可填写固定版本号 + 安装包直链，或下载链接正则</div>
+                </div>
               </div>
-              <span class="status-chip"><span class="live-dot"></span>正常</span>
             </div>
-            <div class="gh-body">
-              <span class="mono">2.2.3 → 2.3.0</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>签名有效 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-          <article class="gh-card">
-            <div class="gh-top">
-              <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-              <div style="flex:1;min-width:0">
-                <div class="gh-repo">SomeCorp/DeployTool</div>
-                <div class="gh-sub">本地 DeployTool 3.4.0 · API 返回 404</div>
-              </div>
-              <span class="status-chip"><span class="live-dot is-red"></span>源不可达</span>
-            </div>
-            <div class="gh-body">
-              <span class="mono">3.4.0 → ?</span>
-              <span class="gh-flag"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>仓库可能已私有 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
-            </div>
-          </article>
-
-        </div>
-
-        <section class="panel" id="design-web-preview" data-design-preview="web-sources" style="margin-top:14px" aria-label="网页更新源设计">
-          <div class="panel-head"><h2>网页更新源</h2><span class="small muted">网页 Tab：适用于没有 GitHub 仓库的官网/下载页</span></div>
-          <div class="panel-body" style="padding:12px 14px">
-            <div class="inline" style="flex-wrap:wrap;margin-bottom:8px">
-              <input class="input" style="width:150px" placeholder="名称，如 Everything" aria-label="名称">
-              <input class="input" style="width:170px" placeholder="本机程序名（可空）" aria-label="本机程序名">
-              <input class="input code-field" style="flex:1;min-width:240px" placeholder="官网或下载页 URL（https://...）" aria-label="官网或下载页 URL">
-            </div>
-            <div class="inline" style="flex-wrap:wrap;margin-bottom:8px">
-              <input class="input code-field" style="flex:1;min-width:220px" placeholder="版本正则（可选，捕获组 1 为版本号）" aria-label="版本正则">
-              <input class="input code-field" style="flex:1;min-width:220px" placeholder="下载链接正则（可选，抓取 .exe/.msi 链接）" aria-label="下载链接正则">
-              <button class="btn btn-sm btn-signal" type="button">添加网页源</button><button class="btn btn-sm" type="button">核对全部</button>
-            </div>
-            <div class="gh-card" style="margin-top:8px">
-              <div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">Everything 下载页</div><div class="gh-sub mono">https://www.voidtools.com/downloads/</div></div><span class="status-chip">有更新</span></div>
-              <div class="gh-body"><span class="mono">本地 1.4.1 → 1.5.0</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">下载安装包</button><a class="btn btn-sm" href="https://www.voidtools.com/downloads/" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" type="button">移除</button></span></div>
-              <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">本地 1.4.1 ，源上 1.5.0</div>
-            </div>
-          </div>
-        </section>
-
-        <div class="callout mt-3">
-          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
-          <div><strong>资产怎么挑：</strong>先看文件名里的架构标记，再比安装包类型，最后按发布者签名挑。挑不出来就挂到「需要确认」，不会自己乱选一个。</div>
+          </section>
         </div>
       </div>
     </div>
   </div>
 </div>
+<script>
+(function () {
+  if (window.__TAURI__) return;
+  var tabs = document.getElementById("source-tabs");
+  var gh = document.getElementById("design-github-view");
+  var web = document.getElementById("design-web-view");
+  if (!tabs || !gh || !web) return;
+  function setTab(mode) {
+    Array.prototype.forEach.call(tabs.querySelectorAll("[data-src-tab]"), function (b) {
+      var on = b.getAttribute("data-src-tab") === mode;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    gh.style.display = mode === "github" ? "" : "none";
+    web.style.display = mode === "web" ? "" : "none";
+  }
+  tabs.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-src-tab]");
+    if (b) setTab(b.getAttribute("data-src-tab"));
+  });
+  setTab("github");
+})();
+</script>
   <script src="i18n-en.js"></script>
   <script src="runtime.js"></script>
 </body>
