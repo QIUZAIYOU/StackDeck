@@ -257,7 +257,8 @@ fn scan_residuals(program_id: String) -> Value {
 }
 
 #[tauri::command]
-fn run_uninstall(program_id: String, silent: bool) -> Value {
+async fn run_uninstall(program_id: String, silent: bool) -> Value {
+    match tokio::task::spawn_blocking(move || {
     let Ok(list) = inventory::list_programs() else { return json!({"ok": false, "error": "枚举失败"}); };
     let Some(p) = list.iter().find(|x| x.id == program_id) else { return json!({"ok": false, "error": "找不到程序"}); };
     let current = store::load().settings;
@@ -280,6 +281,7 @@ fn run_uninstall(program_id: String, silent: bool) -> Value {
     });
     let _ = store::save(&db);
     json!({"ok": true, "code": code, "output": out, "killed": killed, "scan_residual": current.scan_residual_after_uninstall, "restore_point": restore_note})
+    }).await { Ok(v) => v, Err(e) => json!({"ok": false, "error": format!("卸载任务失败：{e}")}) }
 }
 
 #[tauri::command]

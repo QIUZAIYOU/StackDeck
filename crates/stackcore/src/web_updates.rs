@@ -200,6 +200,9 @@ fn pick_installer_from_json(v: &serde_json::Value) -> Option<(String, String)> {
         if path.contains("download") { score += 10; }
         if path.contains("origin") { score -= 20; }
         if path.contains("package") || path.contains("backup") || path.contains("parallel") || path.contains("preinstall") { score -= 50; }
+        if path.contains("genflow") || path.contains("kuku") || path.contains("tv") || path.contains("android") || path.contains("iphone") || path.contains("ipad") || path.contains("linux") || path.contains("harmony") { score -= 300; }
+        if l.contains("kuku") || l.contains("genflow") { score -= 300; }
+        if path.contains("guanjia") { score += 500; }
         if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) { best = Some((score, s.clone())); }
     }
     let url = best?.1;
@@ -242,7 +245,6 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
             }
         }
     }
-    if let Some(found) = best_exe { return Some(found); }
     // 页面脚本里的桌面安装清单 JSON（例如即梦的 desktop-release.json）。
     let mut json_urls: Vec<String> = Vec::new();
     if let Ok(re) = Regex::new(r#"https?://[^"'\s<>\\]+\.json(?:\?[^"'\s<>\\]*)?"#) {
@@ -267,21 +269,26 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
         }
     }
     let mut paths: Vec<String> = Vec::new();
-    if let Ok(re) = Regex::new(r#"["'\x60](/api/[A-Za-z0-9_\-/]+)["'\x60]"#) {
+    if let Ok(re) = Regex::new(r#"["'\x60](/[A-Za-z0-9_\-/]{3,80})["'\x60]"#) {
         for t in &texts {
             for c in re.captures_iter(t) {
                 let p = c[1].to_string(); let pl = p.to_lowercase();
-                let relevant = ["download", "version", "config", "client", "upgrade", "package", "installer", "app"].iter().any(|k| pl.contains(k));
-                if relevant && p.len() <= 90 && !paths.contains(&p) { paths.push(p); }
+                let relevant = ["download", "version", "config", "client", "upgrade", "package", "installer", "app", "cmsdata"].iter().any(|k| pl.contains(k));
+                if relevant && !pl.contains('.') && p.len() <= 90 && !paths.contains(&p) { paths.push(p); }
             }
         }
     }
     for p in ["/api/client_version", "/api/config", "/api/version", "/api/download", "/api/client/config", "/api/app/version"] {
         if !paths.iter().any(|x| x == p) { paths.push(p.to_string()); }
     }
-    paths.truncate(14);
-    for p in paths {
-        if let Ok(body) = fetch_text_with_referer(&format!("{}{}", origin, p), page_url) {
+    paths.truncate(18);
+    let mut api_urls: Vec<String> = Vec::new();
+    for p in &paths {
+        if p.contains("cmsdata") { api_urls.push(format!("{}{}?do=client&adCode=1", origin, p)); }
+        api_urls.push(format!("{}{}", origin, p));
+    }
+    for u in api_urls {
+        if let Ok(body) = fetch_text_with_referer(&u, page_url) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
                 if let Some((dl, ver)) = pick_installer_from_json(&v) {
                     let url = dl.trim().to_string();
@@ -292,6 +299,8 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
             }
         }
     }
+    // 最后退回脚本里写死的安装包 URL（仅当没有任何可用配置 API / 清单时）。
+    if let Some(found) = best_exe { return Some(found); }
     None
 }
 

@@ -1445,7 +1445,8 @@
     const withUn = progs.filter((p) => (p.uninstall_string || "").trim() || p.provenance === "store").length;
     const traced = progs.filter((p) => p.traced).length;
     setStats(root, [String(withUn), String(traced), String(progs.length - traced), "—"], ["走 MSI / Windows Installer / 厂商 setup", "安装前后快照，残留判定最准", "只能靠规则推测残留，默认不勾选", "隔离区可从历史恢复"]);
-    let filter = "all", query = "", activeId = null, residualItems = [];
+    const hashId = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+    let filter = "all", query = "", activeId = progs.some((p) => p.id === hashId) ? hashId : null, residualItems = [];
     const chipsEl = $(".toolbar .chips", root); const list = $(".library .soft-list", root); const detail = $(".library .detail", root); const ltb = $(".library .list-toolbar", root);
     const paintChips = () => { if (!chipsEl) return; const defs = [["all", "全部", progs.length], ["uninstall", "有卸载器", withUn], ["traced", "已追踪", traced], ["untraced", "未追踪", progs.length - traced]]; chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-un-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join(""); };
     const showDetail = async (p) => {
