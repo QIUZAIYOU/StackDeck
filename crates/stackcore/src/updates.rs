@@ -40,16 +40,53 @@ pub fn normalize_sha256(digest: &str) -> String {
 pub const API: &str = "https://api.github.com";
 const USER_AGENT: &str = concat!("StackDeck/", env!("CARGO_PKG_VERSION"));
 
-/// 比较两个版本号：返回 Ordering。容忍 v 前缀、日期版本、后缀
+/// 比较两个版本号：返回 Ordering。容忍 v 前缀、日期版本、后缀；比较全部数字段而不是只看前四段。
 pub fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
     let pa = parse_ver(a);
     let pb = parse_ver(b);
-    for i in 0..4 {
+    let n = pa.len().max(pb.len());
+    for i in 0..n {
         let x = pa.get(i).copied().unwrap_or(0);
         let y = pb.get(i).copied().unwrap_or(0);
         if x != y { return x.cmp(&y); }
     }
     std::cmp::Ordering::Equal
+}
+
+/// 程序名去掉「版本」和版本号片段后的稳定基础名，用于把更新源匹配到当前安装的程序。
+fn base_program_name(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    let head = lower.split("版本").next().unwrap_or("").trim().to_string();
+    head.split_whitespace()
+        .filter(|tok| !tok.chars().any(|c| c.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// 在已安装程序清单里找更新源对应的程序，并返回它当前真实的登记版本。
+/// 先按稳定基础名匹配（忽略程序名里自带的旧版本号），匹配不到再用仓库名片段匹配安装目录或卸载命令。
+pub fn installed_version_for(src: &GithubSource, programs: &[Program]) -> Option<String> {
+    let target = base_program_name(&src.program);
+    let repo_token = src.repo.rsplit('/').next().unwrap_or("").to_lowercase();
+    let clean_token: String = repo_token.chars().filter(|c| c.is_alphanumeric()).collect();
+    for p in programs {
+        let pb = base_program_name(&p.name);
+        let mut hit = !target.is_empty() && pb == target;
+        if !hit && !target.is_empty() && target.contains(' ') && pb == target.replace(' ', " ") { hit = true; }
+        if !hit && clean_token.len() >= 3 {
+            let loc = p.install_location.to_lowercase();
+            let un = p.uninstall_string.to_lowercase();
+            let has_part = |text: &str| text.split(|c: char| !c.is_alphanumeric()).any(|part| part == repo_token || part == clean_token);
+            hit = pb == clean_token || has_part(&loc) || has_part(&un);
+        }
+        if hit && !p.version.trim().is_empty() { return Some(p.version.trim().to_string()); }
+    }
+    None
 }
 
 fn parse_ver(s: &str) -> Vec<u64> {
@@ -205,6 +242,10 @@ pub fn fetch_releases(repo: &str, token: Option<&str>) -> std::result::Result<Ve
 pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
     let mut s = src.clone();
     s.checked_at = util::now_unix();
+    // 每次核对前从当前安装登记刷新本地版本，避免用户在 StackDeck 之外升级/卸载后仍按旧版本判断。
+    if let Ok(programs) = crate::inventory::list_programs() {
+        s.local_version = installed_version_for(&s, &programs).unwrap_or_default();
+    }
     match fetch_releases(&src.repo, token) {
         Err(e) => {
             crate::diagnostics::warn("github", &format!("核对 {} 失败：{}", src.repo, e));
@@ -500,4 +541,24 @@ mod tests {
         assert_eq!(normalize_sha256("sha256:not-a-hash"), "");
         assert_eq!(normalize_sha256(""), "");
     }
+
+    #[test]
+    fn version_comparison_handles_more_segments_and_build_metadata() {
+        assert!(is_newer("1.0.0.0.1", "1.0.0.0.2"));
+        assert!(!is_newer("0.9.7+2026122018", "0.9.7"));
+        assert!(!is_newer("2.56.1.2", "2.56.1.windows.2"));
+        assert!(!is_newer("V291", "291"));
+        assert!(is_newer("0.9.7", "0.9.10"));
+    }
+
+    #[test]
+    fn installed_version_matching_ignores_version_suffix_in_program_name() {
+        let mk = |name: &str, version: &str, loc: &str| Program { name: name.into(), version: version.into(), install_location: loc.into(), ..Default::default() };
+        let src = GithubSource { id: "x".into(), repo: "concord-net/FlClash".into(), program: "FlClash 版本 0.9.4+2026111907".into(), local_version: "0.9.4+2026111907".into(), latest_version: "0.9.7".into(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: String::new(), checked_at: 0, download_ready: false };
+        let programs = vec![mk("FlClash 版本 0.9.7+2026122018", "0.9.7+2026122018", "C:/Program Files/FlClash"), mk("GitHub Desktop", "3.0.0", "C:/GitHub")];
+        assert_eq!(installed_version_for(&src, &programs).as_deref(), Some("0.9.7+2026122018"));
+        let git = GithubSource { program: "Git".into(), repo: "git-for-windows/git".into(), ..src.clone() };
+        assert_eq!(installed_version_for(&git, &programs), None);
+    }
+
 }

@@ -440,10 +440,11 @@
     paused: ["已暂停", "is-red"], error: ["核对失败", "is-red"],
   };
   function hasNewer(s) {
+    if (typeof s.update_available === "boolean") return s.update_available;
     if (!s.latest_version || !s.local_version) return false;
     if (s.status !== "ok") return false;
-    const a = String(s.local_version).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
-    const b = String(s.latest_version).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const parse = (v) => { let t = String(v).trim().replace(/^[vV]/, ""); let digits = ""; for (const c of t) { if (/[0-9.]/.test(c)) digits += c; else break; } return digits.split(".").filter(Boolean).map((n) => parseInt(n, 10) || 0); };
+    const a = parse(s.local_version), b = parse(s.latest_version);
     for (let i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] || 0) !== (b[i] || 0)) return (b[i] || 0) > (a[i] || 0); }
     return false;
   }

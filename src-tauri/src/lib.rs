@@ -77,9 +77,26 @@ async fn list_programs(force: Option<bool>) -> Value {
 
 #[tauri::command]
 fn list_github_sources() -> Value {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    if !programs.is_empty() {
+        let mut changed = false;
+        for s in db.sources.iter_mut() {
+            if s.repo.eq_ignore_ascii_case("QIUZAIYOU/StackDeck") || s.program.eq_ignore_ascii_case("StackDeck") { continue; }
+            // 以当前安装登记为准刷新本地版本；找不到对应程序时清空本地版本，避免已卸载/外部升级后继续显示可更新。
+            let v = updates::installed_version_for(s, &programs).unwrap_or_default();
+            if s.local_version != v { s.local_version = v; changed = true; }
+        }
+        if changed { let _ = store::save(&db); }
+    }
     // StackDeck 自身不进入更新源列表，避免一键更新把自己当第三方程序静默覆盖或退出。
-    let items: Vec<_> = store::load().sources.into_iter().filter(|s| {
+    let items: Vec<Value> = db.sources.into_iter().filter(|s| {
         !s.repo.eq_ignore_ascii_case("QIUZAIYOU/StackDeck") && !s.program.eq_ignore_ascii_case("StackDeck") && !s.program.to_lowercase().starts_with("stackdeck ")
+    }).map(|s| {
+        let available = s.status == "ok" && !s.local_version.trim().is_empty() && !s.latest_version.trim().is_empty() && updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater;
+        let mut v = serde_json::to_value(&s).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() { o.insert("update_available".into(), json!(available)); }
+        v
     }).collect();
     json!({"ok": true, "items": items})
 }
