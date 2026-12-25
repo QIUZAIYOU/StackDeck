@@ -138,12 +138,13 @@
                 <button id="web-check" class="btn btn-sm" type="button">核对全部</button>
                 <button id="web-cancel-edit" class="btn btn-sm btn-quiet" type="button" style="display:none">取消编辑</button>
               </div>
-              <div class="small muted" style="margin-bottom:8px">只需提供一个下载链接或官网下载页；版本号、安装包文件名和下载地址由程序自动分析。<button class="link-btn" id="web-toggle-advanced" type="button" style="margin-left:6px">高级设置（可选）</button></div>
+              <div class="small muted" style="margin-bottom:8px">只需提供一个下载链接或官网下载页；版本号、安装包文件名和下载地址由程序自动分析。下载页不带版本号时，可在高级设置填写更新日志/Release Notes 作为「版本来源页」。<button class="link-btn" id="web-toggle-advanced" type="button" style="margin-left:6px">高级设置（可选）</button></div>
               <div id="web-advanced" style="display:none;border-top:1px solid var(--line);padding-top:8px;margin-bottom:8px">
                 <div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-name" class="input" style="width:180px" placeholder="名称（自动识别，可空）"><input id="web-program" class="input" style="width:200px" placeholder="本机程序名（自动匹配，可空）"></div>
                 <div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-ver-re" class="input code-field" style="flex:1;min-width:220px" placeholder="版本正则（仅自动识别失败时）"><input id="web-dl-re" class="input code-field" style="flex:1;min-width:220px" placeholder="下载链接正则（仅自动识别失败时）"></div>
-                <div class="inline" style="flex-wrap:wrap;margin-bottom:4px"><input id="web-manual-ver" class="input code-field" style="flex:1;min-width:220px" placeholder="固定版本号（仅点击后才生成链接的页面）"><input id="web-direct-dl" class="input code-field" style="flex:1;min-width:260px" placeholder="备用安装包直链（可选）"></div>
-                <div class="small muted">高级项留空即可。只有自动识别失败或页面必须点击后才生成链接时，才需要手动填写。</div>
+                <div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-version-source" class="input code-field" style="flex:1;min-width:300px" placeholder="版本来源页（可选：更新日志 / Release Notes URL，适合下载页不带版本号的软件）"><input id="web-version-source-re" class="input code-field" style="width:280px" placeholder="版本号正则（仅解析失败时，捕获组 1 为版本）"></div>
+                <div class="inline" style="flex-wrap:wrap;margin-bottom:4px"><input id="web-manual-ver" class="input code-field" style="flex:1;min-width:220px" placeholder="固定版本号（不推荐，优先用版本来源页）"><input id="web-direct-dl" class="input code-field" style="flex:1;min-width:260px" placeholder="备用安装包直链（可选）"></div>
+                <div class="small muted">高级项留空即可。下载页没有版本号（如只给稳定安装包或版本在更新日志里）时，填「版本来源页」即可自动获取最新版本；下载链接仍从下载页/直链获取。</div>
               </div>
               <div id="web-list">
                 <div class="gh-card" style="margin-top:8px">

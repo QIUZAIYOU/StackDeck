@@ -39,6 +39,10 @@ pub struct WebSource {
     /// URL 本身是带版本号的固定直链（不会自动发现未来新版本）
     #[serde(default)] pub fixed_link: bool,
     #[serde(default)] pub url: String,
+    /// 可选：独立版本来源页（更新日志/Release Notes），用于“下载页只有稳定安装包、版本号在 changelog”的软件
+    #[serde(default)] pub version_source_url: String,
+    /// 可选：版本来源页专用版本号正则（捕获组 1 为版本号）
+    #[serde(default)] pub version_source_regex: String,
     #[serde(default)] pub version_regex: String,
     #[serde(default)] pub download_regex: String,
     #[serde(default)] pub manual_version: String,

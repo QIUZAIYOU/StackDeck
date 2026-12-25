@@ -228,7 +228,7 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
     let origin = origin_of(page_url); if origin.is_empty() { return None; }
     let mut texts: Vec<String> = vec![html.to_string()];
     if let Ok(re) = Regex::new(r#"(?is)<script[^>]+src=(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#) {
-        for c in re.captures_iter(html).take(14) {
+        for c in re.captures_iter(html).take(30) {
             let Some(m) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) else { continue };
             let u = resolve(page_url, m.as_str().trim());
             if u.starts_with("http") { if let Ok(js) = fetch_text_with_referer(&u, page_url) { texts.push(js); } }
@@ -312,6 +312,72 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
     None
 }
 
+/// 解析独立版本来源页（更新日志 / Release Notes）里的最新版本号。
+fn version_from_version_source(html: &str, custom_regex: &str) -> String {
+    if !custom_regex.trim().is_empty() {
+        if let Ok(re) = Regex::new(custom_regex.trim()) {
+            if let Some(c) = re.captures(html) {
+                let v = c.get(1).or_else(|| c.get(0)).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default();
+                if !v.is_empty() { return v; }
+            }
+        }
+        return String::new();
+    }
+    let mut cleaned = html.to_string();
+    for pat in [r"(?is)<script\b[^>]*>.*?</script>", r"(?is)<style\b[^>]*>.*?</style>", r"(?is)<textarea\b[^>]*>.*?</textarea>"] {
+        if let Ok(re) = Regex::new(pat) { cleaned = re.replace_all(&cleaned, " ").into_owned(); }
+    }
+    // 0) 优先取更新日志标题里的版本（通常按时间倒序排列，第一条就是最新版；避免把正文里的 Chromium/Node 版本当软件版本）
+    if let Ok(hre) = Regex::new(r"(?is)<h[1-4][^>]*>(.*?)</h[1-4]>") {
+        if let Ok(vre) = Regex::new(r"\bv?(\d+\.\d+(?:\.\d+){0,3})\b") {
+            for hc in hre.captures_iter(&cleaned) {
+                let inner = Regex::new(r"(?is)<[^>]+>").ok().map(|t| t.replace_all(&hc[1], " ").into_owned()).unwrap_or_else(|| hc[1].to_string());
+                if let Some(vm) = vre.captures(&inner) {
+                    let v = vm[1].trim().trim_start_matches(['v', 'V']);
+                    if !v.is_empty() { return v.to_string(); }
+                }
+            }
+        }
+    }
+    let mut best = String::new();
+    let mut consider = |v: &str, best: &mut String| {
+        let v = v.trim().trim_start_matches(['v', 'V']);
+        if v.is_empty() { return; }
+        if best.is_empty() || crate::updates::compare_version(v, best) == std::cmp::Ordering::Greater { *best = v.to_string(); }
+    };
+    // 1) 可见文本里的 vX.Y.Z / VX.Y.Z（更新日志常见标题写法），取最高版本
+    if let Ok(re) = Regex::new(r"(?i)\bv(\d+\.\d+(?:\.\d+){0,3})\b") {
+        for c in re.captures_iter(&cleaned) { if let Some(m) = c.get(1) { consider(m.as_str(), &mut best); } }
+    }
+    // 2) 可见文本里的 "版本 1.2.3" / "Version 1.2.3" / "version: 1.2.3"
+    if best.is_empty() {
+        if let Ok(re) = Regex::new(r#"(?i)(?:版本|version)["']?\s*[:：]?\s*["']?\s*v?(\d+\.\d+(?:\.\d+){0,3})"#) {
+            for c in re.captures_iter(&cleaned) { if let Some(m) = c.get(1) { consider(m.as_str(), &mut best); } }
+        }
+    }
+    // 3) 可见文本里的普通版本号（跳过标签属性/静态资源文件名/长数字串）
+    if best.is_empty() {
+        if let Ok(re) = Regex::new(r"\bv?(\d+\.\d+(?:\.\d+){0,3})\b") {
+            for c in re.captures_iter(&cleaned) {
+                let Some(m) = c.get(1) else { continue };
+                let before = &cleaned[..m.start()];
+                if before.rfind('<') > before.rfind('>') { continue; }
+                if before.ends_with('.') || before.ends_with('/') || before.ends_with('-') || before.ends_with('_') { continue; }
+                let al = cleaned[m.end()..].trim_start().to_lowercase();
+                if [".js", ".css", ".png", ".jpg", ".svg", ".webp", ".woff", ".woff2", ".ico", ".dmg", ".exe", ".zip"].iter().any(|e| al.starts_with(e)) { continue; }
+                consider(m.as_str(), &mut best);
+            }
+        }
+    }
+    // 4) Next.js/SPA 把更新日志放在 script 内嵌 JSON 里：只认 "version":"x" / 版本 / vX.Y.Z 这类明确标记
+    if best.is_empty() {
+        if let Ok(re) = Regex::new(r#"(?i)(?:"version"\s*:\s*"|版本\s*[:：]?\s*|version\s*[:：]?\s*|\bv)(\d+\.\d+(?:\.\d+){0,3})"#) {
+            for c in re.captures_iter(html) { if let Some(m) = c.get(1) { consider(m.as_str(), &mut best); } }
+        }
+    }
+    best
+}
+
 pub fn check_source(src: &WebSource) -> WebSource {
     let mut s = src.clone();
     s.checked_at = crate::util::now_unix();
@@ -373,13 +439,21 @@ pub fn check_source(src: &WebSource) -> WebSource {
             }
         }
     }
-    if probed_candidate_url.is_empty() && direct_download.is_empty() && manual_version.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && !html.is_empty() && (auto_version(&html).is_empty() || auto_download_candidates(&html, &s.url).is_empty()) {
+    if probed_candidate_url.is_empty() && direct_download.is_empty() && manual_version.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && !html.is_empty() {
         if let Some((url, name, ver)) = discover_spa_download(&html, &s.url) { probed_candidate_url = url; s.download_filename = name; manual_version = ver; }
     }
-    let latest = if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
+    let mut version_page_version = String::new();
+    let mut version_page_error = String::new();
+    if !s.version_source_url.trim().is_empty() {
+        match fetch(&s.version_source_url) {
+            Ok(vh) => { version_page_version = version_from_version_source(&vh, &s.version_source_regex); if version_page_version.is_empty() { version_page_error = "版本来源页未解析到版本号，请填写版本号正则（捕获组 1 为版本号）".into(); } }
+            Err(e) => { version_page_error = format!("版本来源页抓取失败：{e}"); }
+        }
+    }
+    let latest = if !version_page_version.is_empty() { version_page_version } else if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
         match Regex::new(&s.version_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("版本正则无效：{e}"); return s; } }
     } else { auto_version(&html) };
-    if latest.is_empty() { if !probed_candidate_url.is_empty() { s.download_url = probed_candidate_url.clone(); s.status = "error".into(); s.reason = format!("已找到下载直链 {}，但无法自动得到版本号：请填固定版本号，或绑定本机程序后用本地版本判断", s.download_url); } else { s.status = "error".into(); s.reason = "未在网页中匹配到版本号，请填写固定版本号或版本正则（捕获组 1 为版本号）".into(); } return s; }
+    if latest.is_empty() { s.status = "error".into(); if !probed_candidate_url.is_empty() { s.download_url = probed_candidate_url.clone(); } if !version_page_error.is_empty() { s.reason = version_page_error.clone(); } else if !s.download_url.is_empty() { s.reason = format!("已找到下载直链 {}，但无法自动得到版本号：可填写版本来源页（更新日志/Release Notes），或在高级设置填版本号正则", s.download_url); } else { s.reason = "未在网页中匹配到版本号，请填写版本号正则（捕获组 1 为版本号）或版本来源页".into(); } return s; }
     s.latest_version = latest;
     let download = if !direct_download.is_empty() { direct_download } else if !s.download_regex.trim().is_empty() {
         match Regex::new(&s.download_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| resolve(&s.url, m.as_str())).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("下载链接正则无效：{e}"); return s; } }
@@ -531,6 +605,13 @@ mod tests {
     #[test]
     fn ignores_tag_attribute_numbers_but_finds_visible_version() {
         assert_eq!(auto_version("<svg width=\"120.407\" height=\"24\" viewBox=\"0 0 120.407 24\">x</svg><p>版本 3.1.46</p>"), "3.1.46");
+    }
+    #[test]
+    fn version_source_prefers_changelog_heading_and_supports_custom_regex() {
+        assert_eq!(version_from_version_source("<h2>ego(lite) 0.6.6.28 灰度中</h2><p>Node 从 v26.13.0 升级至 v26.15.0</p>", ""), "0.6.6.28");
+        assert_eq!(version_from_version_source("<p>版本号：v1.2.3</p>", ""), "1.2.3");
+        assert_eq!(version_from_version_source("版本发布：9.8.7", "发布：([0-9.]+)"), "9.8.7");
+        assert_eq!(version_from_version_source("<h2>Release 2.0.0</h2>", "<h2>Release ([0-9.]+)</h2>"), "2.0.0");
     }
     #[test]
     fn picks_windows_installer_from_config_json() {

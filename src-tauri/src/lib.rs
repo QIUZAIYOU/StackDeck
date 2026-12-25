@@ -107,15 +107,17 @@ fn list_web_sources() -> Value {
 }
 
 #[tauri::command]
-fn add_web_source(name: String, program: String, url: String, version_regex: String, download_regex: String, local_version: String, manual_version: Option<String>, direct_download_url: Option<String>) -> Value {
+fn add_web_source(name: String, program: String, url: String, version_regex: String, download_regex: String, local_version: String, manual_version: Option<String>, direct_download_url: Option<String>, version_source_url: Option<String>, version_source_regex: Option<String>) -> Value {
     let url = url.trim().to_string();
     let direct = direct_download_url.unwrap_or_default().trim().to_string();
     if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
     if url.is_empty() && direct.is_empty() { return json!({"ok": false, "error": "页面链接和安装包直链至少填写一个"}); }
     if !direct.is_empty() && !(direct.starts_with("http://") || direct.starts_with("https://")) { return json!({"ok": false, "error": "安装包直链必须以 http:// 或 https:// 开头"}); }
+    let vsrc = version_source_url.unwrap_or_default().trim().to_string();
+    if !vsrc.is_empty() && !(vsrc.starts_with("http://") || vsrc.starts_with("https://")) { return json!({"ok": false, "error": "版本来源页必须以 http:// 或 https:// 开头"}); }
     let name = if name.trim().is_empty() { url.split('/').nth(2).unwrap_or("网页更新源").to_string() } else { name.trim().to_string() };
     let id = format!("web-{}", util::slug(&format!("{}-{}", name, url)));
-    let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), manual_version: manual_version.unwrap_or_default().trim().to_string(), direct_download_url: direct, ..Default::default() };
+    let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), manual_version: manual_version.unwrap_or_default().trim().to_string(), direct_download_url: direct, version_source_url: vsrc, version_source_regex: version_source_regex.unwrap_or_default().trim().to_string(), ..Default::default() };
     let mut db = store::load();
     match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
 }
@@ -141,7 +143,7 @@ fn bind_web_source_program(id: String, program_id: Option<String>) -> Value {
 }
 
 #[tauri::command]
-fn update_web_source(id: String, name: String, program: String, url: String, version_regex: String, download_regex: String, manual_version: Option<String>, direct_download_url: Option<String>) -> Value {
+fn update_web_source(id: String, name: String, program: String, url: String, version_regex: String, download_regex: String, manual_version: Option<String>, direct_download_url: Option<String>, version_source_url: Option<String>, version_source_regex: Option<String>) -> Value {
     let url = url.trim().to_string();
     let direct = direct_download_url.unwrap_or_default().trim().to_string();
     if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
@@ -155,6 +157,9 @@ fn update_web_source(id: String, name: String, program: String, url: String, ver
     slot.url = url; slot.version_regex = version_regex.trim().to_string(); slot.download_regex = download_regex.trim().to_string();
     slot.manual_version = manual_version.unwrap_or_default().trim().to_string();
     slot.direct_download_url = direct;
+    slot.version_source_url = version_source_url.unwrap_or_default().trim().to_string();
+    slot.version_source_regex = version_source_regex.unwrap_or_default().trim().to_string();
+    if !slot.version_source_url.is_empty() && !(slot.version_source_url.starts_with("http://") || slot.version_source_url.starts_with("https://")) { return json!({"ok": false, "error": "版本来源页必须以 http:// 或 https:// 开头"}); }
     // 配置变更后旧的核对结果和下载缓存状态作废，交给下一次核对重新生成。
     slot.local_version.clear(); slot.latest_version.clear(); slot.download_url.clear(); slot.download_filename.clear();
     slot.status = "未核对".into(); slot.reason = "配置已修改，等待重新核对".into(); slot.checked_at = 0;
