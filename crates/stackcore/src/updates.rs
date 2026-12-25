@@ -135,15 +135,17 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                 return s;
             }
             let stable = releases.iter().find(|r| !r.prerelease);
-            let chosen = match (stable, releases.first()) {
-                (Some(st), _) => st.clone(),
-                (None, Some(p)) => {
-                    s.status = "prerelease_only".into();
-                    s.reason = "只有预发布版本".into();
-                    p.clone()
+            let allow_pre = crate::store::load().settings.prerelease_policy == "allow";
+            let chosen = if allow_pre {
+                match releases.first() { Some(r) => r.clone(), None => return s }
+            } else {
+                match (stable, releases.first()) {
+                    (Some(st), _) => st.clone(),
+                    (None, Some(p)) => { s.status = "prerelease_only".into(); s.reason = "只有预发布版本".into(); p.clone() }
+                    _ => return s,
                 }
-                _ => return s,
             };
+            if chosen.prerelease { s.status = "prerelease_only".into(); }
             s.latest_version = chosen.tag_name.trim_start_matches('v').to_string();
             s.release_date = chosen.published_at.chars().take(10).collect();
             s.prerelease = chosen.prerelease;

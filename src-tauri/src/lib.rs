@@ -121,8 +121,10 @@ fn scan_residuals(program_id: String) -> Value {
 fn run_uninstall(program_id: String, silent: bool) -> Value {
     let Ok(list) = inventory::list_programs() else { return json!({"ok": false, "error": "枚举失败"}); };
     let Some(p) = list.iter().find(|x| x.id == program_id) else { return json!({"ok": false, "error": "找不到程序"}); };
+    let current = store::load().settings;
     // 先结束占用该目录的进程，否则卸载程序会因文件被占用而失败
     let killed = uninstall::kill_processes_using(&p.install_location);
+    let restore_note = if current.restore_point_before_reg { match stackcore::features::restore_point(&format!("StackDeck 卸载 {} 前备份", p.name)) { Ok(m) => m, Err(e) => format!("还原点未创建：{e}") } } else { "设置未要求卸载前创建还原点".into() };
     let (code, out) = uninstall::run_official(p, silent);
     let mut db = store::load();
     store::add_history(&mut db, store::HistoryEntry {
@@ -132,12 +134,12 @@ fn run_uninstall(program_id: String, silent: bool) -> Value {
         action: "uninstall".into(),
         program: p.name.clone(),
         result: if code == Some(0) { "ok".into() } else { "warn".into() },
-        detail: out.chars().take(400).collect(),
+        detail: format!("{} · 还原点：{}", out.chars().take(360).collect::<String>(), restore_note),
         undo: None,
         rollback_state: "none".into(),
     });
     let _ = store::save(&db);
-    json!({"ok": true, "code": code, "output": out, "killed": killed})
+    json!({"ok": true, "code": code, "output": out, "killed": killed, "scan_residual": current.scan_residual_after_uninstall, "restore_point": restore_note})
 }
 
 #[tauri::command]
@@ -379,6 +381,21 @@ fn save_settings(s: Value) -> Value {
 }
 
 #[tauri::command]
+fn set_general_setting(key: String, value: Value) -> Value {
+    let mut db = store::load();
+    let as_bool = |v: &Value| v.as_bool();
+    match key.as_str() {
+        "scan_residual_after_uninstall" => match as_bool(&value) { Some(v) => db.settings.scan_residual_after_uninstall = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
+        "restore_point_before_reg" => match as_bool(&value) { Some(v) => db.settings.restore_point_before_reg = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
+        "prerelease_policy" => match value.as_str() { Some(v @ ("allow" | "show" | "hide")) => db.settings.prerelease_policy = v.into(), _ => return json!({"ok":false,"error":"预发布策略只能是 allow 或 show"}) },
+        "quarantine_days" => match value.as_u64() { Some(v @ 1..=365) => db.settings.quarantine_days = v as u32, _ => return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}) },
+        "check_interval_hours" => match value.as_u64() { Some(v) if [1,6,12,24,168].contains(&v) => db.settings.check_interval_hours = v as u32, _ => return json!({"ok":false,"error":"更新源核对间隔无效"}) },
+        _ => return json!({"ok":false,"error":format!("未知或暂未接通的设置项：{key}")}),
+    }
+    match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
+}
+
+#[tauri::command]
 fn app_info() -> Value {
     json!({
         "ok": true,
@@ -515,7 +532,7 @@ pub fn run() {
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
-            index_repo, get_settings, save_settings, app_info,
+            index_repo, get_settings, save_settings, set_general_setting, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
@@ -525,6 +542,7 @@ pub fn run() {
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
             let resume_handle = app.handle().clone();
             std::thread::spawn(move || {
+                let days = store::load().settings.quarantine_days; let _ = stackcore::features::purge_expired_quarantine(days);
                 if let Ok(Some(rec)) = stackcore::features::resume_pending_capture() {
                     let _ = resume_handle.emit("capture-progress", json!({"phase": "resumed", "progress": 100, "message": "已续接上次未完成的安装捕获", "trace_id": rec.get("id")}));
                 }

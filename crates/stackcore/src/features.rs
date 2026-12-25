@@ -160,6 +160,20 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+/// 删除超过保留期限的隔离目录。返回实际删除的目录数和释放字节。
+pub fn purge_expired_quarantine(days: u32) -> Result<Value, String> {
+    let root = crate::paths::quarantine_dir(); if !root.is_dir() { return Ok(json!({"removed":0,"freed":0})); }
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(days.max(1) as u64 * 86400);
+    let mut removed = 0usize; let mut freed = 0u64; let mut skipped = Vec::new();
+    for entry in std::fs::read_dir(&root).map_err(|e| e.to_string())?.flatten() {
+        let p = entry.path(); if !p.is_dir() { continue; }
+        let modified = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::now());
+        if modified < cutoff { let size = util::dir_size(&p); match std::fs::remove_dir_all(&p) { Ok(()) => { removed += 1; freed += size; }, Err(e) => skipped.push(format!("{}：{e}", p.display())) } }
+    }
+    Ok(json!({"removed":removed,"freed":freed,"skipped":skipped}))
+}
+
+
 fn run_pnputil(args: &[&str]) -> Result<String, String> {
     let mut cmd = crate::util::quiet_command("pnputil"); cmd.args(args);
     let out = cmd.output().map_err(|e| format!("无法调用 pnputil：{e}"))?;

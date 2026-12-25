@@ -529,6 +529,19 @@
     const nav = $(".side-nav");
     if (nav && !$("#update")) nav.insertAdjacentHTML("beforeend", '<a class="side-link" href="#update"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>更新</span></a><a class="side-link" href="#about"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span>关于</span></a>');
     const col = $(".settings-col");
+    const generalHtml = '<section class="settings-card" id="runtime-general"><h3>系统与更新源</h3>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载后自动扫描残留</div><div class="setting-desc">关闭后，卸载结束只记录结果，不自动展开残留清单；仍可稍后手动扫描。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="scan_residual_after_uninstall" aria-label="卸载后自动扫描残留"></button></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载前创建系统还原点</div><div class="setting-desc">官方卸载程序会改注册表；开启时先调用 Windows 还原点，失败原因会写入历史。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="restore_point_before_reg" aria-label="卸载前创建系统还原点"></button></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">预发布版本</div><div class="setting-desc">仅稳定版时只采用正式发布；采用最新预发布时按仓库最新发布选取，包括预发布。</div></div><div class="setting-ctl"><select class="select" data-gen-select="prerelease_policy" aria-label="预发布版本"><option value="show">仅稳定版</option><option value="allow">采用最新预发布</option></select></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">隔离区保留天数</div><div class="setting-desc">超过天数的残留隔离目录会在下次启动时删除，用于恢复的原始文件也随之清除。</div></div><div class="setting-ctl"><select class="select" data-gen-number="quarantine_days" aria-label="隔离区保留天数"><option value="1">1 天</option><option value="3">3 天</option><option value="7">7 天</option><option value="14">14 天</option><option value="30">30 天</option><option value="90">90 天</option></select></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">更新源核对间隔</div><div class="setting-desc">保存到本机设置，作为更新源周期核对的间隔；手动核对不受间隔限制。</div></div><div class="setting-ctl"><select class="select" data-gen-number="check_interval_hours" aria-label="更新源核对间隔"><option value="1">每 1 小时</option><option value="6">每 6 小时</option><option value="12">每 12 小时</option><option value="24">每 24 小时</option><option value="168">每 7 天</option></select></div></div></section>';
+    if (col && !$("#runtime-general")) col.insertAdjacentHTML("beforeend", generalHtml);
+    try {
+      const gs = await invoke("get_settings"); const gset = gs && gs.ok ? gs.settings : {};
+      $$("[data-gen-bool]", col).forEach((sw) => { const k = sw.dataset.genBool; sw.setAttribute("aria-checked", String(!!gset[k])); sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_general_setting", { key: k, value: next }); if (out.ok) { sw.setAttribute("aria-checked", String(next)); toast("设置已保存"); } else toast(out.error || "保存失败", true); } finally { sw.disabled = false; } }; });
+      $$("[data-gen-select]", col).forEach((sel) => { const k = sel.dataset.genSelect; sel.value = gset[k] || "show"; sel.onchange = async () => { const out = await invoke("set_general_setting", { key: k, value: sel.value }); if (!out.ok) { toast(out.error || "保存失败", true); } else toast("设置已保存"); }; });
+      $$("[data-gen-number]", col).forEach((sel) => { const k = sel.dataset.genNumber; const cur = String(gset[k] || ""); if (![...sel.options].some((o) => o.value === cur)) { const o = document.createElement("option"); o.value = cur; o.textContent = cur + (k === "quarantine_days" ? " 天" : " 小时"); sel.appendChild(o); } sel.value = cur; sel.onchange = async () => { const out = await invoke("set_general_setting", { key: k, value: Number(sel.value) }); if (!out.ok) { toast(out.error || "保存失败", true); } else toast("设置已保存"); }; });
+    } catch (e) { console.warn("general settings:", e); }
     if (col && !$("#update")) col.insertAdjacentHTML("beforeend", `<section class="settings-card" id="update"><h3>更新</h3><div id="update-region"></div></section>
       <section class="settings-card" id="about"><h3>关于</h3>
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">StackDeck · 栈台</div><div class="setting-desc">本机软件清单、无损迁移与可回滚的软件管家。</div></div><div class="setting-ctl"><span class="version-chip">v${esc(info.version)}</span></div></div>
@@ -719,7 +732,7 @@
       $$("[data-un-run]", body).forEach((b) => { b.onclick = async () => {
         const p = progs.find((x) => x.id === b.dataset.unRun); if (!p || !confirm("卸载 " + p.name + "？\n会先关闭占用该目录的进程并调用程序登记的卸载器，是否成功以退出码和实际残留为准。")) return;
         b.disabled = true; toast("正在卸载 " + p.name + "…");
-        try { const rr = await invoke("run_uninstall", { programId: p.id, silent: true }); const ok = rr.ok && (rr.code === 0 || rr.code === 3010 || rr.code === 1641); toast(ok ? "卸载程序已退出，正在扫描残留" : ("卸载返回 " + (rr.code == null ? "失败" : rr.code)), !ok); await scan(p.id); }
+        try { const rr = await invoke("run_uninstall", { programId: p.id, silent: true }); const ok = rr.ok && (rr.code === 0 || rr.code === 3010 || rr.code === 1641); toast(ok ? (rr.scan_residual ? "卸载程序已退出，正在扫描残留" : "卸载程序已退出；设置已关闭卸载后自动扫描") : ("卸载返回 " + (rr.code == null ? "失败" : rr.code)), !ok); if (rr.scan_residual) await scan(p.id); }
         catch (e) { toast(String(e), true); } finally { b.disabled = false; }
       }; });
       $$("[data-un-scan]", body).forEach((b) => { b.onclick = () => { const p = progs.find((x) => x.id === b.dataset.unScan); if (p) scan(p.id); }; });
