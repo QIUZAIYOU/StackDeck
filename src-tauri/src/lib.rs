@@ -76,6 +76,67 @@ async fn list_programs(force: Option<bool>) -> Value {
 }
 
 #[tauri::command]
+fn list_web_sources() -> Value {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut changed = false;
+    for s in db.web_sources.iter_mut() {
+        if !programs.is_empty() {
+            let target = s.program.trim().to_string();
+            // 用与更新源一致的安装程序匹配刷新本地版本
+            if let Some(p) = programs.iter().find(|p| {
+                let a = p.name.trim().to_lowercase(); let b = if target.is_empty() { s.name.trim().to_lowercase() } else { target.to_lowercase() };
+                !b.is_empty() && (a == b || a.starts_with(&b) || a.split("版本").next().unwrap_or(&a).trim() == b)
+            }) { if s.local_version != p.version { s.local_version = p.version.clone(); changed = true; } }
+        }
+    }
+    if changed { let _ = store::save(&db); }
+    let items: Vec<Value> = db.web_sources.iter().map(|s| {
+        let available = s.status == "ok" && !s.local_version.trim().is_empty() && !s.latest_version.trim().is_empty() && updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater;
+        let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() { o.insert("update_available".into(), json!(available)); }
+        v
+    }).collect();
+    json!({"ok": true, "items": items})
+}
+
+#[tauri::command]
+fn add_web_source(name: String, program: String, url: String, version_regex: String, download_regex: String, local_version: String) -> Value {
+    let url = url.trim().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) { return json!({"ok": false, "error": "页面链接必须以 http:// 或 https:// 开头"}); }
+    let name = if name.trim().is_empty() { url.split('/').nth(2).unwrap_or("网页更新源").to_string() } else { name.trim().to_string() };
+    let id = format!("web-{}", util::slug(&format!("{}-{}", name, url)));
+    let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), ..Default::default() };
+    let mut db = store::load();
+    match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn remove_web_source(id: String) -> Value {
+    let mut db = store::load();
+    let before = db.web_sources.len(); db.web_sources.retain(|s| s.id != id);
+    if before == db.web_sources.len() { return json!({"ok": false, "error": "没有找到这个网页更新源"}); }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+async fn check_web_sources() -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let mut db = store::load(); let mut n = 0;
+        for s in db.web_sources.clone() { let checked = stackcore::web_updates::check_source(&s); if let Some(slot) = db.web_sources.iter_mut().find(|x| x.id == s.id) { *slot = checked; n += 1; } }
+        let _ = store::save(&db); (n, db.web_sources)
+    }).await;
+    match joined { Ok((n, sources)) => json!({"ok": true, "checked": n, "sources": sources}), Err(e) => json!({"ok": false, "error": format!("网页更新源核对失败: {e}")}) }
+}
+
+#[tauri::command]
+async fn download_web_update(id: String) -> Value {
+    match tokio::task::spawn_blocking(move || { let db = store::load(); let src = db.web_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到网页更新源")?; stackcore::web_updates::download(&src) }).await {
+        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("下载任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
 fn list_github_sources() -> Value {
     let mut db = store::load();
     let programs = inventory::list_programs().unwrap_or_default();
@@ -676,7 +737,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, remove_web_source, check_web_sources, download_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

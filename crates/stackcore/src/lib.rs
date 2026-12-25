@@ -13,3 +13,4 @@ pub mod updates;
 pub mod util;
 pub mod elevation;
 pub mod diagnostics;
+pub mod web_updates;

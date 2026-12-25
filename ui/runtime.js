@@ -566,6 +566,34 @@
         if (res.ok) location.reload();
       } catch (e) { toast("核对失败：" + String(e), true); } finally { check.disabled = false; }
     };
+    await mountWebSources();
+  }
+
+  async function mountWebSources() {
+    const root = $(".page-inner"); if (!root || $("#web-sources-panel")) return;
+    const panel = document.createElement("section"); panel.id = "web-sources-panel"; panel.className = "panel"; panel.style.marginTop = "14px"; panel.setAttribute("aria-label", "网页更新源");
+    panel.innerHTML = '<div class="panel-head"><h2>网页更新源</h2><span class="small muted">适用于没有 GitHub 仓库的官网/下载页</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-name" class="input" style="width:150px" placeholder="名称，如 Everything"><input id="web-program" class="input" style="width:170px" placeholder="本机程序名（可空）"><input id="web-url" class="input code-field" style="flex:1;min-width:240px" placeholder="官网或下载页 URL（https://...）"></div><div class="inline" style="flex-wrap:wrap;margin-bottom:8px"><input id="web-ver-re" class="input code-field" style="flex:1;min-width:220px" placeholder="版本正则（可选，捕获组 1 为版本号）"><input id="web-dl-re" class="input code-field" style="flex:1;min-width:220px" placeholder="下载链接正则（可选，抓取 .exe/.msi 链接）"><button id="web-add" class="btn btn-sm btn-signal" type="button">添加网页源</button><button id="web-check" class="btn btn-sm" type="button">核对全部</button></div><div id="web-list"></div></div>';
+    root.appendChild(panel);
+    const list = $("#web-list", panel);
+    const paint = async () => {
+      let r; try { r = await invoke("list_web_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
+      if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
+      const items = r.items || [];
+      if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
+      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (s.update_available ? "有更新" : "已是最新") : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-download="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载安装包</button><a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '</div>').join("");
+      $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
+      $$("[data-web-download]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; const old = b.textContent; b.textContent = "下载中…"; try { const out = await invoke("download_web_update", { id: b.dataset.webDownload }); toast(out && out.ok ? ("已下载 " + out.file + " · SHA-256 " + String(out.sha256 || "").slice(0, 12)) : ((out && out.error) || "下载失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
+      $$("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
+    };
+    const add = async () => {
+      const name = $("#web-name", panel).value.trim(), program = $("#web-program", panel).value.trim(), url = $("#web-url", panel).value.trim(), ver = $("#web-ver-re", panel).value.trim(), dl = $("#web-dl-re", panel).value.trim();
+      if (!url) return toast("请填写官网或下载页 URL", true);
+      try { const out = await invoke("add_web_source", { name, program, url, versionRegex: ver, downloadRegex: dl, localVersion: "" }); if (!out || !out.ok) return toast((out && out.error) || "添加失败", true); toast("已添加网页源，正在核对最新版本…"); await invoke("check_web_sources"); $("#web-name", panel).value = ""; $("#web-program", panel).value = ""; $("#web-url", panel).value = ""; $("#web-ver-re", panel).value = ""; $("#web-dl-re", panel).value = ""; await paint(); } catch (e) { toast(String(e), true); }
+    };
+    const addBtn = $("#web-add", panel); if (addBtn) addBtn.onclick = add;
+    const checkBtn = $("#web-check", panel); if (checkBtn) checkBtn.onclick = async () => { checkBtn.disabled = true; try { const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { checkBtn.disabled = false; } };
+    const urlInput = $("#web-url", panel); if (urlInput) urlInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (addBtn) addBtn.click(); } };
+    await paint();
   }
 
   async function pageDiscover() {
@@ -1385,6 +1413,26 @@
     render();
   }
 
+  async function bindCapturePanel(root) {
+    const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
+    if (!wrap || !st || !go) return;
+    const traces = async () => {
+      wrap.innerHTML = skeletonListHtml("正在读取追踪记录…", 3);
+      try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
+        wrap.innerHTML = arr.map((t) => { const name = String(t.installer || "").split(/[\\/]/).pop(); const when = t.created ? new Date(t.created * 1000).toLocaleString() : "—"; return '<div class="log-line" style="align-items:flex-start;gap:8px"><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text" style="flex:1"><strong>' + esc(name) + '</strong><span class="small muted" style="display:block">' + esc(when) + ' · ' + ((t.events && t.events.length) || 0) + ' 条变化 · ' + esc(t.note || "") + '</span></span><button class="btn btn-sm" data-trace="' + esc(t.id) + '" type="button">查看清单</button></div>'; }).join("") || emptyHtml("还没有追踪记录", "录制一次安装后，新增、改写和删除项会出现在这里。");
+        $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr.ok) return toast(rr.error || "读取失败", true); st.innerHTML = '<div class="small muted" style="padding:8px 0">追踪 ' + esc(rr.trace.id) + ' · ' + (rr.trace.events || []).length + ' 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:280px;overflow:auto">' + esc(JSON.stringify(rr.trace.events || [], null, 2)) + '</pre>'; }; });
+      } catch (e) { wrap.innerHTML = emptyHtml("追踪记录读取失败", String(e)); }
+    };
+    go.onclick = async () => {
+      const path = input && input.value.trim(); if (!path) return toast("先填写本地安装程序的完整路径", true);
+      if (!(await sdConfirm("将运行所选安装程序，并在安装前后拍快照比对。安装程序由子进程托管，录制期间不要同时运行其他安装器。继续吗？", { title: "捕获安装", okText: "开始录制" }))) return;
+      try { const res = await runTrackedCapture(path, st, go); if (!res || (res.ok === false && res.error)) throw new Error((res && res.error) || "捕获失败"); st.innerHTML = emptyHtml("捕获完成", (res.events.length || 0) + " 条变化 · 安装包 SHA-256 已记录 · " + (res.note || "")); toast("追踪记录已保存"); await traces(); }
+      catch (e) { st.innerHTML = emptyHtml("捕获没有完成", String(e)); toast("捕获没有完成", true); }
+    };
+    if (input) input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go.click(); } };
+    await traces();
+  }
+
   async function renderRepoPage(center) {
     const root = $(".page-inner");
     designLoadingShell("正在读取安装包仓库…", 5);
@@ -1407,9 +1455,10 @@
       if (acts[0]) acts[0].onclick = importPkg;
       if (acts[1]) acts[1].onclick = async () => { const it = items.find((x) => x.file === activeFile) || items[0]; if (it) reinstall(it.file); else toast("仓库里还没有安装包，先导入一个。", true); };
       const w = $(".wizard", root);
-      if (w) w.innerHTML = '<div class="stack-sm"><section class="panel" aria-label="待安装的包"><div class="panel-head"><h2>待安装的包</h2><span class="small muted">共 ' + items.length + ' 个</span></div><div class="list-toolbar"><span>选一个安装包，装完会自动写入追踪记录</span></div><div class="panel-body">' + (items.map((it) => '<div class="detect-row" data-repo-item="' + esc(it.file) + '"><span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(it.program) + ' <span class="tag tag-ok">仓库就绪</span></div><div class="detect-path">' + esc(it.file) + ' · ' + human(it.size) + ' · 版本 ' + esc(it.version || "未识别") + '</div><div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 ' + esc(it.sha256 || "") + '</div></div><div class="detect-side"><span class="version-chip">' + esc(it.version || "—") + '</span><button class="btn btn-sm btn-signal" data-reinstall="' + esc(it.file) + '" type="button">带追踪安装</button></div></div>').join("") || emptyHtml("仓库还是空的", "点标题栏的「选本地安装包」把真实存在的安装文件复制进仓库。")) + '</div></section></div><div id="repo-progress"></div>';
+      if (w) w.innerHTML = '<div class="stack-sm"><section class="panel" aria-label="待安装的包"><div class="panel-head"><h2>待安装的包</h2><span class="small muted">共 ' + items.length + ' 个</span></div><div class="list-toolbar"><span>选一个安装包，装完会自动写入追踪记录</span></div><div class="panel-body">' + (items.map((it) => '<div class="detect-row" data-repo-item="' + esc(it.file) + '"><span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(it.program) + ' <span class="tag tag-ok">仓库就绪</span></div><div class="detect-path">' + esc(it.file) + ' · ' + human(it.size) + ' · 版本 ' + esc(it.version || "未识别") + '</div><div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 ' + esc(it.sha256 || "") + '</div></div><div class="detect-side"><span class="version-chip">' + esc(it.version || "—") + '</span><button class="btn btn-sm btn-signal" data-reinstall="' + esc(it.file) + '" type="button">带追踪安装</button></div></div>').join("") || emptyHtml("仓库还是空的", "点标题栏的「选本地安装包」把真实存在的安装文件复制进仓库。")) + '</div></section><section class="panel" aria-label="捕获安装"><div class="panel-head"><h2>捕获安装</h2><span class="small muted">已从独立页面合并到安装中心</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:240px" placeholder="本地安装程序完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机，可在下方回放。</div><div id="cap-list" style="margin-top:8px"></div></div></section></div><div id="repo-progress"></div>';
       $$("[data-repo-item]", root).forEach((row) => { row.onclick = (e) => { if (e.target.closest("button")) return; activeFile = row.dataset.repoItem; }; });
       $$("[data-reinstall]", root).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); reinstall(b.dataset.reinstall); }; });
+      await bindCapturePanel(root);
       return;
     }
     setStats(root, [human(total), String(items.length), "—", String(items.length)], ["共 " + items.length + " 个安装包", "断网也能重装", "点「校验全部」检查哈希与 Windows 签名", "按保留策略清理旧版本"]);
@@ -1433,36 +1482,7 @@
     const timer = setInterval(async () => { if (finished) return; try { const s = await invoke("capture_status"); if (!finished && s && s.ok) draw(s); } catch (_) {} }, 400);
     try { draw({ progress: 0, message: "正在准备捕获" }); return await invoke("capture_install", { installer: path }); } finally { finished = true; clearInterval(timer); if (go) go.disabled = false; }
   }
-  async function renderCapture() {
-    const root = $(".page-inner");
-    designLoadingShell("正在读取追踪记录…", 4);
-    const r = await invoke("list_traces");
-    const items = (r && r.items) || [];
-    root.innerHTML = PAGE_TEMPLATE;
-    setTopMeta(items.length + " 条安装追踪记录");
-    let chosenPath = "";
-    const w = $(".wizard", root);
-    if (w) w.innerHTML = '<div class="stack-sm"><section class="card"><div class="card-head"><h2>当前会话</h2><span class="card-note">安装程序由子进程托管</span></div><div class="card-body"><div class="list-toolbar" style="padding:0 0 10px"><input id="cap-path" class="input code-field" style="flex:1" placeholder="安装包完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择安装包后开始录制；安装前后会各拍一次快照并比对。</div></div></section><section class="card"><div class="card-head"><h2>追踪记录</h2><span class="card-note">保存在本机 traces 目录</span></div><div class="card-body"><div id="cap-list"></div></div></section></div>';
-    const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
-    const traces = async () => {
-      wrap.innerHTML = skeletonListHtml("正在读取追踪记录…", 4);
-      try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
-        wrap.innerHTML = arr.map((t) => { const name = String(t.installer || "").split(/[\\/]/).pop(); const when = t.created ? new Date(t.created * 1000).toLocaleString() : "—"; return '<div class="log-line" style="align-items:flex-start;gap:8px"><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text" style="flex:1"><strong>' + esc(name) + '</strong><span class="small muted" style="display:block">' + esc(when) + ' · ' + ((t.events && t.events.length) || 0) + ' 条变化 · ' + esc(t.note || "") + '</span></span><button class="btn btn-sm" data-trace="' + esc(t.id) + '" type="button">查看清单</button></div>'; }).join("") || emptyHtml("还没有追踪记录", "录制一次安装后，新增、改写和删除项会出现在这里。");
-        $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr.ok) return toast(rr.error || "读取失败", true); st.innerHTML = '<div class="small muted" style="padding:8px 0">追踪 ' + esc(rr.trace.id) + ' · ' + (rr.trace.events || []).length + ' 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:360px;overflow:auto">' + esc(JSON.stringify(rr.trace.events || [], null, 2)) + '</pre>'; st.scrollIntoView({ behavior: "smooth", block: "nearest" }); }; });
-      } catch (e) { wrap.innerHTML = emptyHtml("追踪记录读取失败", String(e)); }
-    };
-    const start = async () => {
-      const path = (input && input.value.trim()) || chosenPath; if (!path) return toast("先填写安装程序路径", true);
-      if (!(await sdConfirm("将运行所选安装程序。安装前后的约定目录和注册表快照会用于比对，过程可能需要一段时间。继续吗？", { title: "开始录制", okText: "开始录制" }))) return;
-      try { const res = await runTrackedCapture(path, st, go); if (!res || (res.ok === false && res.error)) throw new Error((res && res.error) || "捕获失败"); st.innerHTML = emptyHtml("捕获完成", (res.events.length || 0) + " 条变化 · 安装包 SHA-256 已记录 · " + (res.note || "")); toast("追踪记录已保存"); await traces(); }
-      catch (e) { st.innerHTML = emptyHtml("捕获没有完成", String(e)); toast("捕获没有完成", true); }
-    };
-    if (go) go.onclick = start;
-    const acts = $$(".page-heading .heading-actions .btn", root);
-    if (acts[0]) acts[0].onclick = async () => { const p = await sdPrompt("输入安装包的完整路径：", "", { title: "选择安装包" }); if (p) { chosenPath = p; if (input) input.value = p; } };
-    if (acts[1]) acts[1].onclick = start;
-    await traces();
-  }
+  async function renderCapture() { location.replace("install.html"); }
 
   async function renderDrivers() {
     const root = $(".page-inner");

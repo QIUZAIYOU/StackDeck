@@ -11,6 +11,8 @@ pub struct Db {
     /// 程序 id → 附加信息（来源、GitHub 仓库、追踪 id）
     pub meta: BTreeMap<String, ProgramMeta>,
     pub sources: Vec<GithubSource>,
+    #[serde(default)]
+    pub web_sources: Vec<WebSource>,
     pub history: Vec<HistoryEntry>,
     pub settings: Settings,
     pub captures: Vec<CaptureEntry>,
@@ -24,6 +26,26 @@ pub struct ProgramMeta {
     pub ignored_version: Option<String>,
     pub pinned_version: Option<String>,
     pub first_seen: u64,
+}
+
+/// 通用网页更新源：抓取官网/下载页并按正则提取版本与下载链接。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct WebSource {
+    pub id: String,
+    #[serde(default)] pub name: String,
+    #[serde(default)] pub program: String,
+    #[serde(default)] pub url: String,
+    #[serde(default)] pub version_regex: String,
+    #[serde(default)] pub download_regex: String,
+    #[serde(default)] pub local_version: String,
+    #[serde(default)] pub latest_version: String,
+    #[serde(default)] pub download_url: String,
+    #[serde(default)] pub status: String,
+    #[serde(default)] pub reason: String,
+    #[serde(default)] pub checked_at: u64,
+    #[serde(default)] pub download_ready: bool,
+    #[serde(default)] pub asset: String,
+    #[serde(default)] pub asset_sha256: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
