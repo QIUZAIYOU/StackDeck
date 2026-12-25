@@ -1438,7 +1438,7 @@
     const root = $(".page-inner");
     designLoadingShell("正在读取本机程序…", 8);
     const pr = resultError(await invoke("list_programs"), "程序清单读取失败");
-    const progs = pr.items || [];
+    let progs = pr.items || [];
     root.innerHTML = PAGE_TEMPLATE;
     const nav = $(".n-uninstall .nav-count"); if (nav) nav.textContent = progs.length;
     setTopMeta("共 " + progs.length + " 个程序");
@@ -1453,22 +1453,50 @@
       if (!detail) return;
       if (!p) { detail.innerHTML = emptyHtml("没有可列出的程序", "注册表和安装登记里暂时没有程序。"); return; }
       detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span><div><h2 class="detail-name">' + esc(p.name) + '</h2><p class="detail-pub">' + esc(p.publisher || "未登记发布者") + ' · ' + esc(p.version || "—") + '</p><div class="detail-tags">' + provTag(p) + '<span class="tag ' + ((p.uninstall_string || "").trim() ? "tag-ok" : "tag-warn") + '">' + ((p.uninstall_string || "").trim() ? "有卸载命令" : "没有登记卸载器") + '</span></div></div></div><div class="detail-actions"><button class="btn btn-sm" data-un-scan="' + esc(p.id) + '" type="button">扫描残留</button>' + (((p.uninstall_string || "").trim() || p.provenance === "store") ? '<button class="btn btn-danger" data-un-run="' + esc(p.id) + '" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载</span></button>' : '') + '</div></div><div class="detail-body"><div class="block-title">登记信息</div><dl class="kv"><dt>安装目录</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.install_location || "未登记") + '</span></dd><dt>卸载命令</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.uninstall_string || "未登记") + '</span></dd><dt>注册表项</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc((p.registry_key || "未登记").replace(/^.*::/, "")) + '</span></dd></dl><div class="block-title">残留检查</div><div class="sd-un-residuals small muted">选择「扫描残留」检查追踪记录与登记路径。</div></div>';
-      const sb = $("[data-un-scan]", detail); if (sb) sb.onclick = () => scan(p.id);
+      const sb = $("[data-un-scan]", detail); if (sb) sb.onclick = () => scan(p.id, p);
       const rb = $("[data-un-run]", detail); if (rb) rb.onclick = () => doUninstall(p);
     };
-    const doUninstall = async (p) => {
-      if (!(await sdConfirm("卸载 " + p.name + "？\n会先关闭占用该目录的进程并调用程序登记的卸载器，是否成功以退出码和实际残留为准。", { title: "卸载程序", danger: true, okText: "开始卸载" }))) return;
-      toast("正在卸载 " + p.name + "…");
-      try { const rr = await invoke("run_uninstall", { programId: p.id, silent: true }); const ok = rr.ok && (rr.code === 0 || rr.code === 3010 || rr.code === 1641); toast(ok ? "卸载程序已退出" : ("卸载返回 " + (rr.code == null ? "失败" : rr.code)), !ok); if (rr.scan_residual) await scan(p.id); } catch (e) { toast(String(e), true); }
+    const paintResiduals = (box, p, items) => {
+      residualItems = items;
+      box.innerHTML = items.map((x) => { const can = x.kind === "file" || x.kind === "dir"; const conf = x.confidence === "traced" ? "追踪记录" : x.confidence === "derived" ? "登记路径" : "规则推测"; return '<label class="tree-row tree-l1" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0"><input type="checkbox" data-res="' + esc(x.id) + '" ' + (x.checked && x.confidence !== "guessed" && can ? "checked" : "") + ' ' + (!can ? "disabled" : "") + '><span style="flex:1;min-width:0"><strong>' + esc(conf) + '</strong> · ' + esc(x.kind) + ' · ' + esc(x.reason) + '<span class="mono" style="display:block;overflow-wrap:anywhere">' + esc(x.path) + '</span></span><span class="mono small">' + human(x.size) + '</span></label>'; }).join("") || '<p class="small muted">没有发现这个程序的残留文件或登记项。</p>';
+      if (items.some((x) => (x.kind === "file" || x.kind === "dir") && x.checked && x.confidence !== "guessed")) box.insertAdjacentHTML("beforeend", '<div class="inline mt-2"><button class="btn btn-sm btn-danger" id="res-clean" type="button">清理选中的文件残留</button></div>');
+      const clean = $("#res-clean", root);
+      if (clean) clean.onclick = async () => {
+        const ids = $$("[data-res]:checked", root).map((x) => x.dataset.res);
+        if (!ids.length) return toast("没有选中可清理的残留", true);
+        if (!(await sdConfirm("把选中的文件/目录移入隔离区？历史里会保留恢复记录。", { title: "清理残留" }))) return;
+        clean.disabled = true;
+        try { const out = await invoke("cleanup_residuals_detached", { program: p, ids }); toast(out.ok ? "已隔离 " + out.cleaned.length + " 项" : (out.error || "清理失败"), !out.ok); if (out.ok) await scan(p.id, p); } catch (e) { toast(String(e), true); } finally { clean.disabled = false; }
+      };
     };
-    const scan = async (id) => {
-      const p = progs.find((x) => x.id === id); const box = $(".sd-un-residuals", root); if (!box || !p) return;
-      box.innerHTML = skeletonListHtml("正在扫描 " + p.name + " 的残留…", 3);
-      try { const rr = await invoke("scan_residuals", { programId: id }); if (!rr.ok) throw new Error(rr.error || "扫描失败"); residualItems = rr.items || [];
-        box.innerHTML = residualItems.map((x) => { const can = x.kind === "file" || x.kind === "dir"; const conf = x.confidence === "traced" ? "追踪记录" : x.confidence === "derived" ? "登记路径" : "规则推测"; return '<label class="tree-row tree-l1" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0"><input type="checkbox" data-res="' + esc(x.id) + '" ' + (x.checked && x.confidence !== "guessed" && can ? "checked" : "") + ' ' + (!can ? "disabled" : "") + '><span style="flex:1;min-width:0"><strong>' + esc(conf) + '</strong> · ' + esc(x.kind) + ' · ' + esc(x.reason) + '<span class="mono" style="display:block;overflow-wrap:anywhere">' + esc(x.path) + '</span></span><span class="mono small">' + human(x.size) + '</span></label>'; }).join("") || '<p class="small muted">没有发现这个程序的残留文件或登记项。</p>';
-        if (residualItems.some((x) => x.kind === "file" || x.kind === "dir")) box.insertAdjacentHTML("beforeend", '<div class="inline mt-2"><button class="btn btn-sm btn-danger" id="res-clean" type="button">清理选中的文件残留</button></div>');
-        const clean = $("#res-clean", root); if (clean) clean.onclick = async () => { const ids = $$("[data-res]:checked", root).map((x) => x.dataset.res); if (!ids.length) return toast("没有选中可清理的残留", true); if (!(await sdConfirm("把选中的文件/目录移入隔离区？历史里会保留恢复记录。", { title: "清理残留" }))) return; clean.disabled = true; try { const out = await invoke("cleanup_residuals", { programId: id, ids }); toast(out.ok ? "已隔离 " + out.cleaned.length + " 项" : (out.error || "清理失败"), !out.ok); if (out.ok) await scan(id); } catch (e) { toast(String(e), true); } finally { clean.disabled = false; } };
+    const scan = async (id, target) => {
+      const p = target || progs.find((x) => x.id === id); const box = $(".sd-un-residuals", root); if (!box || !p) return;
+      box.innerHTML = skeletonListHtml("正在深度扫描 " + p.name + " 的残留…", 3);
+      try {
+        const rr = await invoke("scan_residuals_detached", { program: p }); if (!rr.ok) throw new Error(rr.error || "扫描失败");
+        paintResiduals(box, p, rr.items || []);
       } catch (e) { box.innerHTML = '<span class="muted">残留扫描失败：' + esc(String(e)) + '</span>'; }
+    };
+    const doUninstall = async (p) => {
+      if (!(await sdConfirm("卸载 " + p.name + "？\n会先关闭占用该目录的进程并调用程序登记的卸载器，卸载完成后自动刷新列表并深度扫描残留，是否成功以退出码和实际残留为准。", { title: "卸载程序", danger: true, okText: "开始卸载" }))) return;
+      $$("[data-un-run]", root).forEach((b) => { b.disabled = true; });
+      const hBtns = $$(".page-heading .heading-actions .btn", root); if (hBtns[1]) hBtns[1].disabled = true;
+      const preBox = $(".sd-un-residuals", root); if (preBox) preBox.innerHTML = '<span class="muted">正在调用官方卸载器，请稍候…卸载完成后会自动刷新列表并深度扫描残留。</span>';
+      toast("正在卸载 " + p.name + "…");
+      try {
+        const rr = await invoke("run_uninstall", { programId: p.id, silent: true });
+        const ok = rr.ok && (rr.code === 0 || rr.code === 3010 || rr.code === 1641);
+        toast(ok ? "卸载完成，正在刷新列表并深度扫描残留…" : ("卸载返回 " + (rr.code == null ? "失败" : rr.code)), !ok);
+        try { const fresh = await invoke("list_programs"); if (fresh && fresh.ok) { progs = fresh.items || []; const nav2 = $(".n-uninstall .nav-count"); if (nav2) nav2.textContent = progs.length; setTopMeta("共 " + progs.length + " 个程序"); } } catch (_) {}
+        render();
+        if (list) list.querySelectorAll(".soft.is-active").forEach((row) => row.classList.remove("is-active"));
+        if (detail) {
+          detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-trash"></use></svg></span><div><h2 class="detail-name">' + esc(p.name) + '</h2><p class="detail-pub">' + esc(p.publisher || "未登记发布者") + ' · ' + esc(p.version || "—") + '</p><div class="detail-tags"><span class="tag ' + (ok ? "tag-ok" : "tag-warn") + '">' + (ok ? "已卸载" : "卸载未确认完成") + '</span><span class="tag">卸载后深度扫描</span></div></div></div></div><div class="detail-body"><div class="block-title">残留与深度清理</div><div class="sd-un-residuals small muted">正在深度扫描残留…</div></div>';
+        }
+        if (ok && rr.scan_residual !== false) await scan(p.id, p);
+        else { const box2 = $(".sd-un-residuals", root); if (box2) box2.innerHTML = '<span class="muted">已关闭或未完成自动残留扫描；可在设置里开启卸载后自动扫描残留。</span>'; }
+      } catch (e) { toast(String(e), true); }
+      finally { $$("[data-un-run]", root).forEach((b) => { b.disabled = false; }); const hb = $$(".page-heading .heading-actions .btn", root); if (hb[1]) hb[1].disabled = false; }
     };
     const render = () => {
       const visible = progs.filter((p) => { const has = !!(p.uninstall_string || "").trim() || p.provenance === "store"; if (filter === "uninstall" && !has) return false; if (filter === "traced" && !p.traced) return false; if (filter === "untraced" && p.traced) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; });

@@ -727,6 +727,22 @@ async fn run_upgrade(id: String, allow_unsigned: Option<bool>) -> Value {
 }
 
 #[tauri::command]
+fn scan_residuals_detached(program: Value) -> Value {
+    let Ok(p) = serde_json::from_value::<stackcore::model::Program>(program) else { return json!({"ok": false, "error": "程序快照无效"}); };
+    json!({"ok": true, "items": uninstall::scan_residual(&p)})
+}
+
+#[tauri::command]
+async fn cleanup_residuals_detached(program: Value, ids: Vec<String>) -> Value {
+    let Ok(p) = serde_json::from_value::<stackcore::model::Program>(program) else { return json!({"ok": false, "error": "程序快照无效"}); };
+    match tokio::task::spawn_blocking(move || stackcore::features::cleanup_residuals_for(&p, ids)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("清理任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
 async fn cleanup_residuals(program_id: String, ids: Vec<String>) -> Value {
     match tokio::task::spawn_blocking(move || stackcore::features::cleanup_residuals(&program_id, ids)).await {
         Ok(Ok(v)) => v,
@@ -794,10 +810,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            list_programs, app_state, scan_residuals, run_uninstall,
+            list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

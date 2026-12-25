@@ -737,6 +737,11 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
 pub fn cleanup_residuals(program_id: &str, ids: Vec<String>) -> Result<Value, String> {
     let programs = inventory::list_programs()?;
     let p = programs.iter().find(|x| x.id == program_id).ok_or("找不到要清理的程序")?;
+    cleanup_residuals_for(p, ids)
+}
+
+/// 对已从安装登记移除的程序，用卸载前的 Program 快照清理它的残留（卸载后自动深度清理用）。
+pub fn cleanup_residuals_for(p: &crate::model::Program, ids: Vec<String>) -> Result<Value, String> {
     let residuals = crate::uninstall::scan_residual(p);
     let date = util::now_unix().to_string();
     let mut moved: Vec<(String, String)> = Vec::new();
