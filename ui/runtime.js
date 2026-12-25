@@ -621,10 +621,11 @@
       if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
       const items = r.items || [];
       if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
-      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (s.update_available ? "有更新" : "已是最新") : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-download="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载安装包</button><a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '</div>').join("");
+      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div></div><span class="status-chip">' + esc(s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-download="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载安装包</button>' + (s.download_ready ? '<button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" type="button">追踪安装</button>' : '') + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '</div>').join("");
       $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
       $$("[data-web-download]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; const old = b.textContent; b.textContent = "下载中…"; try { const out = await invoke("download_web_update", { id: b.dataset.webDownload }); toast(out && out.ok ? ("已下载 " + out.file + " · SHA-256 " + String(out.sha256 || "").slice(0, 12)) : ((out && out.error) || "下载失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
-      $$("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
+      $$("[data-web-install]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; if (!(await sdConfirm("对已下载的安装包执行静默安装，并自动记录安装前后的系统变化？", { title: "追踪安装", okText: "开始安装" }))) return; b.disabled = true; const old = b.textContent; b.textContent = "安装中…"; try { toast("正在追踪安装，请稍候…"); const out = await invoke("install_web_update", { id: b.dataset.webInstall }); toast(out && out.ok ? (out.message || "追踪安装完成") : ((out && out.error) || "安装失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { b.disabled = false; b.textContent = old; } }; });
+      $("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
     };
     const add = async () => {
       const name = $("#web-name", panel).value.trim(), program = $("#web-program", panel).value.trim(), url = $("#web-url", panel).value.trim(), ver = $("#web-ver-re", panel).value.trim(), dl = $("#web-dl-re", panel).value.trim();
@@ -1044,6 +1045,24 @@
     render();
   }
 
+  function renderReleaseNotes(text) {
+    const t = String(text || "").trim();
+    if (!t) return '<p class="small muted" style="margin:4px 0">尚未获取发布说明。点标题栏「重新核对」后显示 GitHub Release 更新内容。</p>';
+    const lines = t.split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 80);
+    let html = "", inList = false;
+    for (const line of lines) {
+      if (/^[-*+]\s+/.test(line)) {
+        if (!inList) { html += "<ul>"; inList = true; }
+        html += "<li>" + esc(line.replace(/^[-*+]\s+/, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1")) + "</li>";
+      } else {
+        if (inList) { html += "</ul>"; inList = false; }
+        const clean = line.replace(/^#+\s*/, "").replace(/\*\*(.+?)\*\*/g, "$1").replace(/`(.+?)`/g, "$1");
+        html += '<p style="margin:4px 0">' + esc(clean) + "</p>";
+      }
+    }
+    if (inList) html += "</ul>";
+    return html;
+  }
   async function renderUpdates() {
     const root = $(".page-inner");
     // 先保留设计稿的标题、工具栏与卡片布局，仅把列表区换成行内骨架。

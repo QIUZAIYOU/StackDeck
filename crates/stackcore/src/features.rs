@@ -710,15 +710,25 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
         else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
         else if ext == "zip" { return Err("这个资产是便携压缩包（zip），不是可静默安装的 exe/msi，无法自动安装。请解压后手动覆盖或到发布页下载安装版。".into()); }
         else { return Err("这个资产不是受支持的静默安装包格式。".into()); };
+    let before_snap = crate::snapshot::capture(7);
     let started = util::now_unix();
+    let trace_id = format!("tr-{}", started);
+    let installer_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let status_out = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
     let code = status_out.code().unwrap_or(-1);
     crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
     let success = status_out.success() || wait_restart;
+    // 更新与捕获安装共用同一套快照比对：升级完成后自动写入追踪记录，计入「已追踪」。
+    let after_snap = crate::snapshot::capture(7);
+    let events = crate::trace::diff(&before_snap, &after_snap);
+    let trace_note = if wait_restart { "升级安装包正常退出，等待重启".to_string() } else if success { "升级安装包正常退出".to_string() } else { format!("升级安装包退出码 {code}") };
+    let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: if signed { win_detail.clone() } else { String::new() }, version: src.latest_version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: trace_note.clone() };
+    let _ = crate::trace::save(&rec);
+    db.captures.push(store::CaptureEntry { id: trace_id.clone(), created: started, installer: rec.installer.clone(), program: src.program.clone(), event_count: events.len(), net_bytes: rec.net_bytes, done: success });
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，{}退出码 {code}{}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, stop_note, if wait_restart { "（等待重启）" } else { "" }, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，{}退出码 {code}{}。旧安装包保留在仓库 {}；已自动记录追踪 {} 条变化（{}）", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, stop_note, if wait_restart { "（等待重启）" } else { "" }, src.asset, events.len(), trace_note), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;
     Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
 }

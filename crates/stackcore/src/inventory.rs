@@ -75,6 +75,23 @@ fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
     }
 
     out.retain(|p| !is_self_program(p));
+    // 用真实追踪记录回填「已追踪」：命中安装目录下的新增文件、卸载登记键，或安装包文件名包含程序名。
+    let traces = crate::trace::list();
+    for p in out.iter_mut() {
+        let root = util::norm_path(&p.install_location).to_lowercase();
+        let norm_name: String = p.name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+        let name_lower = p.name.to_lowercase();
+        p.traced = traces.iter().any(|rec| {
+            let installer = rec.installer.to_lowercase();
+            let base = installer.rsplit(['/', '\\']).next().unwrap_or(&installer);
+            let name_hit = norm_name.len() >= 3 && base.contains(&norm_name);
+            name_hit || (!root.is_empty() && rec.events.iter().any(|e| match e {
+                crate::trace::Event::CreateFile { path, .. } => path.to_lowercase().starts_with(&root),
+                crate::trace::Event::CreateKey { key } => !name_lower.is_empty() && key.to_lowercase().contains(&name_lower),
+                _ => false,
+            }))
+        });
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(out)
 }
