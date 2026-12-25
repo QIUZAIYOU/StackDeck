@@ -149,6 +149,106 @@ fn head_installer_filename(url: &str) -> Option<String> {
     if direct && (lower.ends_with(".exe") || lower.ends_with(".msi") || name.contains('.')) { Some(name) } else { None }
 }
 
+
+fn fetch_text_with_referer(url: &str, referer: &str) -> Result<String, String> {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://")) { return Err("invalid url".into()); }
+    let mut resp = agent().get(u).header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36").header("Referer", referer).call().map_err(|e| e.to_string())?;
+    if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+    let mut buf = Vec::new(); use std::io::Read;
+    resp.body_mut().as_reader().take(4 * 1024 * 1024).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn collect_json_strings(v: &serde_json::Value, out: &mut Vec<(String, String)>) {
+    match v {
+        serde_json::Value::Object(map) => for (k, val) in map {
+            if let Some(s) = val.as_str() { out.push((k.to_lowercase(), s.to_string())); }
+            else { collect_json_strings(val, out); }
+        },
+        serde_json::Value::Array(arr) => for val in arr { collect_json_strings(val, out); },
+        _ => {}
+    }
+}
+
+fn origin_of(url: &str) -> String {
+    if let Some(p) = url.find("://") {
+        let s = p + 3; let rest = &url[s..];
+        let end = rest.find('/').map(|i| s + i).unwrap_or(url.len());
+        return url[..end].to_string();
+    }
+    String::new()
+}
+
+fn pick_installer_from_json(v: &serde_json::Value) -> Option<(String, String)> {
+    let mut strs = Vec::new(); collect_json_strings(v, &mut strs);
+    let mut best: Option<(i32, String)> = None;
+    for (k, s) in &strs {
+        let l = s.to_lowercase();
+        if !(l.starts_with("http://") || l.starts_with("https://")) { continue; }
+        if l.contains(".dmg") || l.contains(".apk") || l.contains(".zip") || l.contains("mac") { continue; }
+        let mut score = if l.contains(".exe") || l.contains(".msi") { 100 } else if l.contains("download") || l.contains("installer") { 5 } else { continue; };
+        if k.contains("win") || l.contains("win") { score += 40; }
+        if k.contains("installer") { score += 20; }
+        if k.contains("download") { score += 10; }
+        if k.contains("origin") { score -= 15; }
+        if k.contains("package") { score += 5; }
+        if best.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) { best = Some((score, s.clone())); }
+    }
+    let url = best?.1;
+    let clean = url.split(['?', '#']).next().unwrap_or(&url);
+    let mut ver = version_from_filename(clean.rsplit('/').next().unwrap_or(clean));
+    if ver.is_empty() {
+        for (k, s) in &strs {
+            let kl = k.to_lowercase();
+            if kl.contains("version") && !kl.contains("fe") && !kl.contains("mac") && !kl.contains("tv") && !kl.contains("origin") && !kl.contains("need") && !kl.contains("min") {
+                let val = s.trim().trim_start_matches(['v', 'V']);
+                if val.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && val.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') { ver = val.to_string(); break; }
+            }
+        }
+    }
+    Some((url, ver))
+}
+
+/// JS SPA 发布页（如夸克网盘）：页面本身没有静态版本号和直链，需要从页面/脚本里找版本配置 API，解析返回 JSON 里的 Windows 安装包链接。
+fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, String)> {
+    let origin = origin_of(page_url); if origin.is_empty() { return None; }
+    let mut texts: Vec<String> = vec![html.to_string()];
+    if let Ok(re) = Regex::new(r#"(?is)<script[^>]+src=["']([^"']+)["']"#) {
+        for c in re.captures_iter(html).take(4) {
+            let u = resolve(page_url, c[1].trim());
+            if u.starts_with("http") { if let Ok(js) = fetch_text_with_referer(&u, page_url) { texts.push(js); } }
+        }
+    }
+    let mut paths: Vec<String> = Vec::new();
+    if let Ok(re) = Regex::new(r#"["'\x60](/api/[A-Za-z0-9_\-/]+)["'\x60]"#) {
+        for t in &texts {
+            for c in re.captures_iter(t) {
+                let p = c[1].to_string(); let pl = p.to_lowercase();
+                let relevant = ["download", "version", "config", "client", "upgrade", "package", "installer", "app"].iter().any(|k| pl.contains(k));
+                if relevant && p.len() <= 90 && !paths.contains(&p) { paths.push(p); }
+            }
+        }
+    }
+    for p in ["/api/client_version", "/api/config", "/api/version", "/api/download", "/api/client/config", "/api/app/version"] {
+        if !paths.iter().any(|x| x == p) { paths.push(p.to_string()); }
+    }
+    paths.truncate(14);
+    for p in paths {
+        if let Ok(body) = fetch_text_with_referer(&format!("{}{}", origin, p), page_url) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
+                if let Some((dl, ver)) = pick_installer_from_json(&v) {
+                    let url = dl.trim().to_string();
+                    let name = if let Some(n) = head_installer_filename(&url) { n } else { url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string() };
+                    let version = if !ver.is_empty() { ver } else { version_from_filename(&name) };
+                    if !version.is_empty() { return Some((url, name, version)); }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn check_source(src: &WebSource) -> WebSource {
     let mut s = src.clone();
     s.checked_at = crate::util::now_unix();
@@ -209,6 +309,9 @@ pub fn check_source(src: &WebSource) -> WebSource {
                 if !v.is_empty() { manual_version = v; probed_candidate_url = u; s.download_filename = name; break; }
             }
         }
+    }
+    if probed_candidate_url.is_empty() && direct_download.is_empty() && manual_version.is_empty() && s.version_regex.trim().is_empty() && s.download_regex.trim().is_empty() && !html.is_empty() && (auto_version(&html).is_empty() || auto_download_candidates(&html, &s.url).is_empty()) {
+        if let Some((url, name, ver)) = discover_spa_download(&html, &s.url) { probed_candidate_url = url; s.download_filename = name; manual_version = ver; }
     }
     let latest = if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
         match Regex::new(&s.version_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("版本正则无效：{e}"); return s; } }
@@ -353,6 +456,13 @@ mod tests {
         assert_eq!(auto_version(html), "");
         let c = auto_download_candidates(html, "https://music.163.com/#/download");
         assert_eq!(c.first().map(String::as_str), Some("https://music.163.com/download/pc/latest"));
+    }
+    #[test]
+    fn picks_windows_installer_from_config_json() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"data":{"darwin_local_version":"9.9.9","macDmgUrl":"https://x/App_v9.9.9.dmg","winInstallerUrl":"https://x/App_v1.2.3_x64.exe"}}"#).unwrap();
+        let (url, ver) = pick_installer_from_json(&v).expect("installer");
+        assert_eq!(url, "https://x/App_v1.2.3_x64.exe");
+        assert_eq!(ver, "1.2.3");
     }
     #[test]
     fn manual_version_and_direct_link_work_without_page_parse() {
