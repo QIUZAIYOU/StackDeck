@@ -568,6 +568,34 @@ html[data-booting] .page-inner > :not(.page-heading):not(.sd-data-loading) { dis
 @keyframes sd-spin { to { transform: rotate(360deg); } }
 @media (max-width: 979px) { .sd-skel-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
+/* ── 行内骨架 / 更新进度 / 更新结果 ───────────────── */
+.sd-inline-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 14px; }
+.sd-inline-skeleton .sd-skel-rows { min-height: 180px; }
+.up-summary { min-height: 20px; }
+.up-summary-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.up-progress { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.up-progress[hidden] { display: none; }
+.up-progress-bar { flex: 1 1 220px; max-width: 380px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.up-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--signal); transition: width .2s ease; }
+.up-progress.is-indeterminate .up-progress-fill { width: 35%; animation: up-indeterminate 1.1s ease-in-out infinite; }
+@keyframes up-indeterminate { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.up-progress-text { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.up-result-mask { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .52); backdrop-filter: blur(3px); }
+.up-result-card { width: min(680px, 100%); max-height: min(78vh, 720px); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 22px 60px rgba(0, 0, 0, .3); overflow: hidden; }
+.up-result-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 20px 10px; }
+.up-result-head h3 { margin: 0 0 4px; font-size: 17px; }
+.up-result-head p { margin: 0; }
+.up-result-summary { display: flex; gap: 8px; padding: 0 20px 12px; }
+.up-result-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 20px 6px; display: flex; flex-direction: column; gap: 8px; }
+.up-result-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.up-result-mark { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #fff; background: var(--ok, #188a62); }
+.up-result-item.is-fail .up-result-mark { background: var(--danger, #b33a2e); }
+.up-result-main { min-width: 0; }
+.up-result-main strong { display: block; font-size: 13px; margin-bottom: 2px; }
+.up-result-main p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+.up-result-foot { display: flex; justify-content: flex-end; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
+
+
 /* rail 变高后的节奏收紧，保证 1280×800 一屏放得下 */
 .brand { margin-bottom: 18px; }
 .nav-item { min-height: 32px; }

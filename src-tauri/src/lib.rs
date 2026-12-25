@@ -230,6 +230,7 @@ fn add_source(repo: String, program: String, local_version: String) -> Value {
         latest_version: String::new(),
         asset: String::new(),
         asset_url: String::new(),
+        asset_sha256: String::new(),
         release_date: String::new(),
         prerelease: false,
         status: "ok".into(),
@@ -566,6 +567,9 @@ async fn rollback_operation(history_id: String) -> Value {
 }
 
 #[tauri::command]
+fn download_progress(id: String) -> Value { stackcore::features::download_progress(&id) }
+
+#[tauri::command]
 async fn download_update(id: String) -> Value {
     match tokio::task::spawn_blocking(move || stackcore::features::download_update(&id)).await {
         Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("下载任务失败: {e}")}),
@@ -650,7 +654,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, download_progress, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

@@ -35,6 +35,9 @@ pub struct GithubSource {
     pub latest_version: String,
     pub asset: String,
     pub asset_url: String,
+    /// GitHub 发布资产提供的 SHA-256 摘要（小写十六进制；旧数据或未提供时为空）
+    #[serde(default)]
+    pub asset_sha256: String,
     pub release_date: String,
     pub prerelease: bool,
     pub status: String, // ok | confirm | prerelease_only | paused | error

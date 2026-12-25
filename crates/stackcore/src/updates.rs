@@ -26,6 +26,15 @@ struct Asset {
     name: String,
     browser_download_url: String,
     size: u64,
+    #[serde(default)]
+    digest: Option<String>,
+}
+
+/// 规范化 GitHub 资产摘要（sha256:<hex>）为 64 位小写十六进制；无效或缺失返回空。
+pub fn normalize_sha256(digest: &str) -> String {
+    let t = digest.trim();
+    let hex = t.strip_prefix("sha256:").or_else(|| t.strip_prefix("SHA256:")).unwrap_or(t);
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) { hex.to_ascii_lowercase() } else { String::new() }
 }
 
 pub const API: &str = "https://api.github.com";
@@ -230,9 +239,13 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
             s.latest_version = chosen.tag_name.trim_start_matches('v').to_string();
             s.release_date = chosen.published_at.chars().take(10).collect();
             s.prerelease = chosen.prerelease;
+            s.asset.clear();
+            s.asset_url.clear();
+            s.asset_sha256.clear();
             if let Some(a) = pick_asset(&chosen.assets) {
                 s.asset = a.name.clone();
                 s.asset_url = a.browser_download_url.clone();
+                s.asset_sha256 = a.digest.as_deref().map(normalize_sha256).unwrap_or_default();
             }
             s.status = if s.latest_version.is_empty() { "error".into() } else if s.status == "prerelease_only" { "prerelease_only".into() } else { "ok".into() };
             s.reason = if s.status == "prerelease_only" {
@@ -245,8 +258,13 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
     }
 }
 
-/// 下载一个资产到仓库目录
+/// 下载一个资产到仓库目录（不报告进度）。
 pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>) -> std::result::Result<String, String> {
+    download_asset_with_progress(url, dest_dir, file_name, token, |_, _| {})
+}
+
+/// 流式下载并回调进度：on_progress(已下载字节, 总字节[Content-Length 未知时为 None])。
+pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>, mut on_progress: F) -> std::result::Result<String, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(file_name);
     let agent = download_agent();
@@ -258,23 +276,33 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
     if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
     let mut resp = req.call().map_err(|e| format!("下载失败: {}", e))?;
     if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
+    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()).filter(|n| *n > 0);
     // 流式写盘，不受 ureq read_to_vec 默认 10MB 响应上限影响；限制总大小，失败时清理临时文件。
-    use std::io::Read;
+    use std::io::{Read, Write};
     let tmp = dest_dir.join(format!(".{}.part", file_name));
     let mut file = std::fs::File::create(&tmp).map_err(|e| format!("无法创建临时下载文件：{e}"))?;
-    let copied = {
-        let mut reader = resp.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1);
-        std::io::copy(&mut reader, &mut file)
-    };
-    drop(file);
-    let copied = match copied {
-        Ok(n) => n,
-        Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(format!("下载中断：{e}")); }
-    };
-    if copied > MAX_DOWNLOAD_BYTES {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("安装包超过下载大小上限（{}）", util::human_size(MAX_DOWNLOAD_BYTES)));
+    let mut reader = resp.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1);
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut copied = 0u64;
+    on_progress(0, total);
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(format!("下载中断：{e}")); }
+        };
+        copied += n as u64;
+        if copied > MAX_DOWNLOAD_BYTES {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("安装包超过下载大小上限（{}）", util::human_size(MAX_DOWNLOAD_BYTES)));
+        }
+        if let Err(e) = file.write_all(&buf[..n]) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("写入安装包失败：{e}"));
+        }
+        on_progress(copied, total);
     }
+    drop(file);
     let _ = std::fs::remove_file(&dest);
     if let Err(e) = std::fs::rename(&tmp, &dest) {
         let _ = std::fs::remove_file(&tmp);
@@ -407,7 +435,7 @@ mod tests {
     }
     #[test]
     fn asset_selection_prefers_x64_installer_over_portable_and_zip() {
-        let mk = |name: &str| Asset { name: name.into(), browser_download_url: String::new(), size: 0 };
+        let mk = |name: &str| Asset { name: name.into(), browser_download_url: String::new(), size: 0, digest: None };
         let assets = vec![
             mk("App-1.0-win64-portable.zip"),
             mk("App-1.0-x64-portable.exe"),
@@ -451,11 +479,25 @@ mod tests {
         });
         let dir = std::env::temp_dir().join(format!("stackdeck-download-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let sha = download_asset(&format!("http://{addr}/payload.bin"), &dir, "payload.bin", None).expect("large download should succeed");
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(u64, Option<u64>)>::new()));
+        let captured = events.clone();
+        let sha = download_asset_with_progress(&format!("http://{addr}/payload.bin"), &dir, "payload.bin", None, move |downloaded, total| { captured.lock().unwrap().push((downloaded, total)); }).expect("large download should succeed");
         server.join().unwrap();
         assert_eq!(std::fs::metadata(dir.join("payload.bin")).unwrap().len(), size as u64);
         assert_eq!(sha.len(), 64);
         assert!(!dir.join(".payload.bin.part").exists());
+        let ev = events.lock().unwrap();
+        assert!(ev.len() >= 2);
+        assert_eq!(*ev.last().unwrap(), (size as u64, Some(size as u64)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalizes_github_asset_digest() {
+        let lower = "a".repeat(64);
+        assert_eq!(normalize_sha256(&format!("sha256:{}", lower.to_uppercase())), lower);
+        assert_eq!(normalize_sha256(&lower), lower);
+        assert_eq!(normalize_sha256("sha256:not-a-hash"), "");
+        assert_eq!(normalize_sha256(""), "");
     }
 }

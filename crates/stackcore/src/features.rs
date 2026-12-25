@@ -29,6 +29,26 @@ fn ps_json(script: &str) -> Result<Value, String> {
 const DRIVER_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 static DRIVER_SCAN_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
 static DRIVER_PKG_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+static DOWNLOAD_PROGRESS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> = std::sync::OnceLock::new();
+
+fn progress_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, Value>> {
+    DOWNLOAD_PROGRESS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn set_download_progress(id: &str, phase: &str, downloaded: u64, total: Option<u64>, active: bool) {
+    let percent = total.filter(|t| *t > 0).map(|t| (((downloaded.min(t) as f64) / (t as f64)) * 100.0).round().clamp(0.0, 100.0) as u8);
+    if let Ok(mut g) = progress_map().lock() {
+        g.insert(id.to_string(), json!({"ok": true, "id": id, "active": active, "phase": phase, "downloaded": downloaded, "total": total, "percent": percent}));
+    }
+}
+
+/// 前端下载进度轮询：返回当前资产已下载字节、总字节（Content-Length 未知时为 null）与百分比。
+pub fn download_progress(id: &str) -> Value {
+    if let Ok(g) = progress_map().lock() {
+        if let Some(v) = g.get(id) { return v.clone(); }
+    }
+    json!({"ok": true, "id": id, "active": false, "phase": "idle"})
+}
 
 /// 驱动安装、卸载或用户手动重新扫描后使缓存失效。
 pub fn invalidate_driver_caches() { if let Some(l) = DRIVER_SCAN_CACHE.get() { if let Ok(mut g) = l.lock() { *g = None; } } if let Some(l) = DRIVER_PKG_CACHE.get() { if let Ok(mut g) = l.lock() { *g = None; } } }
@@ -387,7 +407,7 @@ pub fn auto_discover_sources() -> Vec<String> {
         for p in list.iter() {
             let Some(repo) = crate::updates::lookup_known(&p.name) else { continue; };
             if db.sources.iter().any(|s| s.repo.eq_ignore_ascii_case(&repo)) { continue; }
-            db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
+            db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
             added.push(repo);
         }
     }
@@ -587,50 +607,93 @@ pub fn rollback_operation(history_id: &str) -> Result<Value, String> {
 }
 
 
-/// 下载更新源指向的资产到本地仓库并验签。未通过签名的包保留在隔离的 .unverified 名下，不能直接升级。
+/// 下载更新源指向的资产到本地仓库，核对 GitHub 提供的 SHA-256 摘要并校验 Windows 签名（仅作记录）。
 pub fn download_update(id: &str) -> Result<Value, String> {
     let mut db = store::load();
-    let src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
+    let mut src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
+    let token = stored_github_token();
+    // 旧数据没有 asset_sha256：下载前先刷新一次发布信息，补齐 GitHub 提供的 SHA-256 摘要。
+    if crate::updates::normalize_sha256(&src.asset_sha256).is_empty() {
+        let refreshed = crate::updates::check_source(&src, token.as_deref());
+        if !refreshed.asset_url.trim().is_empty() && refreshed.status != "error" {
+            if let Some(slot) = db.sources.iter_mut().find(|s| s.id == id) { *slot = refreshed.clone(); }
+            let _ = store::save(&db);
+            src = refreshed;
+        }
+    }
     if src.asset_url.trim().is_empty() { return Err("这个源没有可下载的资产，请先核对更新。".into()); }
     let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
     let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let token = stored_github_token();
-    let sha = match crate::updates::download_asset(&src.asset_url, &dest_dir, &name, token.as_deref()) {
+    set_download_progress(id, "downloading", 0, None, true);
+    let sha = match crate::updates::download_asset_with_progress(&src.asset_url, &dest_dir, &name, token.as_deref(), |downloaded, total| set_download_progress(id, "downloading", downloaded, total, true)) {
         Ok(sha) => sha,
-        Err(e) => { crate::diagnostics::error("download", &format!("{} 下载 {} 失败：{e}", src.program, src.asset)); return Err(e); }
+        Err(e) => { set_download_progress(id, "error", 0, None, false); crate::diagnostics::error("download", &format!("{} 下载 {} 失败：{e}", src.program, src.asset)); return Err(e); }
     };
     let path = dest_dir.join(&name);
-    let cfg = store::load().settings; let verify = cfg.verify_signature; let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
-    let (signed, status, detail) = if verify { authenticode(&path) } else { (false, "Skipped".into(), "设置已关闭下载签名校验".into()) };
-    if verify && !signed { crate::diagnostics::warn("authenticode", &format!("{} 签名校验未通过：{} {}", name, status, detail)); }
-    let ready = if verify { signed || policy != "block" } else { true };
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    set_download_progress(id, "verifying", size, Some(size.max(1)), true);
+    let cfg = store::load().settings;
+    let verify = cfg.verify_signature;
+    let (signed, win_status, win_detail) = authenticode(&path);
+    let expected = crate::updates::normalize_sha256(&src.asset_sha256);
+    let digest_available = !expected.is_empty();
+    let digest_ok = digest_available && expected.eq_ignore_ascii_case(&sha);
+    if digest_available && !digest_ok {
+        let _ = std::fs::remove_file(&path);
+        let msg = format!("SHA-256 与仓库提供的摘要不一致：仓库提供 {}，下载文件 {}", expected, sha);
+        crate::diagnostics::error("integrity", &format!("{} {}：{msg}", src.program, name));
+        if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = false; s.reason = msg.clone(); }
+        let _ = store::save(&db);
+        set_download_progress(id, "error", 0, None, false);
+        return Ok(json!({"ok":false,"file":name,"sha256":sha,"expected_sha256":expected,"digest_available":true,"digest_ok":false,"signed":signed,"verified":true,"policy":"sha256","signature_status":"DigestMismatch","signature_detail":format!("仓库提供 {}，下载文件 {}", expected, sha),"windows_signature_status":win_status,"windows_signature_detail":win_detail,"message":"SHA-256 与仓库提供的摘要不一致，已删除下载文件并拒绝升级"}));
+    }
+    let ready = true;
+    let (integrity_status, integrity_detail) = if digest_ok {
+        ("SHA256Match".to_string(), format!("SHA-256 与仓库提供的摘要一致（{}）", &sha[..sha.len().min(16)]))
+    } else {
+        crate::diagnostics::warn("integrity", &format!("{} {}：仓库未提供 SHA-256 摘要，Windows 签名状态 {}", src.program, name, win_status));
+        let detail = if signed { format!("仓库未提供 SHA-256 摘要；Windows 签名有效：{win_detail}") } else { format!("仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截（{}）", if win_status == "NotSigned" { "文件没有 Windows 数字签名" } else { &win_detail }) };
+        ("SHA256Unavailable".to_string(), detail)
+    };
     let mut db = store::load();
-    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = ready; s.reason = if !verify { "安装包已下载；签名校验已关闭，按当前设置可升级".into() } else if signed { "安装包已下载并通过签名校验".into() } else if policy == "block" { format!("安装包已下载，但签名未通过且策略为拦截：{status}") } else if policy == "confirm" { format!("安装包已下载但未签名；升级前需要确认：{status}") } else { format!("安装包已下载；策略允许未签名包升级：{status}") }; }
+    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) {
+        s.download_ready = ready;
+        s.reason = if digest_ok { format!("安装包已下载；SHA-256 与仓库一致（{}）", &sha[..sha.len().min(12)]) } else { "安装包已下载；仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截".into() };
+    }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if ready { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 签名校验 {}：{} · 无签名策略 {} · 代理 {} · 镜像 {}", name, util::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)), sha, if verify { status.as_str() } else { "Off" }, detail, policy, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, if cfg.mirror_url.is_empty() { "直连" } else { &cfg.mirror_url }), undo: None, rollback_state: "none".into() });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if digest_ok || !digest_available { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 仓库摘要 {} · 完整性 {} · Windows 签名 {}：{} · 代理 {} · 镜像 {}", name, util::human_size(size), sha, if digest_available { expected.as_str() } else { "未提供" }, integrity_status, if verify { win_status.as_str() } else { "Off" }, win_detail, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, if cfg.mirror_url.is_empty() { "直连" } else { &cfg.mirror_url }), undo: None, rollback_state: "none".into() });
     store::save(&db)?;
     let keep = cfg.repo_keep.clamp(1, 20) as usize; let _ = prune_repo(keep); let _ = enforce_repo_cap(cfg.repo_max_mb);
-    Ok(json!({"ok":ready,"file":name,"sha256":sha,"signed":signed,"verified":verify,"policy":policy,"signature_status":status,"signature_detail":detail,"message":if !verify { "下载完成；签名校验已关闭，按无签名策略处理" } else if signed { "下载完成，签名有效，可以升级" } else if ready { "下载完成，签名未通过；按当前策略需要确认或允许升级" } else { "下载完成，但策略拦截未签名安装包，不能升级" }}))
+    set_download_progress(id, "done", size, Some(size.max(1)), false);
+    let message = if digest_ok { "下载完成，SHA-256 与仓库提供的摘要一致，可以升级" } else { "下载完成，仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截，可以升级" };
+    Ok(json!({"ok":ready,"file":name,"sha256":sha,"expected_sha256":expected,"digest_available":digest_available,"digest_ok":digest_ok,"signed":signed,"verified":true,"policy":if digest_ok { "sha256" } else { "unsigned-allowed" },"signature_status":integrity_status,"signature_detail":integrity_detail,"windows_signature_status":win_status,"windows_signature_detail":win_detail,"message":message}))
 }
 
-/// 运行已经下载且验签通过的安装包。支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE；等待重启码单独报告。
-pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
+/// 运行已经下载并核对过的安装包。GitHub 发布包以 SHA-256 摘要为准，Windows 签名仅记录不拦截；支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE。
+pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let mut db = store::load();
     let src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
     if src.asset.trim().is_empty() { return Err("没有已下载的安装包。".into()); }
     let path = store::repo_path().join(src.asset.rsplit('/').next().unwrap_or(""));
     if !path.is_file() { return Err("本地仓库里找不到已下载的安装包，请先下载。".into()); }
-    let cfg = db.settings.clone(); let policy = if cfg.unsigned_policy.is_empty() { "block".to_string() } else { cfg.unsigned_policy.clone() };
-    let (signed, status, detail) = authenticode(&path);
-    if cfg.verify_signature && !signed {
-        if policy == "block" { return Err(format!("安装包签名未通过（{status}：{detail}），当前无签名策略为拦截，不能升级。")); }
-        if policy == "confirm" && !allow_unsigned { return Err(format!("安装包签名未通过（{status}：{detail}），当前策略为升级前确认。确认来源后选择仍要升级。")); }
+    let sha = util::sha256_file(&path).map_err(|e| format!("无法计算安装包 SHA-256：{e}"))?;
+    let expected = crate::updates::normalize_sha256(&src.asset_sha256);
+    if !expected.is_empty() && !expected.eq_ignore_ascii_case(&sha) {
+        let msg = format!("安装包 SHA-256 与仓库提供的摘要不一致：仓库提供 {}，本地文件 {}", expected, sha);
+        crate::diagnostics::error("integrity", &format!("{} 升级被拒绝：{msg}", src.program));
+        if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = false; s.reason = msg.clone(); }
+        let _ = store::save(&db);
+        return Err(msg);
     }
+    let digest_ok = !expected.is_empty();
+    let (signed, win_status, win_detail) = authenticode(&path);
+    let integrity = if digest_ok { "SHA-256 与仓库一致" } else { "仓库未提供 SHA-256 摘要，跳过 Windows 签名拦截" };
     let old_version = src.local_version.clone();
     let previous_asset = store::index_repo().into_iter().find(|it| !it.version.trim().is_empty() && it.version.trim_start_matches('v').eq_ignore_ascii_case(old_version.trim_start_matches('v')) && (it.program.eq_ignore_ascii_case(&src.program) || it.file == src.asset)).map(|it| it.file).unwrap_or_default();
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
     let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c }
         else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
+        else if ext == "zip" { return Err("这个资产是便携压缩包（zip），不是可静默安装的 exe/msi，无法自动安装。请解压后手动覆盖或到发布页下载安装版。".into()); }
         else { return Err("这个资产不是受支持的静默安装包格式。".into()); };
     let started = util::now_unix();
     let status_out = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
@@ -640,11 +703,10 @@ pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
     let success = status_out.success() || wait_restart;
     if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，退出码 {code}{}，签名 {}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, if wait_restart { "（等待重启）" } else { "" }, status, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，退出码 {code}{}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, if wait_restart { "（等待重启）" } else { "" }, src.asset), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;
     Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
 }
-
 
 /// 把用户选中的文件/目录残留移入隔离区，并将可逆项写入历史存根。
 pub fn cleanup_residuals(program_id: &str, ids: Vec<String>) -> Result<Value, String> {
