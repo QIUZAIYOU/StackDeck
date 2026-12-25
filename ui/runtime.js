@@ -463,19 +463,16 @@
   async function pageHistory() {
     const list = $(".split-2 > .panel .panel-body");
     let hist = [];
-    try { const r = await invoke("list_history"); if (r && r.ok) hist = r.items || []; } catch (_) { hist = []; }
+    try { const r = await invoke("list_history_detailed"); if (r && r.ok) hist = r.items || []; } catch (_) { hist = []; }
     if (list) {
-      list.innerHTML = hist.map((h) => `<div class="soft">
-        <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-${h.action === "uninstall" ? "trash" : h.action === "migrate" ? "fork" : "download"}"></use></svg></span>
-        <div class="soft-main">
-          <div class="soft-title"><span class="soft-name">${esc(h.title)}</span><span class="tag tag-${h.result === "ok" ? "ok" : "warn"}">${h.result === "ok" ? "已完成" : "有提示"}</span></div>
-          <div class="soft-sub"><span>${esc(h.program)}</span><span class="dot"></span><span>${timeText(h.created)}</span></div>
-        </div></div>`).join("") || emptyHtml("还没有历史记录", "卸载、迁移和回滚真正执行之后，记录会出现在这里。");
+      list.innerHTML = hist.map((h) => '<div class="soft"><span class="soft-icon"><svg class="icon"><use href="icons.svg#ic-history"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(h.title) + '</span><span class="tag tag-' + (h.result === "ok" ? "ok" : "warn") + '">' + (h.result === "ok" ? "已完成" : "有提示") + '</span></div><div class="soft-sub"><span>' + esc(h.program) + '</span><span class="dot"></span><span>' + timeText(h.created) + '</span></div><div class="small muted" style="margin-top:5px;overflow-wrap:anywhere">' + esc(h.detail || "") + '</div></div><div class="soft-side">' + (h.rollback_state === "available" && h.undo ? '<button class="btn btn-sm" data-rollback="' + esc(h.id) + '" type="button">恢复文件</button>' : '<span class="small muted">' + (h.rollback_state === "rolled_back" ? "已回滚" : "已记录") + '</span>') + '</div></div>').join("") || emptyHtml("还没有历史记录", "卸载、迁移、升级、捕获和清理真正执行之后，记录会出现在这里。");
+      $$("[data-rollback]", list).forEach((b) => { b.onclick = async () => { if (!confirm("恢复这次清理移入隔离区的文件？原位置已有新文件的条目不会覆盖。")) return; b.disabled = true; try { const out = await invoke("rollback_operation", { historyId: b.dataset.rollback }); toast(out.message || out.error || (out.ok ? "已恢复" : "部分恢复"), !out.ok); if (out.ok) await pageHistory(); else b.disabled = false; } catch (e) { toast(String(e), true); b.disabled = false; } }; });
     }
     setTopMeta(`共 ${hist.length} 条历史记录`);
     const note = $(".split-2 > .panel .panel-head .small"); if (note) note.textContent = `共 ${hist.length} 条`;
     const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = hist.length ? `<span class="small muted">共 ${hist.length} 条，已全部列出</span>` : "";
   }
+
 
   async function pageActivity() {
     const body = $(".timeline");
@@ -692,18 +689,15 @@
   async function renderUpdates() {
     const root = $(".page-inner");
     const r = resultError(await invoke("list_github_sources"), "更新源读取失败");
-    const progs = resultError(await invoke("list_programs"), "程序清单读取失败").items || [];
-    const byName = new Map(progs.map((p) => [String(p.name).toLowerCase(), p]));
     const ready = (r.items || []).filter((s) => hasNewer(s));
     const nav = $(".n-updates .nav-count"); if (nav) nav.textContent = ready.length;
-    setTopMeta(`${ready.length} 个待升级`);
-    root.innerHTML = pageHeader("更新队列", "可更新", "只列已经核对到更高版本、且本机确实装着的程序。还没核对的源不在这里冒充更新。")
-      + `<div class="library" style="margin-top:14px"><section class="panel"><div class="list-toolbar"><span>待升级 <strong>${ready.length}</strong> 个</span><span class="small muted">全部列出</span></div><div class="panel-body soft-list"></div></section><aside class="panel detail"><div class="detail-body">${emptyHtml("先核对更新源", "到「GitHub 更新源」完成核对后，确实有新版本的程序会进入这里。")}</div></aside></div>`;
-    const list = $(".soft-list", root);
-    list.innerHTML = ready.map((s) => {
-      const p = byName.get(String(s.program).toLowerCase()) || { name: s.program, version: s.local_version, publisher: s.repo, traced: true, id: s.id };
-      return rowSoft(p, false, s.latest_version);
-    }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。");
+    setTopMeta(ready.length + " 个待升级");
+    root.innerHTML = pageHeader("更新队列", "可更新", "只列已经核对到更高版本的已安装程序。下载后先记录 SHA-256 并验证 Authenticode 签名；签名未通过的包默认不能升级。")
+      + '<div class="panel" style="margin-top:14px"><div class="list-toolbar"><span>待升级 <strong>' + ready.length + '</strong> 个</span><span class="small muted">旧安装包留在仓库</span></div><div class="panel-body" style="max-height:none">' + (ready.map((s) => {
+        return '<div class="detect-row"><span class="detect-ico is-signal"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(s.program) + ' <span class="version-chip">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span></div><div class="detect-path">' + esc(s.repo) + ' · 资产 ' + esc(s.asset || "未匹配") + ' · ' + esc(s.asset === s.asset ? s.asset : "") + '</div><div class="small muted" data-up-state></div></div><div class="detect-side"><button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + (!s.asset_url ? 'disabled' : '') + ' type="button">下载并校验</button><button class="btn btn-sm btn-signal" data-up-run="' + esc(s.id) + '" ' + (!s.download_ready ? 'disabled' : '') + ' type="button">升级</button></div></div>';
+      }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。到「GitHub 更新源」核对后会出现在这里。")) + '</div></div>';
+    $$("[data-up-dl]", root).forEach((b) => { b.onclick = async () => { const row = b.closest(".detect-row"); const st = $("[data-up-state]", row); b.disabled = true; st.textContent = "正在下载到本地仓库并验签…"; try { const out = await invoke("download_update", { id: b.dataset.upDl }); st.textContent = (out.ok ? "签名有效，可以升级。" : "签名未通过：" + (out.signature_status || "")) + " SHA-256 " + (out.sha256 || ""); toast(out.ok ? "下载并校验完成" : "安装包签名未通过", !out.ok); if (out.ok) setTimeout(() => location.reload(), 700); } catch (e) { st.textContent = String(e); toast(String(e), true); b.disabled = false; } }; });
+    $$("[data-up-run]", root).forEach((b) => { b.onclick = async () => { if (!confirm("运行已下载的安装包进行静默升级？MSI 使用 /qn，EXE 使用 /S；需要重启的结果会明确标记。")) return; const st = $("[data-up-state]", b.closest(".detect-row")); b.disabled = true; st.textContent = "正在安装升级，请保持程序运行…"; try { const out = await invoke("run_upgrade", { id: b.dataset.upRun, allowUnsigned: false }); st.textContent = out.message || (out.error || "升级结束"); toast(out.message || out.error || "升级结束", !out.ok); setTimeout(() => location.reload(), 900); } catch (e) { st.textContent = String(e); toast(String(e), true); b.disabled = false; } }; });
   }
 
   async function renderUninstall() {

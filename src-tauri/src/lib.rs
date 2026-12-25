@@ -368,6 +368,27 @@ fn open_project_link(kind: String) -> Value {
 }
 
 #[tauri::command]
+async fn rollback_operation(history_id: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::rollback_operation(&history_id)).await {
+        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("回滚任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn download_update(id: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::download_update(&id)).await {
+        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("下载任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn run_upgrade(id: String, allow_unsigned: Option<bool>) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::features::run_upgrade(&id, allow_unsigned.unwrap_or(false))).await {
+        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("升级任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
 async fn cleanup_residuals(program_id: String, ids: Vec<String>) -> Value {
     match tokio::task::spawn_blocking(move || stackcore::features::cleanup_residuals(&program_id, ids)).await {
         Ok(Ok(v)) => v,
@@ -431,7 +452,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, run_uninstall,
             assess_migration, run_migration, check_sources, discover_sources,
             add_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
-            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals,
+            verify_repo, import_repo, prune_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, download_update, run_upgrade, rollback_operation,
             index_repo, get_settings, save_settings, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,

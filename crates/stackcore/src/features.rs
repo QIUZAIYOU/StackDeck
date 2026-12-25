@@ -160,6 +160,74 @@ pub fn history_list() -> Vec<Value> {
 
 pub fn repo_dir() -> PathBuf { paths::repo_dir() }
 
+/// 恢复由残留清理移入隔离区的文件；其他动作必须由各自执行器处理，这里不冒充通用回滚。
+pub fn rollback_operation(history_id: &str) -> Result<Value, String> {
+    let mut db = store::load();
+    let entry = db.history.iter_mut().find(|h| h.id == history_id).ok_or("找不到这条历史记录")?;
+    if entry.rollback_state != "available" { return Err("这条记录当前没有可用的回滚存根".into()); }
+    if entry.action != "cleanup" { return Err("这条记录的回滚需要对应执行器；当前可自动恢复的是残留清理移入隔离区的文件。".into()); }
+    let undo = entry.undo.clone().ok_or("这条记录没有保存原始位置")?;
+    let mut restored = Vec::new(); let mut skipped = Vec::new();
+    for (from, backup) in undo.moved.iter().rev() {
+        let src = std::path::Path::new(backup); let dst = std::path::Path::new(from);
+        if !src.exists() { skipped.push(format!("隔离文件已不存在：{backup}")); continue; }
+        if dst.exists() { skipped.push(format!("原位置已有新文件，未覆盖：{from}")); continue; }
+        if let Some(parent) = dst.parent() { let _ = std::fs::create_dir_all(parent); }
+        match std::fs::rename(src, dst) { Ok(()) => restored.push(from.clone()), Err(_) => { if src.is_file() { match std::fs::copy(src, dst) { Ok(_) => { let _ = std::fs::remove_file(src); restored.push(from.clone()); }, Err(e) => skipped.push(format!("{from}：{e}")) } } else { skipped.push(format!("跨卷目录无法直接恢复：{from}")); } } }
+    }
+    entry.rollback_state = if skipped.is_empty() { "rolled_back".into() } else { "available".into() };
+    entry.result = if skipped.is_empty() { "ok".into() } else { "warn".into() };
+    let msg = format!("已恢复 {} 项，跳过 {} 项。{}", restored.len(), skipped.len(), skipped.join("；"));
+    entry.detail = format!("{}\n回滚：{}", entry.detail, msg);
+    store::save(&db)?;
+    Ok(json!({"ok":skipped.is_empty(),"restored":restored,"skipped":skipped,"message":msg}))
+}
+
+
+/// 下载更新源指向的资产到本地仓库并验签。未通过签名的包保留在隔离的 .unverified 名下，不能直接升级。
+pub fn download_update(id: &str) -> Result<Value, String> {
+    let mut db = store::load();
+    let src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
+    if src.asset_url.trim().is_empty() { return Err("这个源没有可下载的资产，请先核对更新。".into()); }
+    let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
+    let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let sha = crate::updates::download_asset(&src.asset_url, &dest_dir, &name, None)?;
+    let path = dest_dir.join(&name);
+    let (signed, status, detail) = authenticode(&path);
+    let mut db = store::load();
+    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.download_ready = signed; s.reason = if signed { "安装包已下载并通过签名校验".into() } else { format!("安装包已下载，但签名未通过：{status}") }; }
+    let now = util::now_unix();
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if signed { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 签名 {}：{}", name, util::human_size(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)), sha, status, detail), undo: None, rollback_state: "none".into() });
+    store::save(&db)?;
+    Ok(json!({"ok":signed,"file":name,"sha256":sha,"signed":signed,"signature_status":status,"signature_detail":detail,"message":if signed { "下载完成，签名有效，可以升级" } else { "下载完成，但 Authenticode 签名未通过" }}))
+}
+
+/// 运行已经下载且验签通过的安装包。支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE；等待重启码单独报告。
+pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
+    let mut db = store::load();
+    let src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
+    if src.asset.trim().is_empty() { return Err("没有已下载的安装包。".into()); }
+    let path = store::repo_path().join(src.asset.rsplit('/').next().unwrap_or(""));
+    if !path.is_file() { return Err("本地仓库里找不到已下载的安装包，请先下载。".into()); }
+    let (signed, status, detail) = authenticode(&path);
+    if !signed && !allow_unsigned { return Err(format!("安装包签名未通过（{status}：{detail}），默认不升级。确认来源后可选择仍要升级。")); }
+    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c }
+        else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
+        else { return Err("这个资产不是受支持的静默安装包格式。".into()); };
+    let started = util::now_unix();
+    let status_out = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
+    let code = status_out.code().unwrap_or(-1);
+    let wait_restart = code == 3010 || code == 1641;
+    let success = status_out.success() || wait_restart;
+    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
+    let now = util::now_unix();
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，退出码 {code}{}，签名 {}。旧安装包保留在仓库 {}", src.local_version, src.latest_version, src.asset, if wait_restart { "（等待重启）" } else { "" }, status, src.asset), undo: None, rollback_state: "none".into() });
+    store::save(&db)?;
+    Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
+}
+
+
 /// 把用户选中的文件/目录残留移入隔离区，并将可逆项写入历史存根。
 pub fn cleanup_residuals(program_id: &str, ids: Vec<String>) -> Result<Value, String> {
     let programs = inventory::list_programs()?;
