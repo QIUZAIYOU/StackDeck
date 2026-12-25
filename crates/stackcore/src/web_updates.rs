@@ -228,10 +228,14 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
     let origin = origin_of(page_url); if origin.is_empty() { return None; }
     let mut texts: Vec<String> = vec![html.to_string()];
     if let Ok(re) = Regex::new(r#"(?is)<script[^>]+src=(?:"([^"]+)"|'([^']+)'|([^\s>]+))"#) {
-        for c in re.captures_iter(html).take(30) {
-            let Some(m) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)) else { continue };
-            let u = resolve(page_url, m.as_str().trim());
-            if u.starts_with("http") { if let Ok(js) = fetch_text_with_referer(&u, page_url) { texts.push(js); } }
+        let urls: Vec<String> = re.captures_iter(html).take(30).filter_map(|c| c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|m| resolve(page_url, m.as_str().trim()))).filter(|u| u.starts_with("http")).collect();
+        // 分 8 个一批并行抓取脚本 chunk，避免 Next.js 等页面 20+ 个 chunk 串行等待。
+        for batch in urls.chunks(8) {
+            let fetched: Vec<String> = std::thread::scope(|scope| {
+                let handles: Vec<_> = batch.iter().map(|u| scope.spawn(move || fetch_text_with_referer(u, page_url).ok())).collect();
+                handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+            });
+            texts.extend(fetched);
         }
     }
     // 脚本里直接写死的安装包 URL（例如百度网盘 semdownload 的渠道包）：收集所有 exe/msi，选版本号最高的一个（同版本优先官网默认渠道）。
@@ -291,18 +295,24 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
         if p.contains("cmsdata") { api_urls.push(format!("{}{}?do=client&adCode=1", origin, p)); }
         api_urls.push(format!("{}{}", origin, p));
     }
-    for u in api_urls {
-        if let Ok(body) = fetch_text_with_referer(&u, page_url) {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body) {
-                if let Some((dl, ver)) = pick_installer_from_json(&v) {
-                    let url = dl.trim().to_string();
-                    let name = if let Some(n) = head_installer_filename(&url) { n } else { url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string() };
-                    let version = if !ver.is_empty() { ver } else { version_from_filename(&name) };
-                    if !version.is_empty() { return Some((url, name, version)); }
-                }
-            }
-        }
+    // API 候选分批并行探测（每批 6 个），命中即停，避免十几个接口串行等超时。
+    let mut found_api: Option<(String, String, String)> = None;
+    for batch in api_urls.chunks(6) {
+        let results: Vec<Option<(String, String, String)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = batch.iter().map(|u| scope.spawn(move || {
+                let body = fetch_text_with_referer(u, page_url).ok()?;
+                let v = serde_json::from_str::<serde_json::Value>(&body).ok()?;
+                let (dl, ver) = pick_installer_from_json(&v)?;
+                let url = dl.trim().to_string();
+                let name = if let Some(n) = head_installer_filename(&url) { n } else { url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string() };
+                let version = if !ver.is_empty() { ver } else { version_from_filename(&name) };
+                if version.is_empty() { None } else { Some((url, name, version)) }
+            })).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or(None)).collect()
+        });
+        if let Some(found) = results.into_iter().flatten().next() { found_api = Some(found); break; }
     }
+    if let Some(found) = found_api { return Some(found); }
     // 最后退回脚本里写死的安装包 URL（仅当没有任何可用配置 API / 清单时）。
     if let Some(found) = best_exe { return Some(found); }
     if let Some(url) = stable_exe {

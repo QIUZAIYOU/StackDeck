@@ -238,18 +238,22 @@
   let sdGithubSourceCount = 0, sdWebSourceCount = 0;
   let webSourcesRefresh = null;
   let sdGithubUpdateCount = 0, sdWebUpdateCount = 0;
+  let navRefreshSeq = 0;
   const isPendingWebSource = (w) => !!(w && w.status === "ok" && w.update_available && w.download_url);
   function syncUpdateCounts() {
+    navRefreshSeq += 1;
     const total = sdGithubUpdateCount + sdWebUpdateCount;
     $$(".n-updates .nav-count").forEach((e) => { e.textContent = String(total); });
   }
   function syncSourceCounts() {
+    navRefreshSeq += 1;
     const total = sdGithubSourceCount + sdWebSourceCount;
     $$(".n-sources .nav-count").forEach((e) => { e.textContent = String(total); });
     const gh = $("#source-tabs [data-src-count='github']"); if (gh) gh.textContent = String(sdGithubSourceCount);
     const web = $("#source-tabs [data-src-count='web']"); if (web) web.textContent = String(sdWebSourceCount);
   }
   async function refreshNavCounts() {
+    const seq = ++navRefreshSeq;
     const set = (sel, n, all) => { (all ? $$(sel) : [$(sel)]).forEach((e) => { if (e) e.textContent = n; }); };
     const results = await Promise.all([
       invoke("list_programs").catch(() => null),
@@ -261,6 +265,8 @@
     const srcs = (results[1] && results[1].ok && results[1].items) || [];
     const repo = (results[2] && results[2].ok && results[2].items) || [];
     const webs = (results[3] && results[3].ok && results[3].items) || [];
+    // 页面渲染期间如果有更新的计数写入（syncUpdateCounts/syncSourceCounts 会递增 seq），丢弃这次旧结果，避免旧计数覆盖新计数。
+    if (seq !== navRefreshSeq) return;
     sdGithubSourceCount = srcs.length; sdWebSourceCount = webs.length;
     sdGithubUpdateCount = srcs.filter(hasNewer).length;
     sdWebUpdateCount = webs.filter(isPendingWebSource).length;
@@ -674,6 +680,7 @@
     if (toggleAdv) toggleAdv.onclick = () => setAdv(!advOpen);
     let editingId = null;
     let lastItems = [];
+    const checkingIds = new Set();
   const openWebEditDialog = (s) => {
     const old = $("#web-edit-dialog"); if (old) old.remove();
     const mask = document.createElement("div"); mask.id = "web-edit-dialog"; mask.className = "sd-dialog-mask";
@@ -705,7 +712,7 @@
       lastItems = items;
       sdWebSourceCount = items.length; sdWebUpdateCount = items.filter(isPendingWebSource).length; syncSourceCounts(); syncUpdateCounts();
       if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
-      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + (s.fixed_link ? '<span class="tag tag-warn" style="margin-left:6px">固定版本直链</span>' : '') + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div>' + (s.bound_program_id ? '<div class="small" style="margin-top:3px;color:var(--signal-ink)">已绑定本机程序：' + esc(s.program) + ' ' + esc(s.local_version || "") + '</div>' : '') + '</div><span class="status-chip">' + esc(s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-bind="' + esc(s.id) + '" type="button">' + (s.bound_program_id ? "更换绑定" : "绑定程序") + '</button><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '<div class="up-progress" data-web-progress="' + esc(s.id) + '" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>').join("");
+      list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + (s.fixed_link ? '<span class="tag tag-warn" style="margin-left:6px">固定版本直链</span>' : '') + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div>' + (s.bound_program_id ? '<div class="small" style="margin-top:3px;color:var(--signal-ink)">已绑定本机程序：' + esc(s.program) + ' ' + esc(s.local_version || "") + '</div>' : '') + '</div><span class="status-chip">' + esc(checkingIds.has(s.id) ? "核对中…" : s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-bind="' + esc(s.id) + '" type="button">' + (s.bound_program_id ? "更换绑定" : "绑定程序") + '</button><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '<div class="up-progress" data-web-progress="' + esc(s.id) + '" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>').join("");
       $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
       const setWebBar = (id, p) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (!box) return; box.hidden = false; const fill = $(".up-progress-fill", box); const txt = $(".up-progress-text", box); const phase = (p && p.phase) || "downloading"; const total = Number((p && p.total) || 0); const dl = Number((p && p.downloaded) || 0); box.classList.remove("is-indeterminate"); if (phase === "done") { fill.style.width = "100%"; txt.textContent = "下载完成，正在追踪安装…"; } else if (phase === "verifying") { fill.style.width = "100%"; txt.textContent = "已下载，正在核对 SHA-256…"; } else if (p && p.percent != null) { const pct = Math.max(0, Math.min(100, Number(p.percent))); fill.style.width = pct + "%"; txt.textContent = pct + "%" + (total > 0 ? " · " + human(dl) + " / " + human(total) : " · " + human(dl)); } else { box.classList.add("is-indeterminate"); fill.style.width = "35%"; txt.textContent = dl > 0 ? ("已下载 " + human(dl) + (total > 0 ? " / " + human(total) : "")) : "正在连接下载源…"; } };
       const hideWebBar = (id) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (box) box.hidden = true; };
@@ -714,12 +721,36 @@
       $$("[data-web-bind]", list).forEach((b) => { b.onclick = () => { const s = lastItems.find((x) => x.id === b.dataset.webBind); if (s) openBindDialog(s); }; });
       $$("[data-web-remove]", list).forEach((b) => { b.onclick = async () => { if (!(await sdConfirm("移除这个网页更新源？", { title: "移除网页源" }))) return; try { const out = await invoke("remove_web_source", { id: b.dataset.webRemove }); if (!out || !out.ok) toast((out && out.error) || "移除失败", true); await paint(); } catch (e) { toast(String(e), true); } }; });
     };
+    const checkInBackground = (ids) => {
+      const listIds = (ids || []).filter(Boolean);
+      listIds.forEach((id) => checkingIds.add(id));
+      return (listIds.length ? invoke("check_web_sources", { ids: listIds }) : invoke("check_web_sources"))
+        .then((out) => { if (out && out.ok) toast("核对完成：" + out.checked + " 个网页源已更新"); else toast((out && out.error) || "核对失败", true); })
+        .catch((e) => toast("核对失败：" + String(e), true))
+        .finally(async () => { listIds.forEach((id) => checkingIds.delete(id)); try { await paint(); } catch (_) {} });
+    };
     const add = async () => {
       const name = $("#web-name", panel).value.trim(), program = $("#web-program", panel).value.trim(), url = $("#web-url", panel).value.trim(), ver = $("#web-ver-re", panel).value.trim(), dl = $("#web-dl-re", panel).value.trim();
       const manualVersion = $("#web-manual-ver", panel).value.trim(), directDl = $("#web-direct-dl", panel).value.trim();
-      const versionSource = ($("#web-version-source", panel) || {}).value ? $("#web-version-source", panel).value.trim() : "", versionSourceRe = ($("#web-version-source-re", panel) || {}).value ? $("#web-version-source-re", panel).value.trim() : "";
+      const vsrcEl = $("#web-version-source", panel), vsrcReEl = $("#web-version-source-re", panel);
+      const versionSource = vsrcEl ? vsrcEl.value.trim() : "", versionSourceRe = vsrcReEl ? vsrcReEl.value.trim() : "";
       if (!url && !directDl) return toast("请填写官网/下载页 URL，或填写安装包直链", true);
-      try { const wasEdit = !!editingId; const out = wasEdit ? await invoke("update_web_source", { id: editingId, name, program, url, versionRegex: ver, downloadRegex: dl, manualVersion, directDownloadUrl: directDl, versionSourceUrl: versionSource, versionSourceRegex: versionSourceRe }) : await invoke("add_web_source", { name, program, url, versionRegex: ver, downloadRegex: dl, localVersion: "", manualVersion, directDownloadUrl: directDl, versionSourceUrl: versionSource, versionSourceRegex: versionSourceRe }); if (!out || !out.ok) return toast((out && out.error) || (wasEdit ? "保存失败" : "添加失败"), true); toast(wasEdit ? "已保存修改，正在重新核对…" : "已添加网页源，正在核对最新版本…"); if (wasEdit) { editingId = null; if (addBtn) addBtn.textContent = "添加并识别"; if (cancelEditBtn) cancelEditBtn.style.display = "none"; } setAdv(false); await invoke("check_web_sources"); $("#web-name", panel).value = ""; $("#web-program", panel).value = ""; $("#web-url", panel).value = ""; $("#web-ver-re", panel).value = ""; $("#web-dl-re", panel).value = ""; $("#web-manual-ver", panel).value = ""; $("#web-direct-dl", panel).value = ""; const vsEl = $("#web-version-source", panel); if (vsEl) vsEl.value = ""; const vsrEl = $("#web-version-source-re", panel); if (vsrEl) vsrEl.value = ""; clearDraft(["web.name", "web.program", "web.url", "web.ver", "web.dl", "web.manual", "web.direct", "web.versionSource", "web.versionSourceRe"]); await paint(); } catch (e) { toast(String(e), true); }
+      if (addBtn && addBtn.disabled) return; if (addBtn) addBtn.disabled = true;
+      try {
+        const wasEdit = !!editingId;
+        const out = wasEdit ? await invoke("update_web_source", { id: editingId, name, program, url, versionRegex: ver, downloadRegex: dl, manualVersion, directDownloadUrl: directDl, versionSourceUrl: versionSource, versionSourceRegex: versionSourceRe }) : await invoke("add_web_source", { name, program, url, versionRegex: ver, downloadRegex: dl, localVersion: "", manualVersion, directDownloadUrl: directDl, versionSourceUrl: versionSource, versionSourceRegex: versionSourceRe });
+        if (!out || !out.ok) return toast((out && out.error) || (wasEdit ? "保存失败" : "添加失败"), true);
+        const addedId = out.id || "";
+        if (wasEdit) { editingId = null; if (addBtn) addBtn.textContent = "添加并识别"; if (cancelEditBtn) cancelEditBtn.style.display = "none"; }
+        setAdv(false);
+        ["web-name", "web-program", "web-url", "web-ver-re", "web-dl-re", "web-manual-ver", "web-direct-dl", "web-version-source", "web-version-source-re"].forEach((id) => { const el = $("#" + id, panel); if (el) el.value = ""; });
+        clearDraft(["web.name", "web.program", "web.url", "web.ver", "web.dl", "web.manual", "web.direct", "web.versionSource", "web.versionSourceRe"]);
+        if (addedId) checkingIds.add(addedId);
+        await paint();
+        toast(wasEdit ? "已保存到列表，后台正在核对…" : "已添加到列表，后台正在核对最新版本…");
+        checkInBackground(addedId ? [addedId] : []);
+      } catch (e) { toast(String(e), true); }
+      finally { if (addBtn) addBtn.disabled = false; }
     };
     const addBtn = $("#web-add", panel); if (addBtn) addBtn.onclick = add;
     if (cancelEditBtn) cancelEditBtn.onclick = () => { editingId = null; if (addBtn) addBtn.textContent = "添加并识别"; cancelEditBtn.style.display = "none"; setAdv(false); ["web-name", "web-program", "web-url", "web-ver-re", "web-dl-re", "web-manual-ver", "web-direct-dl", "web-version-source", "web-version-source-re"].forEach((id) => { const el = $("#" + id, panel); if (el) el.value = ""; }); clearDraft(["web.name", "web.program", "web.url", "web.ver", "web.dl", "web.manual", "web.direct", "web.versionSource", "web.versionSourceRe"]); toast("已取消编辑"); };
@@ -1793,10 +1824,11 @@
         sources: pageSources, discover: () => { location.replace("sources.html"); }, history: pageHistory, activity: pageActivity, settings: pageSettings,
       };
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
-      // 先完成侧栏计数读取，再渲染页面，避免旧计数异步回来覆盖页面刚写入的正确数量。
-      await refreshNavCounts();
+      // 侧栏计数与当前页面并行加载，不再阻塞首屏；refreshNavCounts 内部用 navRefreshSeq 防旧结果覆盖页面新计数。
+      const navTask = refreshNavCounts();
       await routes[page]();
       ready();
+      navTask.catch(() => {});
       refreshDriverCount();
       if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
     } catch (e) {

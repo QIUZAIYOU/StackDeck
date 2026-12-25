@@ -117,9 +117,10 @@ fn add_web_source(name: String, program: String, url: String, version_regex: Str
     if !vsrc.is_empty() && !(vsrc.starts_with("http://") || vsrc.starts_with("https://")) { return json!({"ok": false, "error": "版本来源页必须以 http:// 或 https:// 开头"}); }
     let name = if name.trim().is_empty() { url.split('/').nth(2).unwrap_or("网页更新源").to_string() } else { name.trim().to_string() };
     let id = format!("web-{}", util::slug(&format!("{}-{}", name, url)));
+    let src_id = id.clone();
     let src = store::WebSource { id, name, program: program.trim().to_string(), url, version_regex: version_regex.trim().to_string(), download_regex: download_regex.trim().to_string(), local_version: local_version.trim().to_string(), manual_version: manual_version.unwrap_or_default().trim().to_string(), direct_download_url: direct, version_source_url: vsrc, version_source_regex: version_source_regex.unwrap_or_default().trim().to_string(), ..Default::default() };
     let mut db = store::load();
-    match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+    match stackcore::web_updates::upsert(&mut db, src) { Ok(()) => json!({"ok": true, "id": src_id}), Err(e) => json!({"ok": false, "error": e}) }
 }
 
 #[tauri::command]
@@ -176,10 +177,17 @@ fn remove_web_source(id: String) -> Value {
 }
 
 #[tauri::command]
-async fn check_web_sources() -> Value {
+async fn check_web_sources(ids: Option<Vec<String>>) -> Value {
     let joined = tokio::task::spawn_blocking(move || {
+        let db = store::load();
+        let targets: Vec<store::WebSource> = db.web_sources.iter().filter(|s| ids.as_ref().map(|list| list.iter().any(|id| id == &s.id)).unwrap_or(true)).cloned().collect();
+        // 多个网页源互相独立，并行核对，避免串行等待所有网络请求。
+        let checked: Vec<store::WebSource> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets.into_iter().map(|s| scope.spawn(move || stackcore::web_updates::check_source(&s))).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
         let mut db = store::load(); let mut n = 0;
-        for s in db.web_sources.clone() { let checked = stackcore::web_updates::check_source(&s); if let Some(slot) = db.web_sources.iter_mut().find(|x| x.id == s.id) { *slot = checked; n += 1; } }
+        for checked_src in checked { if let Some(slot) = db.web_sources.iter_mut().find(|x| x.id == checked_src.id) { *slot = checked_src; n += 1; } }
         let _ = store::save(&db); (n, db.web_sources)
     }).await;
     match joined { Ok((n, sources)) => json!({"ok": true, "checked": n, "sources": sources}), Err(e) => json!({"ok": false, "error": format!("网页更新源核对失败: {e}")}) }
@@ -313,12 +321,18 @@ fn run_migration(program: String, target: String, probe: Option<bool>) -> Value 
 async fn check_sources(token: Option<String>) -> Value {
     let joined = tokio::task::spawn_blocking(move || {
         let token = token.filter(|t| !t.trim().is_empty()).or_else(stackcore::features::stored_github_token);
+        let db = store::load();
+        let targets = db.sources.clone();
+        // GitHub 源核对是纯网络请求，互相独立，并行跑完再统一落盘。
+        let checked: Vec<store::GithubSource> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets.into_iter().map(|s| { let tok = token.clone(); scope.spawn(move || updates::check_source(&s, tok.as_deref())) }).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
         let mut db = store::load();
         let mut n = 0;
-        for s in db.sources.clone() {
-            let checked = updates::check_source(&s, token.as_deref());
-            if let Some(slot) = db.sources.iter_mut().find(|x| x.id == s.id) {
-                *slot = checked;
+        for checked_src in checked {
+            if let Some(slot) = db.sources.iter_mut().find(|x| x.id == checked_src.id) {
+                *slot = checked_src;
                 n += 1;
             }
         }
