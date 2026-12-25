@@ -409,6 +409,7 @@ fn set_general_setting(key: String, value: Value) -> Value {
     match key.as_str() {
         "scan_residual_after_uninstall" => match as_bool(&value) { Some(v) => db.settings.scan_residual_after_uninstall = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "restore_point_before_reg" => match as_bool(&value) { Some(v) => db.settings.restore_point_before_reg = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
+        "language" => match value.as_str() { Some(v @ ("zh-CN" | "en-US")) => db.settings.language = v.into(), _ => return json!({"ok":false,"error":"界面语言只支持 zh-CN 或 en-US"}) },
         "verify_signature" => match as_bool(&value) { Some(v) => db.settings.verify_signature = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "unsigned_policy" => match value.as_str() { Some(v @ ("block" | "confirm" | "allow")) => db.settings.unsigned_policy = v.into(), _ => return json!({"ok":false,"error":"无签名策略无效"}) },
         "proxy_url" => match value.as_str() { Some(v) if v.trim().is_empty() || ((v.starts_with("http://") || v.starts_with("https://") || v.starts_with("socks5://") || v.starts_with("socks4://")) && !v.chars().any(|c| c.is_whitespace())) => db.settings.proxy_url = v.trim().to_string(), _ => return json!({"ok":false,"error":"代理应为 http://、https://、socks5:// 或 socks4:// 地址，且不含空白"}) },

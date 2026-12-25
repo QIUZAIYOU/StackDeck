@@ -48,7 +48,7 @@ for (const f of fs.readdirSync(SRC)) {
     withJs = withJs.replace("</head>", "  " + bootStyle + "\n</head>").replace("<body>", "<body>\n" + bootMarkup);
   }
   // 注入运行时代码（Tauri 可用时才启用）
-  withJs = withJs.replace("</body>", '  <script src="runtime.js"></script>\n</body>');
+  withJs = withJs.replace("</body>", '  <script src="i18n-en.js"></script>\n  <script src="runtime.js"></script>\n</body>');
   fs.writeFileSync(path.join(OUT, f), withJs);
   n++;
 }

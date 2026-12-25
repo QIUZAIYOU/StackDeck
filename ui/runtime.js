@@ -12,6 +12,14 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const listen = window.__TAURI__.event && window.__TAURI__.event.listen;
 
+  /* English UI: exact dictionary generated from real rendered pages plus static runtime messages. */
+  function trText(s) { const d = window.__SD_I18N || {}; const t = String(s).trim(); if (!t) return s; let hit = d[t]; if (hit === undefined) { const p = window.__SD_I18N_PATTERNS || []; for (const pair of p) { const m = t.match(pair[0]); if (m) { hit = t.replace(pair[0], pair[1]); break; } } } if (hit === undefined) return s; return String(s).replace(t, hit); }
+  function applyLanguage(root) { if (window.__sdLang !== "en-US") return; const d = window.__SD_I18N || {}; const base = root || document.body; const w = document.createTreeWalker(base, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode())) { if (!/[一-鿿]/.test(n.nodeValue)) continue; const v = trText(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; } const all = base.querySelectorAll ? base.querySelectorAll("[placeholder],[title],[aria-label]") : []; for (const el of all) { for (const a of ["placeholder", "title", "aria-label"]) { const val = el.getAttribute(a); if (val && /[一-鿿]/.test(val)) { const v = trText(val); if (v !== val) el.setAttribute(a, v); } } } if (/[一-鿿]/.test(document.title)) document.title = trText(document.title); document.documentElement.lang = "en-US"; }
+  let langObserver = null;
+  function startLanguageObserver() { if (window.__sdLang !== "en-US" || langObserver) return; langObserver = new MutationObserver(() => { langObserver.disconnect(); try { applyLanguage(); } finally { langObserver.observe(document.body, { childList: true, subtree: true, characterData: true }); } }); langObserver.observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  window.applyLanguage = applyLanguage;
+
+
   /* 设计稿里的样例只属于设计台。正式窗口在后端返回前不展示任何样例数字、程序名或活动。 */
   function loadingText(text) { return `<p class="small muted" style="padding:16px;margin:0">${esc(text)}</p>`; }
   function emptyHtml(title, desc) { return `<div class="state-card" style="margin:14px;border:0;box-shadow:none"><h3>${esc(title)}</h3><p>${esc(desc)}</p></div>`; }
@@ -538,6 +546,7 @@
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">无签名安装包</div><div class="setting-desc">拦截：签名未通过就不能升级；确认：下载后每次升级都要再次确认；允许：按策略直接进入升级队列。</div></div><div class="setting-ctl"><select class="select" data-gen-select="unsigned_policy" aria-label="无签名安装包"><option value="block">拦截</option><option value="confirm">升级前确认</option><option value="allow">允许</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">下载代理</div><div class="setting-desc">更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连或使用系统环境。</div></div><div class="setting-ctl"><input class="input code-field" type="text" data-gen-text="proxy_url" value="" aria-label="下载代理" placeholder="http://127.0.0.1:7890" style="width:230px"></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">GitHub 镜像</div><div class="setting-desc">只改写 github.com 资产下载地址，例如 https://ghproxy.net；API 核对仍走 GitHub。使用镜像时不会向第三方发送令牌。</div></div><div class="setting-ctl"><input class="input code-field" type="text" data-gen-text="mirror_url" value="" aria-label="GitHub 镜像" placeholder="https://mirror.example" style="width:230px"></div></div>' +
+      '<div class="setting-row"><div class="setting-txt"><div class="setting-name">界面语言</div><div class="setting-desc">简体中文或 English。切换后立即应用；英文界面会翻译页面正文、按钮、标签和前端提示，系统命令原始输出保持原文。</div></div><div class="setting-ctl"><select class="select" id="language-select" aria-label="界面语言"><option value="zh-CN">简体中文</option><option value="en-US">English</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">安装包仓库位置</div><div class="setting-desc" id="repo-loc-status">正在读取仓库位置…</div></div><div class="setting-ctl"><input class="input code-field" id="repo-dir-input" type="text" spellcheck="false" aria-label="仓库位置" style="width:210px"><button class="btn btn-sm" id="repo-dir-save" type="button">迁移</button><button class="btn btn-sm btn-quiet" id="repo-dir-reset" type="button">默认</button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">每个程序保留几个版本</div><div class="setting-desc">下载更新后自动清理超出数量的旧安装包；正在安装的当前版本和更新源指向的待安装包会保留。</div></div><div class="setting-ctl"><select class="select" data-gen-number="repo_keep" aria-label="每个程序保留几个版本"><option value="1">只留当前版本</option><option value="2">最近 2 个</option><option value="3">最近 3 个</option><option value="5">最近 5 个</option></select></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">仓库上限</div><div class="setting-desc">下载更新后若仓库总大小超过上限，从最旧的安装包开始移出，直到不超限；至少保留最新一个文件。</div></div><div class="setting-ctl"><select class="select" data-gen-number="repo_max_mb" aria-label="仓库上限"><option value="512">512 MB</option><option value="1024">1 GB</option><option value="2048">2 GB</option><option value="4096">4 GB</option><option value="8192">8 GB</option></select></div></div>' +
@@ -547,7 +556,7 @@
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">更新源核对间隔</div><div class="setting-desc">保存到本机设置，作为更新源周期核对的间隔；手动核对不受间隔限制。</div></div><div class="setting-ctl"><select class="select" data-gen-number="check_interval_hours" aria-label="更新源核对间隔"><option value="1">每 1 小时</option><option value="6">每 6 小时</option><option value="12">每 12 小时</option><option value="24">每 24 小时</option><option value="168">每 7 天</option></select></div></div></section>';
     if (col && !$("#runtime-general")) col.insertAdjacentHTML("beforeend", generalHtml);
     try {
-      const gs = await invoke("get_settings"); const gset = gs && gs.ok ? gs.settings : {};
+      const gs = await invoke("get_settings"); const gset = gs && gs.ok ? gs.settings : {}; const langSel = $("#language-select"); if (langSel) { langSel.value = gset.language === "en-US" ? "en-US" : "zh-CN"; langSel.onchange = async () => { const out = await invoke("set_general_setting", { key: "language", value: langSel.value }); if (!out.ok) { toast(out.error || "保存失败", true); return; } if (langSel.value === "en-US") { window.__sdLang = "en-US"; applyLanguage(); toast("Language set to English"); } else { toast("界面语言已切换为简体中文"); setTimeout(() => location.reload(), 250); } }; }
       $$("[data-gen-bool]", col).forEach((sw) => { const k = sw.dataset.genBool; sw.setAttribute("aria-checked", String(!!gset[k])); sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_general_setting", { key: k, value: next }); if (out.ok) { sw.setAttribute("aria-checked", String(next)); toast("设置已保存"); } else toast(out.error || "保存失败", true); } finally { sw.disabled = false; } }; });
       $$("[data-gen-select]", col).forEach((sel) => { const k = sel.dataset.genSelect; const allowed = [...sel.options].map((o) => o.value); const fallback = k === "unsigned_policy" ? "block" : "show"; sel.value = allowed.includes(gset[k]) ? gset[k] : fallback; sel.onchange = async () => { const out = await invoke("set_general_setting", { key: k, value: sel.value }); if (!out.ok) { toast(out.error || "保存失败", true); } else toast("设置已保存"); }; });
       $$("[data-gen-text]", col).forEach((inp) => { inp.value = gset[inp.dataset.genText] || ""; inp.onchange = async () => { const out = await invoke("set_general_setting", { key: inp.dataset.genText, value: inp.value.trim() }); if (!out.ok) { toast(out.error || "保存失败", true); } else { inp.value = (out.settings && out.settings[inp.dataset.genText]) || ""; toast("设置已保存"); } }; });
@@ -893,6 +902,7 @@
     wireChrome();
     markAdmin();
     try {
+      try { const ls = await invoke("get_settings"); if (ls && ls.ok && ls.settings && ls.settings.language === "en-US") window.__sdLang = "en-US"; } catch (_) {}
       // 每页只取自己需要的真实数据；首次完整渲染后才揭开加载壳，样例永远不是可见回退。
       const routes = {
         all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,
@@ -902,6 +912,7 @@
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
       await routes[page]();
       ready();
+      if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
     } catch (e) {
       console.warn("StackDeck runtime:", e);
       bootError(e);
