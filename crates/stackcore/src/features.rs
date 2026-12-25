@@ -472,7 +472,8 @@ pub fn driver_packages_force(force: bool) -> Result<Value, String> {
             packages.push(json!({"published":published,"original":get(&["Original Name", "原始名称"]),"provider":get(&["Provider Name", "提供程序名称", "提供商名称"]),"class":get(&["Class Name", "类名称", "类"]),"guid":get(&["Class GUID", "类 GUID"]),"version":get(&["Driver Version", "驱动程序版本"]),"signer":get(&["Signer Name", "签名者名称"])}));
         }
     }
-    let script = r#"$ErrorActionPreference='Stop'; @(Get-PnpDevice -Class Firmware -PresentOnly | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
+    // 没有固件类设备时 Get-PnpDevice 会抛 ObjectNotFound；该项是可选清单，允许为空，但其他错误仍记录。
+    let script = r#"$ErrorActionPreference='Stop'; @(Get-PnpDevice -Class Firmware -PresentOnly -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{name=[string]$_.FriendlyName; status=[string]$_.Status; instance=[string]$_.InstanceId} }) | ConvertTo-Json -Depth 3 -Compress"#;
     let firmware = ps_json(script).unwrap_or_else(|_| json!([]));
     let firmware = if firmware.is_array() { firmware } else if firmware.is_null() { json!([]) } else { json!([firmware]) };
     let fresh = json!({"packages":packages,"firmware":firmware,"raw":raw,"scanned_at":util::now_unix()}); let mut g = lock.lock().map_err(|_| "驱动包缓存锁失效".to_string())?; *g = Some((std::time::Instant::now(), fresh.clone())); Ok(fresh)
