@@ -472,7 +472,12 @@
     if (s.status !== "ok") return false;
     const parse = (v) => { let t = String(v).trim().replace(/^[vV]/, ""); let digits = ""; for (const c of t) { if (/[0-9.]/.test(c)) digits += c; else break; } return digits.split(".").filter(Boolean).map((n) => parseInt(n, 10) || 0); };
     const a = parse(s.local_version), b = parse(s.latest_version);
-    for (let i = 0; i < Math.max(a.length, b.length); i++) { if ((a[i] || 0) !== (b[i] || 0)) return (b[i] || 0) > (a[i] || 0); }
+    const common = Math.min(a.length, b.length);
+    for (let i = 0; i < common; i++) { if (a[i] !== b[i]) return b[i] > a[i]; }
+    if (a.length === b.length) return false;
+    // 3 段及以上前缀一致：本机登记省略了构建号/修订号（如 8.11.7 vs 8.11.7.101），视为同一版本
+    if (common >= 3) return false;
+    for (let i = common; i < Math.max(a.length, b.length); i++) { if ((a[i] || 0) !== (b[i] || 0)) return (b[i] || 0) > (a[i] || 0); }
     return false;
   }
   function normalizeGithubRepo(input) {

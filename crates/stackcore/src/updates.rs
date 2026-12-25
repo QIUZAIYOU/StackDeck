@@ -44,8 +44,16 @@ const USER_AGENT: &str = concat!("StackDeck/", env!("CARGO_PKG_VERSION"));
 pub fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
     let pa = parse_ver(a);
     let pb = parse_ver(b);
-    let n = pa.len().max(pb.len());
-    for i in 0..n {
+    let common = pa.len().min(pb.len());
+    for i in 0..common {
+        if pa[i] != pb[i] { return pa[i].cmp(&pb[i]); }
+    }
+    if pa.len() == pb.len() { return std::cmp::Ordering::Equal; }
+    // 3 段及以上版本：前缀一致时，较短的一方通常是安装登记省略了构建号/修订号
+    // （如本机 8.11.7 / 3.1.46，源上 8.11.7.101 / 3.1.46.205697），按同一版本处理。
+    if common >= 3 { return std::cmp::Ordering::Equal; }
+    // 只有 1~2 段时（如本机 1.2，源上 1.2.1），缺失段按 0 补齐继续比较。
+    for i in common..pa.len().max(pb.len()) {
         let x = pa.get(i).copied().unwrap_or(0);
         let y = pb.get(i).copied().unwrap_or(0);
         if x != y { return x.cmp(&y); }
@@ -553,6 +561,14 @@ mod tests {
         assert!(!is_newer("2.56.1.2", "2.56.1.windows.2"));
         assert!(!is_newer("V291", "291"));
         assert!(is_newer("0.9.7", "0.9.10"));
+        // 本机登记版本省略了构建号/修订号，但已是最新，不能持续提示有更新
+        assert!(!is_newer("8.11.7", "8.11.7.101"));
+        assert!(!is_newer("3.1.46", "3.1.46.205697"));
+        assert!(!is_newer("1.2.3", "1.2.3.4"));
+        assert!(is_newer("8.11.7.100", "8.11.7.101"));
+        assert!(is_newer("8.11.7", "8.11.8.1"));
+        assert!(is_newer("1.2", "1.2.1"));
+        assert!(!is_newer("1.2.3.4", "1.2.3"));
     }
 
     #[test]

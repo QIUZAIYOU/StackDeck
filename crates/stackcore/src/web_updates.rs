@@ -70,7 +70,7 @@ fn auto_version(html: &str) -> String {
         r"(?i)(?:version|版本|ver\.?)\s*[:：]?\s*v?(\d+(?:\.\d+){1,3}(?:[-+][0-9A-Za-z._-]+)?)",
         r"(?i)\bv?(\d+\.\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z._-]+)?)\b",
     ];
-    for pat in patterns {
+    for (pi, pat) in patterns.iter().enumerate() {
         if let Ok(re) = Regex::new(pat) {
             for c in re.captures_iter(&cleaned) {
                 let Some(m) = c.get(1).or_else(|| c.get(0)) else { continue };
@@ -79,6 +79,8 @@ fn auto_version(html: &str) -> String {
                 if after_l.starts_with(".js") || after_l.starts_with(".css") || after_l.starts_with(".min.js") || after_l.starts_with(".png") || after_l.starts_with(".svg") { continue; }
                 let before = &cleaned[..m.start()];
                 if before.ends_with('.') || before.ends_with('/') || before.ends_with('-') || before.ends_with('_') { continue; }
+                // 通用数字模式跳过 HTML 属性值/资源参数（如 height="120.407"）；带 version 关键字的模式不受影响
+                if pi == 1 { let gt = before.rfind('>').map(|i| i + 1).unwrap_or(0); let lt = before.rfind('<').unwrap_or(0); if lt > gt { continue; } let bc = before.chars().last(); let ac = after.chars().next(); if matches!(bc, Some('"') | Some('\'') | Some('=') | Some(':')) || matches!(ac, Some('"') | Some('\'') | Some('/')) { continue; } }
                 let v = m.as_str().trim().trim_start_matches(['v', 'V']).to_string();
                 if !v.is_empty() { return v; }
             }
@@ -96,7 +98,8 @@ fn auto_download_candidates(html: &str, page_url: &str) -> Vec<String> {
                 if let Some(m) = c.get(1) {
                     let u = resolve(page_url, m.as_str());
                     let ul = u.to_lowercase();
-                    if u.starts_with("http") && !u.contains("#/") && !ul.contains("javascript:") && !out.contains(&u) { out.push(u); }
+                    let asset_ext = [".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".css", ".js", ".mp4", ".woff", ".woff2"].iter().any(|e| ul.ends_with(e));
+                    if u.starts_with("http") && !u.contains("#/") && !ul.contains("javascript:") && !asset_ext && !out.contains(&u) { out.push(u); }
                 }
             }
         }
@@ -233,13 +236,14 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
     }
     // 脚本里直接写死的安装包 URL（例如百度网盘 semdownload 的渠道包）：收集所有 exe/msi，选版本号最高的一个（同版本优先官网默认渠道）。
     let mut best_exe: Option<(String, String, String)> = None;
+    let mut stable_exe: Option<String> = None;
     if let Ok(re) = Regex::new(r#"https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+\.(?:exe|msi)"#) {
         for t in &texts {
             for m in re.find_iter(t) {
                 let url = m.as_str().to_string(); let l = url.to_lowercase();
                 if l.contains("mac") || l.contains(".dmg") || l.contains(".apk") || l.contains(".zip") { continue; }
                 let name = url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string();
-                let ver = version_from_filename(&name); if ver.is_empty() { continue; }
+                let ver = version_from_filename(&name); if ver.is_empty() { if stable_exe.is_none() { stable_exe = Some(url.clone()); } continue; }
                 let better = match &best_exe { None => true, Some((_, _, bv)) => crate::updates::compare_version(&ver, bv) == std::cmp::Ordering::Greater };
                 if better { best_exe = Some((url, name, ver)); }
             }
@@ -301,6 +305,10 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
     }
     // 最后退回脚本里写死的安装包 URL（仅当没有任何可用配置 API / 清单时）。
     if let Some(found) = best_exe { return Some(found); }
+    if let Some(url) = stable_exe {
+        let name = url.split(['?', '#']).next().unwrap_or(&url).rsplit('/').next().unwrap_or("update.exe").to_string();
+        return Some((url, name, String::new()));
+    }
     None
 }
 
@@ -371,7 +379,7 @@ pub fn check_source(src: &WebSource) -> WebSource {
     let latest = if !manual_version.is_empty() { manual_version } else if !s.version_regex.trim().is_empty() {
         match Regex::new(&s.version_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| m.as_str().trim().trim_start_matches(['v', 'V']).to_string()).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("版本正则无效：{e}"); return s; } }
     } else { auto_version(&html) };
-    if latest.is_empty() { s.status = "error".into(); s.reason = "未在网页中匹配到版本号，请填写固定版本号或版本正则（捕获组 1 为版本号）".into(); return s; }
+    if latest.is_empty() { if !probed_candidate_url.is_empty() { s.download_url = probed_candidate_url.clone(); s.status = "error".into(); s.reason = format!("已找到下载直链 {}，但无法自动得到版本号：请填固定版本号，或绑定本机程序后用本地版本判断", s.download_url); } else { s.status = "error".into(); s.reason = "未在网页中匹配到版本号，请填写固定版本号或版本正则（捕获组 1 为版本号）".into(); } return s; }
     s.latest_version = latest;
     let download = if !direct_download.is_empty() { direct_download } else if !s.download_regex.trim().is_empty() {
         match Regex::new(&s.download_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| resolve(&s.url, m.as_str())).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("下载链接正则无效：{e}"); return s; } }
@@ -519,6 +527,10 @@ mod tests {
         let (url, ver) = pick_installer_from_json(&v).expect("installer");
         assert_eq!(url, "https://umcdn.quark.cn/x/QuarkCloudDrivePC_V7.7.5.841_pc_mini.exe");
         assert_eq!(ver, "7.7.5.841");
+    }
+    #[test]
+    fn ignores_tag_attribute_numbers_but_finds_visible_version() {
+        assert_eq!(auto_version("<svg width=\"120.407\" height=\"24\" viewBox=\"0 0 120.407 24\">x</svg><p>版本 3.1.46</p>"), "3.1.46");
     }
     #[test]
     fn picks_windows_installer_from_config_json() {
