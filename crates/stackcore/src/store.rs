@@ -294,6 +294,21 @@ mod tests {
     }
 
     #[test]
+    fn older_database_gets_safe_defaults_for_new_settings() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        for key in ["start_with_windows", "verify_signature", "unsigned_policy", "proxy_url", "mirror_url", "repo_keep", "repo_max_mb"] {
+            value.as_object_mut().unwrap().remove(key);
+        }
+        let s: Settings = serde_json::from_value(value).unwrap();
+        assert!(!s.start_with_windows);
+        assert!(s.verify_signature);
+        assert_eq!(s.unsigned_policy, "");
+        assert!(s.proxy_url.is_empty() && s.mirror_url.is_empty());
+        assert_eq!(s.repo_keep, 3);
+        assert_eq!(s.repo_max_mb, 2048);
+    }
+
+    #[test]
     fn missing_history_is_empty_not_seeded() {
         let db: Db = serde_json::from_value(serde_json::json!({
             "version": 1,

@@ -259,3 +259,22 @@ pub fn cards(db: &Db) -> Vec<SourceCard> {
         release_date: s.release_date.clone(),
     }).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn version_comparison_handles_prefixes_and_different_lengths() {
+        assert!(is_newer("1.2.0", "1.3.0"));
+        assert!(is_newer("1.2", "1.2.1"));
+        assert!(!is_newer("v1.2.3", "1.2.3"));
+        assert!(!is_newer("2.0.0", "1.99.99"));
+        assert!(is_newer("", "1.0.0"));
+        assert!(!is_newer("1.0.0", ""));
+    }
+    #[test]
+    fn arch_preference_rejects_arm_builds() {
+        assert!(prefer_arch("Tool-win64-x64.exe"));
+        assert!(!prefer_arch("Tool-arm64.exe"));
+    }
+}

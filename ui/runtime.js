@@ -526,12 +526,12 @@
     const r = await invoke("app_info");
     if (r && r.ok) setTopMeta(`v${r.version} · 数据目录 ${r.data_dir}`);
     const info = (r && r.ok) ? r : { version: "FIELD_UNKNOWN", data_dir: "", repo_dir: "" };
-    // 这些卡片的设计稿控件还没有后端。保留说明，去除假令牌、假代理和会误导当前状态的开关值。
+    // 设计稿里重复或已由真实卡片替代的示例控件直接移出 DOM，不留隐藏占位。
     $$(".settings-card").forEach((card) => {
       $$(".setting-row", card).forEach((row) => {
         const keep = row.querySelector("#data-dir-input, #data-dir-save, #data-dir-reset, select[aria-label='关闭窗口时']");
         const ctl = $(".setting-ctl", row);
-        if (!keep && ctl && $(".switch, select, input, button", ctl)) row.style.display = "none";
+        if (!keep && ctl && $(".switch, select, input, button", ctl)) row.remove();
       });
     });
     const nav = $(".side-nav");
