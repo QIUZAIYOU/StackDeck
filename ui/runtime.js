@@ -1034,6 +1034,32 @@
         const target = (link.getAttribute("href") || "").replace(/^#/, "");
         if (target && !document.getElementById(target)) link.remove();
       });
+      // 侧栏高亮跟随右侧内容滚动：取滚到阅读线以上的最后一张卡片作为当前分组
+      const scrollRoot = $(".page-inner") || col;
+      const links = $$(".side-link", nav);
+      const cards = $$(".settings-card", scrollRoot).filter((c) => c.id);
+      const hasLink = (id) => links.some((l) => (l.getAttribute("href") || "") === "#" + id);
+      const setActive = (id) => { links.forEach((l) => l.classList.toggle("is-active", (l.getAttribute("href") || "") === "#" + id)); };
+      let spyTicking = false;
+      const updateScrollSpy = () => {
+        spyTicking = false;
+        if (!cards.length || !links.length) return;
+        const probe = scrollRoot.getBoundingClientRect().top + Math.min(140, Math.max(70, scrollRoot.clientHeight * 0.26));
+        let current = "";
+        for (const card of cards) { const rc = card.getBoundingClientRect(); if (rc.height > 0 && rc.top <= probe) current = card.id; }
+        if (scrollRoot.scrollTop + scrollRoot.clientHeight >= scrollRoot.scrollHeight - 4) {
+          const last = [...cards].reverse().find((c) => c.height > 0 && hasLink(c.id)); if (last) current = last.id;
+        }
+        if (current && !hasLink(current)) {
+          const idx = cards.findIndex((c) => c.id === current);
+          for (let i = idx; i >= 0; i--) { if (hasLink(cards[i].id)) { current = cards[i].id; break; } }
+        }
+        if (!current) { const first = cards.find((c) => hasLink(c.id)); current = first ? first.id : ""; }
+        if (current) setActive(current);
+      };
+      scrollRoot.addEventListener("scroll", () => { if (!spyTicking) { spyTicking = true; requestAnimationFrame(updateScrollSpy); } }, { passive: true });
+      links.forEach((link) => link.addEventListener("click", () => { const id = (link.getAttribute("href") || "").replace(/^#/, ""); if (id) { setActive(id); setTimeout(updateScrollSpy, 100); } }));
+      updateScrollSpy();
     }
   }
 
