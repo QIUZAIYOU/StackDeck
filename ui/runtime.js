@@ -972,7 +972,6 @@
       if (sel) sel.onchange = () => { prefs.interval_hours = Number(sel.value); persist(); };
     };
     if (listen) listen("update-state", (e) => { view = e.payload; if (page === "settings") paint(); });
-  if (listen) listen("stackdeck:open-updates", () => { if (!location.pathname.endsWith("updates.html")) { location.href = "updates.html"; } });
     paint();
 
     // 数据目录：显示当前位置，改位置时自动迁移

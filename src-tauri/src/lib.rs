@@ -663,7 +663,8 @@ async fn notify_close(app: tauri::AppHandle) -> Value {
 #[tauri::command]
 async fn notify_open_updates(app: tauri::AppHandle) -> Value {
     tray::show_main(&app);
-    let _ = tauri::Emitter::emit(&app, "stackdeck:open-updates", ());
+    // 直接让主窗口跳到可更新页，不依赖前端 event 权限（ACL 可能不允许 event|listen）。
+    if let Some(main) = tauri::Manager::get_webview_window(&app, "main") { let _ = main.eval("window.location.href='updates.html'"); }
     if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
     json!({"ok": true})
 }

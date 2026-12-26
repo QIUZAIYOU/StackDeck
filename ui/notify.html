@@ -21,7 +21,7 @@ body{border:1px solid rgba(120,200,255,.28);border-radius:0}
 </div>
 <script>
 (function(){
-  const T = window.__TAURI__ && window.__TAURI__.core; const E = window.__TAURI__ && window.__TAURI__.event;
+  const T = window.__TAURI__ && window.__TAURI__.core;
   let timer = null;
   async function close(){ try { if (T) await T.invoke("notify_close"); } catch(_){} }
   async function open(){ try { if (T) await T.invoke("notify_open_updates"); } catch(_){ close(); } }
@@ -41,7 +41,6 @@ body{border:1px solid rgba(120,200,255,.28);border-radius:0}
   document.getElementById("card").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   const card = document.getElementById("card");
   card.addEventListener("mouseenter", () => { if (timer) { clearTimeout(timer); timer = null; } });
-  if (E) E.listen("notify-refresh", (e) => render(e.payload));
   if (T) T.invoke("notify_get_payload").then(render).catch(() => {}); else document.getElementById("body").textContent = "有新版本时，会在这里提醒你。";
 })();
 </script></body></html>
