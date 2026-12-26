@@ -874,6 +874,249 @@ async fn upgrade_winget_source(id: String) -> Value {
     match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Winget 升级任务失败: {e}")}) }
 }
 
+fn choco_norm_name(s: &str) -> String { winget_norm(&s.replace("++", "plusplus").replace('+', "plus")) }
+fn choco_base_name(s: &str) -> String { winget_base_norm(&s.replace("++", "plusplus").replace('+', "plus")) }
+
+fn choco_local_for(program: &str, programs: &[stackcore::model::Program]) -> Option<String> {
+    let keys: Vec<String> = vec![winget_norm(program), choco_norm_name(program), winget_base_norm(program), choco_base_name(program)];
+    for p in programs {
+        let pk = [winget_norm(&p.name), choco_norm_name(&p.name), winget_base_norm(&p.name), choco_base_name(&p.name)];
+        if keys.iter().any(|k| !k.is_empty() && pk.iter().any(|x| x == k)) { let v = p.version.trim().to_string(); if !v.is_empty() { return Some(v); } }
+    }
+    None
+}
+
+fn choco_guess_program(package_id: &str, programs: &[stackcore::model::Program]) -> String {
+    let idn = winget_norm(package_id);
+    let mut best: Option<(i32, &str)> = None;
+    for p in programs {
+        let candidates = [winget_norm(&p.name), choco_norm_name(&p.name), winget_base_norm(&p.name), choco_base_name(&p.name)];
+        let mut score = 0;
+        for c in candidates { if !c.is_empty() && c == idn { score = score.max(100); } else if c.len() >= 3 && idn.len() >= 3 && (idn.contains(c.as_str()) || c.contains(&idn)) { score = score.max(40 + c.len().min(idn.len()) as i32); } }
+        if score > 0 && best.map(|(s, _)| score > s).unwrap_or(true) { best = Some((score, p.name.as_str())); }
+    }
+    if let Some((_, n)) = best { return n.to_string(); }
+    let fallback = package_id.rsplit('.').next().unwrap_or(package_id).replace('-', " ");
+    if fallback.trim().is_empty() { package_id.to_string() } else { fallback }
+}
+
+fn choco_find_program(package_id: &str, programs: &[stackcore::model::Program], used: &std::collections::HashSet<String>) -> Option<usize> {
+    let idn = winget_norm(package_id);
+    let mut best: Option<(i32, usize)> = None;
+    for (i, p) in programs.iter().enumerate() {
+        let pn = winget_norm(&p.name);
+        if pn.is_empty() || used.contains(&pn) { continue; }
+        let mut score = 0;
+        for c in [winget_norm(&p.name), choco_norm_name(&p.name), winget_base_norm(&p.name), choco_base_name(&p.name)] {
+            if c.is_empty() { continue; }
+            if c == idn { score = score.max(100); }
+            else if c.len() >= 3 && idn.len() >= 3 && (idn.contains(&c) || c.contains(&idn)) { score = score.max(40 + c.len().min(idn.len()) as i32); }
+        }
+        if score > 0 && best.map(|(s, _)| score > s).unwrap_or(true) { best = Some((score, i)); }
+    }
+    best.map(|(_, i)| i)
+}
+
+#[tauri::command]
+fn list_chocolatey_sources() -> Value {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut changed = false;
+    for c in db.chocolatey_sources.iter_mut() {
+        if let Some(v) = choco_local_for(&c.program, &programs) { if c.local_version != v { c.local_version = v; changed = true; } }
+    }
+    if changed { let _ = store::save(&db); }
+    let caps = winget_stable_caps(&db.web_sources);
+    let items: Vec<Value> = db.chocolatey_sources.iter().map(|c| {
+        let cap = winget_stable_cap(&caps, &c.program);
+        let clamped = cap.as_ref().map(|cp| !c.latest_version.trim().is_empty() && updates::compare_version(&c.latest_version, cp) == std::cmp::Ordering::Greater).unwrap_or(false);
+        let available = c.status == "ok" && !clamped && !c.local_version.trim().is_empty() && !c.latest_version.trim().is_empty() && updates::compare_version(&c.latest_version, &c.local_version) == std::cmp::Ordering::Greater;
+        let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("update_available".into(), json!(available));
+            o.insert("clamped_by_stable".into(), json!(clamped));
+            o.insert("stable_cap".into(), json!(cap.clone().unwrap_or_default()));
+            if clamped { o.insert("reason".into(), json!(format!("Chocolatey 标注最新版 {} 高于更新日志稳定版 {}（可能为灰度或预发布），暂不提示更新；以稳定版 {} 为准", c.latest_version, cap.clone().unwrap_or_default(), cap.clone().unwrap_or_default()))); }
+        }
+        v
+    }).collect();
+    json!({"ok": true, "items": items, "choco_available": stackcore::chocolatey::available()})
+}
+
+#[tauri::command]
+fn add_chocolatey_source(package_id: String, program: Option<String>) -> Value {
+    let pid = match stackcore::chocolatey::clean_id(&package_id) { Ok(v) => v, Err(e) => return json!({"ok": false, "error": e}) };
+    let mut db = store::load();
+    if db.chocolatey_sources.iter().any(|c| c.package_id.eq_ignore_ascii_case(&pid)) { return json!({"ok": false, "error": "这个 Chocolatey 包已经在更新源里了"}); }
+    let programs = inventory::list_programs().unwrap_or_default();
+    let prog = program.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| choco_guess_program(&pid, &programs));
+    let local_version = choco_local_for(&prog, &programs).unwrap_or_default();
+    let id = format!("choco-{}", util::slug(&format!("{}-{}", pid, prog)));
+    db.chocolatey_sources.push(store::ChocolateySource { id: id.clone(), package_id: pid, program: prog, local_version, latest_version: String::new(), status: "unchecked".into(), reason: "等待核对".into(), checked_at: 0 });
+    match store::save(&db) { Ok(()) => json!({"ok": true, "id": id}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn update_chocolatey_source(id: String, package_id: Option<String>, program: Option<String>) -> Value {
+    let mut db = store::load();
+    let Some(slot) = db.chocolatey_sources.iter_mut().find(|c| c.id == id) else { return json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"}); };
+    if let Some(pid) = package_id { let pid = match stackcore::chocolatey::clean_id(&pid) { Ok(v) => v, Err(e) => return json!({"ok": false, "error": e}) }; if slot.package_id != pid { slot.package_id = pid; slot.latest_version.clear(); slot.status = "unchecked".into(); slot.reason = "等待核对".into(); } }
+    if let Some(prog) = program { let prog = prog.trim().to_string(); if !prog.is_empty() { slot.program = prog; } }
+    let programs = inventory::list_programs().unwrap_or_default();
+    if let Some(v) = choco_local_for(&slot.program, &programs) { slot.local_version = v; }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn remove_chocolatey_source(id: String) -> Value {
+    let mut db = store::load(); let before = db.chocolatey_sources.len();
+    db.chocolatey_sources.retain(|c| c.id != id);
+    if db.chocolatey_sources.len() == before { return json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"}); }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+async fn check_chocolatey_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let db = store::load();
+        let targets: Vec<store::ChocolateySource> = db.chocolatey_sources.iter().filter(|c| ids.as_ref().map(|list| list.iter().any(|id| id == &c.id)).unwrap_or(true)).cloned().collect();
+        let checked: Vec<store::ChocolateySource> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets.into_iter().map(|mut c| scope.spawn(move || {
+                c.checked_at = util::now_unix();
+                match stackcore::chocolatey::check_version(&c.package_id) {
+                    Ok(latest) => {
+                        c.status = "ok".into(); c.latest_version = latest.clone();
+                        c.reason = if c.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装程序", latest) }
+                            else if updates::compare_version(&latest, &c.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", c.local_version, latest) }
+                            else { format!("已是最新：本地 {} ，源上 {}", c.local_version, latest) };
+                    }
+                    Err(e) => { c.status = "error".into(); c.reason = e; }
+                }
+                c
+            })).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut db = store::load(); let mut n = 0;
+        for c in checked { if let Some(slot) = db.chocolatey_sources.iter_mut().find(|x| x.id == c.id) { *slot = c; n += 1; } }
+        let _ = store::save(&db); (n, db.chocolatey_sources)
+    }).await;
+    match joined { Ok((n, sources)) => { let _ = notify::check_and_notify(&app, false); json!({"ok": true, "checked": n, "sources": sources}) }, Err(e) => json!({"ok": false, "error": format!("Chocolatey 源核对失败: {e}")}) }
+}
+
+#[tauri::command]
+async fn upgrade_chocolatey_source(id: String) -> Value {
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let db = store::load();
+        let Some(src) = db.chocolatey_sources.iter().find(|c| c.id == id).cloned() else { return Ok(json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"})); };
+        let out = match stackcore::chocolatey::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
+        inventory::invalidate_cache();
+        let programs = inventory::list_programs().unwrap_or_default();
+        let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+        let latest = stackcore::chocolatey::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+        let mut db2 = store::load();
+        if let Some(slot) = db2.chocolatey_sources.iter_mut().find(|c| c.id == id) {
+            if !local.is_empty() { slot.local_version = local.clone(); }
+            if !latest.is_empty() { slot.latest_version = latest.clone(); }
+            slot.status = "ok".into(); slot.checked_at = util::now_unix();
+            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Chocolatey 升级 · 源上 {}", latest) }
+                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Chocolatey 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        }
+        let _ = store::save(&db2);
+        Ok(json!({"ok": true, "message": "Chocolatey 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
+    }).await;
+    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Chocolatey 升级任务失败: {e}")}) }
+}
+
+/// 自动匹配 Chocolatey 包：优先用本机 choco list 读已安装包；没装 choco 时，对已安装程序按名称生成候选包 ID，并发查询社区源确认。
+fn auto_bind_chocolatey_now() -> Result<Value, String> {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut existing: std::collections::HashSet<String> = db.chocolatey_sources.iter().map(|c| c.package_id.to_lowercase()).collect();
+    let mut used_programs: std::collections::HashSet<String> = db.chocolatey_sources.iter().map(|c| winget_norm(&c.program)).filter(|s| !s.is_empty()).collect();
+    let mut added_ids: Vec<String> = Vec::new();
+    let mut matched = 0usize; let mut skipped = 0usize; let mut source_kind = "api";
+    if let Ok(installed) = stackcore::chocolatey::list_installed() {
+        if !installed.is_empty() {
+            source_kind = "choco-cli";
+            for (pkg, ver) in installed {
+                if existing.contains(&pkg) { skipped += 1; continue; }
+                let Some(pi) = choco_find_program(&pkg, &programs, &used_programs) else { continue };
+                matched += 1;
+                let p = &programs[pi]; let pname = p.name.clone(); used_programs.insert(winget_norm(&pname)); existing.insert(pkg.clone());
+                let local = if ver.trim().is_empty() { p.version.trim().to_string() } else { ver.trim().to_string() };
+                let (status, latest, reason) = match stackcore::chocolatey::check_version(&pkg) {
+                    Ok(l) => ("ok".to_string(), l.clone(), if updates::compare_version(&l, &local) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", local, l) } else { format!("已是最新：本地 {} ，源上 {}", local, l) }),
+                    Err(e) => ("error".to_string(), String::new(), e),
+                };
+                let id = format!("choco-{}", util::slug(&format!("{}-{}", pkg, pname)));
+                let mut id = id; if db.chocolatey_sources.iter().any(|c| c.id == id) { id = format!("{}-{}", id, db.chocolatey_sources.len() + 1); }
+                db.chocolatey_sources.push(store::ChocolateySource { id: id.clone(), package_id: pkg, program: pname, local_version: local, latest_version: latest, status, reason, checked_at: util::now_unix() });
+                added_ids.push(id);
+            }
+        }
+    }
+    if added_ids.is_empty() {
+        let winget_bound: std::collections::HashSet<String> = db.winget_sources.iter().map(|w| winget_norm(&w.program)).collect();
+        let mut progs: Vec<&stackcore::model::Program> = programs.iter().filter(|p| {
+            let n = winget_norm(&p.name);
+            !n.is_empty() && !used_programs.contains(&n) && choco_base_name(&p.name).len() >= 3
+        }).collect();
+        progs.sort_by_key(|p| if winget_bound.contains(&winget_norm(&p.name)) { 1 } else { 0 });
+        let mut tasks: Vec<(usize, String)> = Vec::new();
+        for (idx, p) in progs.iter().enumerate() {
+            let cleaned = p.name.replace("++", "plusplus").replace('+', "plus");
+            let words: Vec<String> = cleaned.split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
+            if words.is_empty() { continue; }
+            let all: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+            let mut cands: Vec<String> = Vec::new();
+            let base_alnum = choco_base_name(&p.name);
+            let overrides: &[(&str, &str)] = &[("notepad++", "notepadplusplus"), ("vscode", "vscode"), ("visual studio code", "vscode"), ("github cli", "gh"), ("7-zip", "7zip"), ("mozilla firefox", "firefox")];
+            let lower_name = p.name.to_lowercase();
+            for (k, v) in overrides { if lower_name == *k || base_alnum == winget_norm(k) { cands.push((*v).to_string()); } }
+            let cc = all.concat(); if cc.len() >= 3 { cands.push(cc); }
+            let hy = all.join("-"); if hy.len() >= 3 { cands.push(hy); }
+            let mut seen = std::collections::HashSet::new();
+            cands.retain(|c| seen.insert(c.clone()) && c.len() >= 3 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') && !existing.contains(c));
+            for c in cands.into_iter().take(2) { if tasks.len() >= 100 { break; } tasks.push((idx, c)); }
+            if tasks.len() >= 100 { break; }
+        }
+        let mut found: std::collections::BTreeMap<usize, (String, String)> = std::collections::BTreeMap::new();
+        for chunk in tasks.chunks(8) {
+            let results: Vec<(usize, String, String)> = std::thread::scope(|scope| {
+                let hs: Vec<_> = chunk.iter().map(|(idx, cand)| { let idx = *idx; let cand = cand.clone(); scope.spawn(move || {
+                    match stackcore::chocolatey::check_version(&cand) { Ok(latest) => Some((idx, cand, latest)), Err(_) => None }
+                })}).collect();
+                hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+            });
+            for (idx, id, latest) in results { found.entry(idx).or_insert((id, latest)); }
+        }
+        for (idx, (pkg, latest)) in found {
+            let p = progs[idx]; let pname = p.name.clone(); let pn = winget_norm(&pname);
+            if used_programs.contains(&pn) || existing.contains(&pkg) { continue; }
+            let local = p.version.trim().to_string();
+            let reason = if local.is_empty() { format!("源上 {} · 未匹配到本机已安装程序版本", latest) } else if updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", local, latest) } else { format!("已是最新：本地 {} ，源上 {}", local, latest) };
+            let id = format!("choco-{}", util::slug(&format!("{}-{}", pkg, pname)));
+            let mut id = id; if db.chocolatey_sources.iter().any(|c| c.id == id) { id = format!("{}-{}", id, db.chocolatey_sources.len() + 1); }
+            db.chocolatey_sources.push(store::ChocolateySource { id: id.clone(), package_id: pkg.clone(), program: pname, local_version: local, latest_version: latest, status: "ok".into(), reason, checked_at: util::now_unix() });
+            matched += 1; existing.insert(pkg); used_programs.insert(pn); added_ids.push(id);
+        }
+    }
+    db.settings.chocolatey_autobind_done = true;
+    store::save(&db)?;
+    Ok(json!({"ok": true, "added": added_ids.len(), "matched": matched, "skipped": skipped, "source": source_kind, "added_items": added_ids}))
+}
+
+#[tauri::command]
+async fn auto_bind_chocolatey_sources(app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(auto_bind_chocolatey_now).await;
+    match joined {
+        Ok(Ok(v)) => { if v.get("added").and_then(|x| x.as_u64()).unwrap_or(0) > 0 { let _ = notify::check_and_notify(&app, false); } v }
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("Chocolatey 自动匹配任务失败: {e}")}),
+    }
+}
+
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
 
@@ -1107,11 +1350,24 @@ pub fn run() {
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
             notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
-            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources
+            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources,
+            list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources
         ])
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            let choco_boot_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if store::load().settings.chocolatey_autobind_done { return; }
+                match auto_bind_chocolatey_now() {
+                    Ok(v) => {
+                        let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
+                        stackcore::diagnostics::info("chocolatey", &format!("已自动匹配 Chocolatey 源：新增 {} 个（来源：{}）", added, v.get("source").and_then(|x| x.as_str()).unwrap_or("api")));
+                        if added > 0 { let _ = notify::check_and_notify(&choco_boot_handle, false); }
+                    }
+                    Err(e) => stackcore::diagnostics::warn("chocolatey", &format!("启动自动匹配失败：{e}")),
+                }
+            });
             let wg_boot_handle = app.handle().clone();
             std::thread::spawn(move || {
                 if store::load().settings.winget_autobind_done { return; }

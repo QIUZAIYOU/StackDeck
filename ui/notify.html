@@ -30,8 +30,8 @@ body{border:1px solid rgba(120,200,255,.28);border-radius:0}
     const count = Number(p.count || 0);
     document.getElementById("title").textContent = p.title || "StackDeck 更新提醒";
     document.getElementById("body").textContent = p.body || "";
-    const gh = Number(p.github || 0), web = Number(p.web || 0), wg = Number(p.winget || 0);
-    const parts = []; if (gh) parts.push("GitHub 源 " + gh + " 个"); if (web) parts.push("网页源 " + web + " 个"); if (wg) parts.push("Winget 源 " + wg + " 个");
+    const gh = Number(p.github || 0), web = Number(p.web || 0), wg = Number(p.winget || 0), ch = Number(p.choco || 0);
+    const parts = []; if (gh) parts.push("GitHub 源 " + gh + " 个"); if (ch) parts.push("Chocolatey 源 " + ch + " 个"); if (web) parts.push("网页源 " + web + " 个"); if (wg) parts.push("Winget 源 " + wg + " 个");
     document.getElementById("meta").textContent = (count > 0 && parts.length ? parts.join(" · ") + " · " : "") + "点击查看可更新列表";
     if (timer) clearTimeout(timer);
     const secs = Number(p.duration || 0);

@@ -235,24 +235,25 @@
     set(".n-installers .nav-count", (state.repo || []).length);
     set(".n-uninstall .nav-count", (state.programs || []).length);
   }
-  let sdGithubSourceCount = 0, sdWebSourceCount = 0, sdWingetSourceCount = 0;
+  let sdGithubSourceCount = 0, sdWebSourceCount = 0, sdWingetSourceCount = 0, sdChocolateySourceCount = 0;
   let webSourcesRefresh = null;
-  let sdGithubUpdateCount = 0, sdWebUpdateCount = 0, sdWingetUpdateCount = 0;
+  let sdGithubUpdateCount = 0, sdWebUpdateCount = 0, sdWingetUpdateCount = 0, sdChocolateyUpdateCount = 0;
   let sdPendingUpdateCount = null;
   let navRefreshSeq = 0;
   const isPendingWebSource = (w) => !!(w && w.status === "ok" && w.update_available && w.download_url);
   function syncUpdateCounts() {
     navRefreshSeq += 1;
-    const total = sdPendingUpdateCount !== null ? sdPendingUpdateCount : (sdGithubUpdateCount + sdWebUpdateCount + sdWingetUpdateCount);
+    const total = sdPendingUpdateCount !== null ? sdPendingUpdateCount : (sdGithubUpdateCount + sdWebUpdateCount + sdWingetUpdateCount + sdChocolateyUpdateCount);
     $$(".n-updates .nav-count").forEach((e) => { e.textContent = String(total); });
   }
   function syncSourceCounts() {
     navRefreshSeq += 1;
-    const total = sdGithubSourceCount + sdWebSourceCount + sdWingetSourceCount;
+    const total = sdGithubSourceCount + sdWebSourceCount + sdWingetSourceCount + sdChocolateySourceCount;
     $$(".n-sources .nav-count").forEach((e) => { e.textContent = String(total); });
     const gh = $("#source-tabs [data-src-count='github']"); if (gh) gh.textContent = String(sdGithubSourceCount);
     const web = $("#source-tabs [data-src-count='web']"); if (web) web.textContent = String(sdWebSourceCount);
     const wg = $("#source-tabs [data-src-count='winget']"); if (wg) wg.textContent = String(sdWingetSourceCount);
+    const choco = $("#source-tabs [data-src-count='chocolatey']"); if (choco) choco.textContent = String(sdChocolateySourceCount);
   }
   async function refreshNavCounts() {
     const seq = ++navRefreshSeq;
@@ -263,19 +264,22 @@
       invoke("index_repo").catch(() => null),
       invoke("list_web_sources").catch(() => null),
       invoke("list_winget_sources").catch(() => null),
+      invoke("list_chocolatey_sources").catch(() => null),
     ]);
     const progs = (results[0] && results[0].ok && results[0].items) || [];
     const srcs = (results[1] && results[1].ok && results[1].items) || [];
     const repo = (results[2] && results[2].ok && results[2].items) || [];
     const webs = (results[3] && results[3].ok && results[3].items) || [];
     const wgs = (results[4] && results[4].ok && results[4].items) || [];
+    const chs = (results[5] && results[5].ok && results[5].items) || [];
     // 页面渲染期间如果有更新的计数写入（syncUpdateCounts/syncSourceCounts 会递增 seq），丢弃这次旧结果，避免旧计数覆盖新计数。
     if (seq !== navRefreshSeq) return;
-    sdGithubSourceCount = srcs.length; sdWebSourceCount = webs.length; sdWingetSourceCount = wgs.length;
+    sdGithubSourceCount = srcs.length; sdWebSourceCount = webs.length; sdWingetSourceCount = wgs.length; sdChocolateySourceCount = chs.length;
     sdGithubUpdateCount = srcs.filter(hasNewer).length;
     sdWebUpdateCount = webs.filter(isPendingWebSource).length;
     sdWingetUpdateCount = wgs.filter((w) => w && w.status === "ok" && w.update_available).length;
-    sdPendingUpdateCount = dedupePendingSources(srcs, webs, wgs).length;
+    sdChocolateyUpdateCount = chs.filter((c) => c && c.status === "ok" && c.update_available).length;
+    sdPendingUpdateCount = dedupePendingSources(srcs, webs, wgs, chs).length;
     set(".n-all .nav-count", progs.length);
     set(".n-uninstall .nav-count", progs.length);
     set(".n-migrate .nav-count", progs.filter((p) => String(p.install_location || "").trim()).length);
@@ -503,9 +507,9 @@
     return 0;
   }
   function pendingProgramKey(name) { return String(name || "").toLowerCase().replace(/[\s\-_.·()（）【】\[\]]/g, ""); }
-  function sourceKindLabel(s) { return s && s.__winget ? "Winget 源" : s && s.__web ? "网页源" : "GitHub 源"; }
+  function sourceKindLabel(s) { return s && s.__choco ? "Chocolatey 源" : s && s.__winget ? "Winget 源" : s && s.__web ? "网页源" : "GitHub 源"; }
   /// 汇总三类更新源的待更新项，同一程序只保留版本号最高的来源；版本号相同按 GitHub > Winget > 网页 优先。
-  function dedupePendingSources(ghItems, webItems, wingetItems) {
+  function dedupePendingSources(ghItems, webItems, wingetItems, chocoItems) {
     const map = new Map();
     const consider = (kind, program, localVersion, latestVersion, raw) => {
       if (!latestVersion || !program) return;
@@ -515,9 +519,11 @@
     };
     for (const s of ghItems || []) if (hasNewer(s)) consider("github", s.program || s.repo || "", s.local_version, s.latest_version, s);
     for (const w of wingetItems || []) if (w && w.status === "ok" && w.update_available && w.latest_version) consider("winget", w.program || w.package_id || "", w.local_version, w.latest_version, w);
+    for (const c of chocoItems || []) if (c && c.status === "ok" && c.update_available && c.latest_version) consider("choco", c.program || c.package_id || "", c.local_version, c.latest_version, c);
     for (const w of webItems || []) if (isPendingWebSource(w)) consider("web", w.program || w.name || "", w.local_version, w.latest_version, w);
     return [...map.values()];
   }
+
   function normalizeGithubRepo(input) {
     let s = String(input || "").trim();
     s = s.replace(/^git@github\.com:/i, "");
@@ -675,14 +681,15 @@
       if (check.disabled) return;
       check.disabled = true; setTopMeta(`正在核对 ${n} 个源…`);
       try {
-        const [res, wgres] = await Promise.all([invoke("check_sources", { token: null }).catch((e) => ({ ok: false, error: String(e) })), invoke("check_winget_sources").catch((e) => ({ ok: false, error: String(e) }))]);
-        const g = res && res.ok ? res.checked : 0, w = wgres && wgres.ok ? wgres.checked : 0; const okAll = !!(res && res.ok) && !!(wgres && wgres.ok);
-        toast(okAll ? `核对完成：GitHub ${g} 个，Winget ${w} 个` : ((res && res.error) || (wgres && wgres.error) || "核对失败"), !okAll);
-        if (g + w > 0) location.reload();
+        const [res, wgres, cres] = await Promise.all([invoke("check_sources", { token: null }).catch((e) => ({ ok: false, error: String(e) })), invoke("check_winget_sources").catch((e) => ({ ok: false, error: String(e) })), invoke("check_chocolatey_sources").catch((e) => ({ ok: false, error: String(e) }))]);
+        const g = res && res.ok ? res.checked : 0, w = wgres && wgres.ok ? wgres.checked : 0, c = cres && cres.ok ? cres.checked : 0; const okAll = !!(res && res.ok) && !!(wgres && wgres.ok) && !!(cres && cres.ok);
+        toast(okAll ? ("核对完成：GitHub " + g + " 个，Winget " + w + " 个，Chocolatey " + c + " 个") : ((res && res.error) || (wgres && wgres.error) || (cres && cres.error) || "核对失败"), !okAll);
+        if (g + w + c > 0) location.reload();
       } catch (e) { toast("核对失败：" + String(e), true); } finally { check.disabled = false; }
     };
     await mountWebSources();
     await mountWingetSources();
+    await mountChocolateySources();
     mountSourceTabs();
   }
 
@@ -738,10 +745,62 @@
     if (!lastItems.length && !localStorage.getItem("sd.winget.autobind.v1")) { try { localStorage.setItem("sd.winget.autobind.v1", "1"); } catch (_) {} runAutoBind(true); }
   }
 
+
+  async function mountChocolateySources() {
+    const root = $(".page-inner"); if (!root || $("#chocolatey-sources-panel")) return;
+    const panel = document.createElement("section"); panel.id = "chocolatey-sources-panel"; panel.className = "panel"; panel.style.marginTop = "14px"; panel.setAttribute("aria-label", "Chocolatey 更新源");
+    panel.innerHTML = '<div class="panel-head"><h2>Chocolatey 更新源</h2><span class="small muted" style="margin-left:auto">通过 Chocolatey 社区源 OData 接口查询最新稳定版；同一软件多个来源有更新时只保留最高版本</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:6px"><input id="chocolatey-package-id" class="input code-field" style="flex:1;min-width:260px" placeholder="Chocolatey 包 ID，例如 git" aria-label="Chocolatey 包 ID"><input id="chocolatey-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名"><button id="chocolatey-add" class="btn btn-sm btn-signal" type="button">添加并核对</button><button id="chocolatey-check" class="btn btn-sm" type="button">核对全部</button><button id="chocolatey-autobind" class="btn btn-sm btn-signal" type="button">自动匹配已安装程序</button></div><div class="small muted" id="chocolatey-hint">不知道 Chocolatey 包 ID？点「自动匹配已安装程序」，有 choco 时读取本地已安装包，没有时按已安装程序名查询 Chocolatey 社区源自动绑定；也可以手动填写包 ID（例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">googlechrome</span>）。查询走社区源 OData 接口，升级需要本机有 <span class="mono">choco</span> 命令。</div><div id="chocolatey-list"></div></div>';
+    root.appendChild(panel);
+    const list = $("#chocolatey-list", panel); let checkingIds = new Set(); let lastItems = [];
+    const setChecking = (id, on) => { if (on) checkingIds.add(id); else checkingIds.delete(id); };
+    const paint = async () => {
+      let r; try { r = await invoke("list_chocolatey_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
+      if (!r || !r.ok) { list.innerHTML = emptyHtml("Chocolatey 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
+      const items = r.items || []; lastItems = items;
+      sdChocolateySourceCount = items.length; sdChocolateyUpdateCount = items.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
+      const hint = $("#chocolatey-hint", panel); if (hint && r.choco_available === false) hint.innerHTML = '<strong style="color:var(--danger)">未检测到 choco 命令</strong>：版本查询仍可通过 Chocolatey 社区源完成；执行「用 Chocolatey 升级」前需要先安装 Chocolatey（chocolatey.org/install）。';
+      if (!items.length) { list.innerHTML = '<p class="small muted">还没有 Chocolatey 更新源。填写 Chocolatey 包 ID（例如 <span class="mono">git</span>、<span class="mono">7zip</span>），核对时会调用 Chocolatey 社区源查询最新稳定版并与已安装程序版本比较。</p>'; return; }
+      list.innerHTML = items.map((w) => {
+        const checking = checkingIds.has(w.id);
+        const chip = checking ? "核对中…" : w.clamped_by_stable ? "稳定版为准" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对");
+        return '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(w.program || w.package_id) + '<span class="tag tag-msi" style="margin-left:6px">Chocolatey</span></div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(w.package_id) + '</div></div><span class="status-chip">' + esc(chip) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(w.local_version || "未识别") + ' → ' + esc(w.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-choco-check="' + esc(w.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-choco-upgrade="' + esc(w.id) + '" ' + ((!w.update_available || checking) ? "disabled " : "") + 'type="button">用 Chocolatey 升级</button><button class="btn btn-sm btn-quiet" data-choco-edit="' + esc(w.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-choco-remove="' + esc(w.id) + '" type="button">移除</button></span></div>' + (w.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(w.reason) + '</div>' : "") + '</div>';
+      }).join("");
+      $$("[data-choco-check]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; const id = b.dataset.chocoCheck; b.disabled = true; setChecking(id, true); paint(); try { const out = await invoke("check_chocolatey_sources", { ids: [id] }); toast(out && out.ok ? "Chocolatey 核对完成" : ((out && out.error) || "Chocolatey 核对失败"), !(out && out.ok)); } catch (e) { toast(String(e), true); } finally { setChecking(id, false); await paint(); } }; });
+      $$("[data-choco-upgrade]", list).forEach((b) => { b.onclick = async () => { const w = lastItems.find((x) => x.id === b.dataset.chocoUpgrade); if (!w || b.disabled) return; if (!(await sdConfirm("用 Chocolatey 升级 " + (w.program || w.package_id) + " 到 " + w.latest_version + "？\n会调用 choco upgrade " + w.package_id + " -y，可能需要管理员权限；本机需已安装 Chocolatey。", { title: "用 Chocolatey 升级" }))) return; b.disabled = true; toast("正在通过 Chocolatey 升级，请稍候…"); try { const out = await invoke("upgrade_chocolatey_source", { id: w.id }); toast(out && out.ok ? (out.message || "Chocolatey 升级完成") : ((out && out.error) || "Chocolatey 升级失败"), !(out && out.ok)); } catch (e) { toast(String(e), true); } await paint(); }; });
+      $$("[data-choco-edit]", list).forEach((b) => { b.onclick = async () => { const w = lastItems.find((x) => x.id === b.dataset.chocoEdit); if (!w) return; const pid = await sdPrompt("Chocolatey 包 ID（例如 git、7zip）：", w.package_id, { title: "编辑 Chocolatey 更新源" }); if (pid == null) return; if (!pid.trim()) return toast("Chocolatey 包 ID 不能为空", true); const prog = await sdPrompt("本机程序名（留空保持当前）：", w.program || "", { title: "编辑 Chocolatey 更新源" }); if (prog == null) return; try { const out = await invoke("update_chocolatey_source", { id: w.id, packageId: pid.trim(), program: prog.trim() }); if (!out || !out.ok) return toast((out && out.error) || "保存失败", true); toast("已保存，正在重新核对…"); setChecking(w.id, true); await paint(); invoke("check_chocolatey_sources", { ids: [w.id] }).catch(() => null).finally(async () => { setChecking(w.id, false); await paint(); }); } catch (e) { toast(String(e), true); } }; });
+      $$("[data-choco-remove]", list).forEach((b) => { b.onclick = async () => { const w = lastItems.find((x) => x.id === b.dataset.chocoRemove); if (!w) return; if (!(await sdConfirm("移除 Chocolatey 更新源 " + (w.program || w.package_id) + "？", { title: "移除 Chocolatey 源" }))) return; try { const out = await invoke("remove_chocolatey_source", { id: w.id }); if (!out || !out.ok) return toast((out && out.error) || "移除失败", true); toast("已移除"); await paint(); } catch (e) { toast(String(e), true); } }; });
+    };
+    const addBtn = $("#chocolatey-add", panel); if (addBtn) addBtn.onclick = async () => {
+      const pid = ($("#chocolatey-package-id", panel).value || "").trim(), prog = ($("#chocolatey-program", panel).value || "").trim();
+      if (!pid) return toast("请填写 Chocolatey 包 ID，例如 git、7zip", true);
+      if (addBtn.disabled) return; addBtn.disabled = true;
+      try {
+        const out = await invoke("add_chocolatey_source", { packageId: pid, program: prog || null });
+        if (!out || !out.ok) return toast((out && out.error) || "添加失败", true);
+        $("#chocolatey-package-id", panel).value = ""; $("#chocolatey-program", panel).value = "";
+        setChecking(out.id, true); await paint();
+        toast("已添加到列表，后台正在通过 Chocolatey 核对最新版…");
+        invoke("check_chocolatey_sources", { ids: [out.id] }).then((res) => { toast(res && res.ok ? "Chocolatey 核对完成" : ((res && res.error) || "Chocolatey 核对失败"), !(res && res.ok)); }).catch((e) => toast(String(e), true)).finally(async () => { setChecking(out.id, false); try { await paint(); } catch (_) {} });
+      } catch (e) { toast(String(e), true); } finally { addBtn.disabled = false; }
+    };
+    const checkBtn = $("#chocolatey-check", panel); if (checkBtn) checkBtn.onclick = async () => { if (checkBtn.disabled) return; checkBtn.disabled = true; try { toast("正在核对 Chocolatey 更新源…"); const out = await invoke("check_chocolatey_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个 Chocolatey 源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { checkBtn.disabled = false; } };
+    const runAutoBind = async (auto) => {
+      const btn = $("#chocolatey-autobind", panel); if (btn) btn.disabled = true;
+      try {
+        toast(auto ? "正在用已安装程序自动匹配 Chocolatey 包…" : "正在重新匹配已安装程序…");
+        const out = await invoke("auto_bind_chocolatey_sources");
+        if (out && out.ok) { toast("自动绑定完成：新增 " + out.added + " 个，匹配 " + out.matched + " 个" + (out.skipped ? "，跳过 " + out.skipped + " 个已存在" : "")); await paint(); }
+        else toast((out && out.error) || "自动匹配失败", true);
+      } catch (e) { toast(String(e), true); } finally { if (btn) btn.disabled = false; }
+    };
+    const bindBtn = $("#chocolatey-autobind", panel); if (bindBtn) bindBtn.onclick = () => runAutoBind(false);
+    await paint();
+  }
   function mountSourceTabs() {
     const root = $(".page-inner"); const tabs = $("#source-tabs", root); if (!tabs) return;
     const webPanel = $("#web-sources-panel", root);
     const wingetPanel = $("#winget-sources-panel", root);
+    const chocoPanel = $("#chocolatey-sources-panel", root);
     const ghRoot = $("#design-github-view", root);
     const ghParts = ghRoot ? [ghRoot] : $$(".stats, .toolbar, .gh-grid, .callout", root);
     const guessBtn = $("#guess-sources", root);
@@ -750,6 +809,7 @@
       ghParts.forEach((el) => { el.style.display = mode === "github" ? "" : "none"; });
       if (webPanel) webPanel.style.display = mode === "web" ? "" : "none";
       if (wingetPanel) wingetPanel.style.display = mode === "winget" ? "" : "none";
+      if (chocoPanel) chocoPanel.style.display = mode === "chocolatey" ? "" : "none";
       // 「猜仓库」与 GitHub 使用说明只属于 GitHub 标签，其他标签下不显示
       if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
     };
@@ -1239,23 +1299,24 @@
   async function renderAllPage() {
     const root = $(".page-inner");
     designLoadingShell("正在读取本机程序…", 8);
-    const results = await Promise.all([invoke("list_programs"), invoke("list_github_sources").catch(() => ({ ok: true, items: [] })), invoke("index_repo").catch(() => ({ ok: true, items: [] })), invoke("list_web_sources").catch(() => ({ ok: true, items: [] })), invoke("list_winget_sources").catch(() => ({ ok: true, items: [] }))]);
+    const results = await Promise.all([invoke("list_programs"), invoke("list_github_sources").catch(() => ({ ok: true, items: [] })), invoke("index_repo").catch(() => ({ ok: true, items: [] })), invoke("list_web_sources").catch(() => ({ ok: true, items: [] })), invoke("list_winget_sources").catch(() => ({ ok: true, items: [] })), invoke("list_chocolatey_sources").catch(() => ({ ok: true, items: [] }))]);
     const pr = resultError(results[0], "程序清单读取失败");
-    const progs = pr.items || []; const sources = (results[1] && results[1].items) || []; const repo = (results[2] && results[2].items) || []; const webs = (results[3] && results[3].items) || []; const wgs = (results[4] && results[4].items) || [];
+    const progs = pr.items || []; const sources = (results[1] && results[1].items) || []; const repo = (results[2] && results[2].items) || []; const webs = (results[3] && results[3].items) || []; const wgs = (results[4] && results[4].items) || []; const chs = (results[5] && results[5].items) || [];
     root.innerHTML = PAGE_TEMPLATE;
     const readySources = sources.filter((s) => hasNewer(s));
     const webReady = webs.filter(isPendingWebSource).map((w) => ({ program: w.program || w.name || "网页更新源", latest_version: w.latest_version, __web: true }));
     const wingetReady = wgs.filter((w) => w && w.status === "ok" && w.update_available && w.latest_version).map((w) => ({ program: w.program || w.package_id || "Winget 软件", latest_version: w.latest_version, local_version: w.local_version || "", __winget: true }));
     // 同一软件多源去重：保留最高版本，版本相同按 GitHub > Winget > 网页
-    const rawReadyAll = readySources.concat(wingetReady, webReady);
+    const chocoReady = chs.filter((w) => w && w.status === "ok" && w.update_available && w.latest_version).map((w) => ({ program: w.program || w.package_id || "Chocolatey 软件", latest_version: w.latest_version, local_version: w.local_version || "", __choco: true }));
+    const rawReadyAll = readySources.concat(wingetReady, chocoReady, webReady);
     const readyAll = []; const readyAllMap = new Map();
     for (const s of rawReadyAll) { const key = pendingProgramKey(s.program || ""); if (!key) { readyAll.push(s); continue; } const idx = readyAllMap.get(key); if (idx == null) { readyAllMap.set(key, readyAll.length); readyAll.push(s); } else if (compareVersionText(s.latest_version, readyAll[idx].latest_version) > 0) { readyAll[idx] = s; } }
     const upd = new Map(readyAll.map((s) => [String(s.program).toLowerCase(), s.latest_version]));
     const untraced = progs.filter((p) => !p.traced).length;
     const repoBytes = repo.reduce((a, it) => a + Number(it.size || 0), 0);
-    const readyGh = readyAll.filter((s) => !s.__web && !s.__winget).length, readyWg = readyAll.filter((s) => s.__winget).length, readyWeb = readyAll.filter((s) => s.__web).length;
-    const readyFootParts = []; if (readyGh) readyFootParts.push("GitHub 源 " + readyGh + " 个"); if (readyWg) readyFootParts.push("Winget 源 " + readyWg + " 个"); if (readyWeb) readyFootParts.push("网页源 " + readyWeb + " 个");
-    setStats(root, [String(progs.length), String(readyAll.length), String(untraced), repo.length + "<small>个</small>"], ["来自本机注册表与安装登记", readyFootParts.length ? readyFootParts.join(" · ") : "GitHub / Winget / 网页源均无待更新", "未做安装追踪", "占 " + human(repoBytes) + "，断网也能重装"]);
+    const readyGh = readyAll.filter((s) => !s.__web && !s.__winget && !s.__choco).length, readyWg = readyAll.filter((s) => s.__winget).length, readyCh = readyAll.filter((s) => s.__choco).length, readyWeb = readyAll.filter((s) => s.__web).length;
+    const readyFootParts = []; if (readyGh) readyFootParts.push("GitHub 源 " + readyGh + " 个"); if (readyWg) readyFootParts.push("Winget 源 " + readyWg + " 个"); if (readyCh) readyFootParts.push("Chocolatey 源 " + readyCh + " 个"); if (readyWeb) readyFootParts.push("网页源 " + readyWeb + " 个");
+    setStats(root, [String(progs.length), String(readyAll.length), String(untraced), repo.length + "<small>个</small>"], ["来自本机注册表与安装登记", readyFootParts.length ? readyFootParts.join(" · ") : "GitHub / Winget / Chocolatey / 网页源均无待更新", "未做安装追踪", "占 " + human(repoBytes) + "，断网也能重装"]);
     setTopMeta("共 " + progs.length + " 个程序 · 刚刚读取");
     const nav = $(".n-all .nav-count"); if (nav) nav.textContent = progs.length;
     const acts = $$(".page-heading .heading-actions .btn", root);
@@ -1325,16 +1386,18 @@
     const skCallout = $(".callout", root); if (skCallout) skCallout.style.display = "none";
     const skToolbar = $(".toolbar", root); if (skToolbar) skToolbar.style.display = "none";
     ready();
-    const [r, wres, wgres] = await Promise.all([invoke("list_github_sources"), invoke("list_web_sources").catch(() => ({ ok: true, items: [] })), invoke("list_winget_sources").catch(() => ({ ok: true, items: [] }))]);
+    const [r, wres, wgres, chocres] = await Promise.all([invoke("list_github_sources"), invoke("list_web_sources").catch(() => ({ ok: true, items: [] })), invoke("list_winget_sources").catch(() => ({ ok: true, items: [] })), invoke("list_chocolatey_sources").catch(() => ({ ok: true, items: [] }))]);
     const allSources = (r && r.items) || [];
     const webSources = (wres && wres.ok && wres.items) || [];
     const wingetSources = (wgres && wgres.ok && wgres.items) || [];
+    const chocolateySources = (chocres && chocres.ok && chocres.items) || [];
     const webReady = webSources.filter(isPendingWebSource).map((w) => Object.assign({}, w, { __web: true, program: w.program || w.name || "网页更新源", repo: "网页源 · " + (w.name || w.program || w.url || "未命名"), asset: w.asset || w.download_filename || "安装包待下载", asset_url: w.download_url, link_url: w.url || w.direct_download_url || "", release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: !!w.download_ready, done: false }));
     const wingetReady = wingetSources.filter((w) => w && w.status === "ok" && w.update_available && w.latest_version).map((w) => Object.assign({}, w, { __winget: true, program: w.program || "Winget 软件", repo: "Winget 源 · " + w.package_id, asset: "winget upgrade --id " + w.package_id, asset_url: "", link_url: "https://winget.run/pkg/" + encodeURIComponent(w.package_id || ""), release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: false, done: false }));
     // 同一软件多个来源都待更新时，只保留版本号最高的来源；版本相同按 GitHub > Winget > 网页 优先，其余来源记入 __other_sources
-    const rawReady = allSources.filter((s) => hasNewer(s)).concat(wingetReady, webReady);
+    const chocoReady = chocolateySources.filter((w) => w && w.status === "ok" && w.update_available && w.latest_version).map((w) => Object.assign({}, w, { __choco: true, program: w.program || "Chocolatey 软件", repo: "Chocolatey 源 · " + w.package_id, asset: "choco upgrade " + w.package_id + " -y", asset_url: "", link_url: "https://community.chocolatey.org/packages/" + encodeURIComponent(w.package_id || ""), release_notes: w.reason || "", release_date: "", prerelease: false, download_ready: false, done: false }));
+    const rawReady = allSources.filter((s) => hasNewer(s)).concat(wingetReady, chocoReady, webReady);
     const dedupedReady = []; const dedupeMap = new Map();
-    const sourcePriority = (s) => s.__winget ? 2 : s.__web ? 3 : 1;
+    const sourcePriority = (s) => s.__choco ? 3 : s.__winget ? 2 : s.__web ? 4 : 1;
     for (const s of rawReady) {
       const key = pendingProgramKey(s.program || s.repo || s.name || "");
       if (!key) { dedupedReady.push(s); continue; }
@@ -1350,7 +1413,7 @@
       }
     }
     const readyItems = dedupedReady;
-    sdGithubUpdateCount = rawReady.filter((s) => !s.__web && !s.__winget).length; sdWebUpdateCount = webReady.length; sdWingetUpdateCount = wingetReady.length; sdPendingUpdateCount = readyItems.length; syncUpdateCounts();
+    sdGithubUpdateCount = rawReady.filter((s) => !s.__web && !s.__winget && !s.__choco).length; sdWebUpdateCount = webReady.length; sdWingetUpdateCount = wingetReady.length; sdChocolateyUpdateCount = chocoReady.length; sdPendingUpdateCount = readyItems.length; syncUpdateCounts();
     setTopMeta(readyItems.length + " 个待升级");
     root.innerHTML = PAGE_TEMPLATE;
     const callout = $(".callout", root);
@@ -1443,16 +1506,16 @@
       mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
       document.addEventListener("keydown", onKey);
     };
-    const sourceTag = (s) => s.__winget ? '<span class="tag tag-msi"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg>Winget</span>' : s.__web ? '<span class="tag tag-store"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-window"></use></svg>网页</span>' : '<span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>';
+    const sourceTag = (s) => s.__choco ? '<span class="tag tag-msi"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg>Chocolatey</span>' : s.__winget ? '<span class="tag tag-msi"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg>Winget</span>' : s.__web ? '<span class="tag tag-store"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-window"></use></svg>网页</span>' : '<span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>';
     const renderCallout = () => {
       if (!callout) return;
       callout.style.display = "";
       if (summary) {
         callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg><div><strong>' + esc(summary) + '</strong>' + (lastResults.length ? ' <button class="link-btn" type="button" data-up-show-result>查看结果</button>' : '') + '</div>';
       } else {
-        const ghCount = readyItems.filter((s) => !s.__web && !s.__winget).length, webCount = readyItems.filter((s) => s.__web).length, wgCount = readyItems.filter((s) => s.__winget).length;
-        const parts = []; if (ghCount) parts.push('GitHub 更新源 ' + ghCount + ' 个'); if (wgCount) parts.push('Winget 更新源 ' + wgCount + ' 个'); if (webCount) parts.push('网页更新源 ' + webCount + ' 个');
-        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg><div><strong>' + readyItems.length + ' 个更新：' + (parts.join('，') || '无') + '。</strong>同一软件多个来源只保留版本号最高的来源；GitHub 源下载后核对 SHA-256，Winget 源通过系统 winget 升级，网页源下载后执行追踪安装。</div>';
+        const ghCount = readyItems.filter((s) => !s.__web && !s.__winget && !s.__choco).length, webCount = readyItems.filter((s) => s.__web).length, wgCount = readyItems.filter((s) => s.__winget).length, chCount = readyItems.filter((s) => s.__choco).length;
+        const parts = []; if (ghCount) parts.push('GitHub 更新源 ' + ghCount + ' 个'); if (wgCount) parts.push('Winget 更新源 ' + wgCount + ' 个'); if (chCount) parts.push('Chocolatey 更新源 ' + chCount + ' 个'); if (webCount) parts.push('网页更新源 ' + webCount + ' 个');
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg><div><strong>' + readyItems.length + ' 个更新：' + (parts.join('，') || '无') + '。</strong>同一软件多个来源只保留版本号最高的来源；GitHub 源下载后核对 SHA-256，Winget 与 Chocolatey 源通过各自包管理器升级，网页源下载后执行追踪安装。</div>';
       }
     };
     const selectedSource = () => ordered.find((s) => s.id === selectedDetail) || ordered.find(matches) || ordered[0];
@@ -1462,17 +1525,17 @@
       if (!s) { detail.style.display = "none"; return; }
       detail.style.display = "";
       selectedDetail = s.id;
-      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(s.program) + '</h2><p class="detail-pub">' + esc(s.repo) + ' · ' + esc(s.asset || "未匹配资产") + '</p><div class="detail-tags">' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + '<span class="tag ' + (s.download_ready ? "tag-ok" : "tag-muted") + '">' + (s.__winget ? "由 Winget 升级" : (s.download_ready ? "安装包已就绪" : "尚未下载")) + '</span>' + (s.__other_sources && s.__other_sources.length ? '<span class="tag tag-muted" title="' + esc(s.__other_sources.map((x) => x.label + ' ' + x.version).join('；')) + '">已合并 ' + s.__other_sources.length + ' 个其它来源</span>' : '') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div></div></div><div class="detail-actions">'
+      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(s.program) + '</h2><p class="detail-pub">' + esc(s.repo) + ' · ' + esc(s.asset || "未匹配资产") + '</p><div class="detail-tags">' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + '<span class="tag ' + (s.download_ready ? "tag-ok" : "tag-muted") + '">' + (s.__choco ? "由 Chocolatey 升级" : s.__winget ? "由 Winget 升级" : (s.download_ready ? "安装包已就绪" : "尚未下载")) + '</span>' + (s.__other_sources && s.__other_sources.length ? '<span class="tag tag-muted" title="' + esc(s.__other_sources.map((x) => x.label + ' ' + x.version).join('；')) + '">已合并 ' + s.__other_sources.length + ' 个其它来源</span>' : '') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div></div></div><div class="detail-actions">'
         + '<button class="btn btn-sm btn-quiet" data-up-move="up" data-up-id="' + esc(s.id) + '" title="上移一位" type="button">↑</button>'
         + '<button class="btn btn-sm btn-quiet" data-up-move="down" data-up-id="' + esc(s.id) + '" title="下移一位" type="button">↓</button>'
-        + (s.__winget
-          ? '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>' + (s.done ? "已更新" : ("用 Winget 升级到 " + esc(s.latest_version))) + '</span></button>'
+        + ((s.__winget || s.__choco)
+          ? '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>' + (s.done ? "已更新" : ((s.__choco ? "用 Chocolatey 升级到 " : "用 Winget 升级到 ") + esc(s.latest_version))) + '</span></button>'
           : s.__web
           ? '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("下载并追踪安装到 " + esc(s.latest_version))) + '</span></button>'
           : '<button class="btn btn-sm" data-up-dl="' + esc(s.id) + '" ' + ((!s.asset_url || busy || s.done) ? "disabled " : "") + 'type="button">下载并校验</button>'
             + '<button class="btn btn-sm" data-up-run="' + esc(s.id) + '" ' + ((!s.download_ready || busy || s.done) ? "disabled " : "") + 'type="button">升级</button>'
             + '<button class="btn btn-signal" data-up-one="' + esc(s.id) + '" ' + ((busy || s.done) ? "disabled " : "") + 'type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>' + (s.done ? "已更新" : ("一键更新到 " + esc(s.latest_version))) + '</span></button>')
-        + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>' + (s.__winget ? "由系统 Winget 静默升级" : s.__web ? "下载后核对 SHA-256" : "核对 GitHub SHA-256 摘要") + '</span></div><div class="release-note">' + renderReleaseNotes(s.release_notes) + '</div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#' + (s.__web ? "ic-window" : "ic-github") + '"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || (s.__web ? "网页更新源" : "GitHub Release 更新源")) + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>' + (s.__web ? "打开更新源" : "打开 GitHub 更新源") + '</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
+        + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>' + (s.__choco ? "由系统 Chocolatey 静默升级" : s.__winget ? "由系统 Winget 静默升级" : s.__web ? "下载后核对 SHA-256" : "核对 GitHub SHA-256 摘要") + '</span></div><div class="release-note">' + renderReleaseNotes(s.release_notes) + '</div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#' + (s.__web ? "ic-window" : "ic-github") + '"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || (s.__web ? "网页更新源" : "GitHub Release 更新源")) + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>' + (s.__web ? "打开更新源" : "打开 GitHub 更新源") + '</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
     };
     const paint = () => {
       ordered = sortItems(readyItems);
@@ -1503,7 +1566,7 @@
             + '<label class="up-check-wrap" title="加入一键更新"><input type="checkbox" data-up-check="' + esc(s.id) + '" ' + (selected.has(s.id) ? "checked " : "") + ((busy || s.done) ? "disabled " : "") + 'aria-label="选择 ' + esc(s.program) + '"><span class="up-order">#' + idx + '</span></label>'
             + '<span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-' + icon + '"></use></svg></span>'
             + '<div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(s.program) + '</span>' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div>'
-            + '<div class="soft-sub"><span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.__winget ? "由 Winget 升级" : (s.download_ready ? "安装包已就绪" : "尚未下载")) + '</span></div>'
+            + '<div class="soft-sub"><span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.__choco ? "由 Chocolatey 升级" : s.__winget ? "由 Winget 升级" : (s.download_ready ? "安装包已就绪" : "尚未下载")) + '</span></div>'
             + '<div class="small muted" data-up-state>' + esc(states.get(s.id) || "") + '</div>'
             + '<div class="up-progress" data-up-progress hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>'
             + '<div class="soft-side"><span class="version-chip is-update">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span><span class="tag ' + (s.done ? "tag-ok" : selected.has(s.id) ? "tag-ok" : "tag-muted") + '">' + (s.done ? "已完成" : selected.has(s.id) ? "已选中" : "未选中") + '</span></div>'
@@ -1513,6 +1576,18 @@
       renderDetail();
     };
     const runPipeline = async (s) => {
+      if (s.__choco) {
+        setState(s.id, "正在通过 Chocolatey 升级…");
+        try {
+          const out = await invoke("upgrade_chocolatey_source", { id: s.id });
+          if (out && out.ok) {
+            const msg = out.message || "Chocolatey 升级完成"; setState(s.id, "已更新：" + msg); s.done = true;
+            const ix = readyItems.indexOf(s); if (ix >= 0) readyItems.splice(ix, 1); selected.delete(s.id); if (selectedDetail === s.id) selectedDetail = null; paint();
+            return { ok: true, msg };
+          }
+          const msg = (out && (out.message || out.error)) || "Chocolatey 升级失败"; setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg };
+        } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); return { ok: false, msg }; }
+      }
       if (s.__winget) {
         setState(s.id, "正在通过 Winget 升级…");
         try {
@@ -1623,8 +1698,8 @@
       }
       if (btn.hasAttribute("data-up-one")) {
         await withBusy(async () => {
-          const okText = s.__winget ? ("用 Winget 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 winget upgrade --id " + (s.package_id || "") + " --exact --silent，可能需要管理员权限或应用自身确认。") : s.__web ? ("下载并追踪安装 " + s.program + " " + s.latest_version + "？\n会下载安装包（已下载则直接使用），静默安装并记录安装前后的系统变化。") : ("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？");
-          if (!(await sdConfirm(okText, { title: s.__winget ? "用 Winget 升级" : s.__web ? "下载并追踪安装" : "一键更新" }))) return;
+          const okText = s.__choco ? ("用 Chocolatey 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 choco upgrade " + (s.package_id || "") + " -y，可能需要管理员权限；本机需已安装 Chocolatey。") : s.__winget ? ("用 Winget 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 winget upgrade --id " + (s.package_id || "") + " --exact --silent，可能需要管理员权限或应用自身确认。") : s.__web ?  ("下载并追踪安装 " + s.program + " " + s.latest_version + "？\n会下载安装包（已下载则直接使用），静默安装并记录安装前后的系统变化。") : ("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？");
+          if (!(await sdConfirm(okText, { title: s.__choco ? "用 Chocolatey 升级" : s.__winget ? "用 Winget 升级" : s.__web ? "下载并追踪安装" : "一键更新" }))) return;
           summary = ""; lastResults = []; paint();
           const res = await runPipeline(s);
           lastResults = [{ program: s.program, ok: res.ok, message: res.ok ? ("已更新：" + res.msg) : res.msg }]; summary = res.ok ? "更新完成：成功 1 个" : "更新失败：失败 1 个"; paint();
