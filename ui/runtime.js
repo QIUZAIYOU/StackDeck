@@ -702,7 +702,7 @@
       if (!items.length) { list.innerHTML = '<p class="small muted">还没有 Winget 更新源。填写 Winget 包 ID（例如 <span class="mono">Git.Git</span>），核对时会调用本机 winget 查询最新版并与已安装程序版本比较。</p>'; return; }
       list.innerHTML = items.map((w) => {
         const checking = checkingIds.has(w.id);
-        const chip = checking ? "核对中…" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对");
+        const chip = checking ? "核对中…" : w.clamped_by_stable ? "稳定版为准" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对");
         return '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-layers"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(w.program || w.package_id) + '<span class="tag tag-msi" style="margin-left:6px">Winget</span></div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(w.package_id) + '</div></div><span class="status-chip">' + esc(chip) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(w.local_version || "未识别") + ' → ' + esc(w.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-wg-check="' + esc(w.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-wg-upgrade="' + esc(w.id) + '" ' + ((!w.update_available || checking) ? "disabled " : "") + 'type="button">用 Winget 升级</button><button class="btn btn-sm btn-quiet" data-wg-edit="' + esc(w.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-wg-remove="' + esc(w.id) + '" type="button">移除</button></span></div>' + (w.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(w.reason) + '</div>' : "") + '</div>';
       }).join("");
       $$("[data-wg-check]", list).forEach((b) => { b.onclick = async () => { if (b.disabled) return; const id = b.dataset.wgCheck; b.disabled = true; setChecking(id, true); paint(); try { const out = await invoke("check_winget_sources", { ids: [id] }); toast(out && out.ok ? "Winget 核对完成" : ((out && out.error) || "Winget 核对失败"), !(out && out.ok)); } catch (e) { toast(String(e), true); } finally { setChecking(id, false); await paint(); } }; });
@@ -742,12 +742,16 @@
     const root = $(".page-inner"); const tabs = $("#source-tabs", root); if (!tabs) return;
     const webPanel = $("#web-sources-panel", root);
     const wingetPanel = $("#winget-sources-panel", root);
-    const ghParts = $$(".stats, .toolbar, .gh-grid", root);
+    const ghRoot = $("#design-github-view", root);
+    const ghParts = ghRoot ? [ghRoot] : $$(".stats, .toolbar, .gh-grid, .callout", root);
+    const guessBtn = $("#guess-sources", root);
     const setTab = (mode) => {
       $$("[data-src-tab]", tabs).forEach((b) => { const on = b.dataset.srcTab === mode; b.classList.toggle("is-on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
       ghParts.forEach((el) => { el.style.display = mode === "github" ? "" : "none"; });
       if (webPanel) webPanel.style.display = mode === "web" ? "" : "none";
       if (wingetPanel) wingetPanel.style.display = mode === "winget" ? "" : "none";
+      // 「猜仓库」与 GitHub 使用说明只属于 GitHub 标签，其他标签下不显示
+      if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
     };
     tabs.onclick = (e) => { const b = e.target.closest("[data-src-tab]"); if (b) { setTab(b.dataset.srcTab); uiSessionSet("sources.tab", b.dataset.srcTab); } };
     setTab(uiSessionGet("sources.tab", "github"));

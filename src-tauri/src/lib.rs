@@ -733,6 +733,29 @@ async fn auto_bind_winget_sources(app: tauri::AppHandle) -> Value {
     }
 }
 
+/// 从「带版本来源页的网页源」提取每个程序的权威稳定版版本号（例如更新日志里跳过灰度/预发布后的最高稳定版）。
+fn winget_stable_caps(webs: &[store::WebSource]) -> std::collections::HashMap<String, String> {
+    let mut caps: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for w in webs {
+        if w.status != "ok" || w.version_source_url.trim().is_empty() || w.latest_version.trim().is_empty() { continue; }
+        for raw in [w.program.as_str(), w.name.as_str()] {
+            for key in [winget_norm(raw), winget_base_norm(raw)] {
+                if key.is_empty() { continue; }
+                let newer = caps.get(&key).map(|prev| updates::compare_version(&w.latest_version, prev) == std::cmp::Ordering::Greater).unwrap_or(true);
+                if newer { caps.insert(key, w.latest_version.trim().to_string()); }
+            }
+        }
+    }
+    caps
+}
+
+fn winget_stable_cap(caps: &std::collections::HashMap<String, String>, program: &str) -> Option<String> {
+    for key in [winget_norm(program), winget_base_norm(program)] {
+        if let Some(v) = caps.get(&key) { return Some(v.clone()); }
+    }
+    None
+}
+
 #[tauri::command]
 fn list_winget_sources() -> Value {
     let mut db = store::load();
@@ -742,10 +765,21 @@ fn list_winget_sources() -> Value {
         if let Some(v) = winget_local_for(&w.program, &programs) { if w.local_version != v { w.local_version = v; changed = true; } }
     }
     if changed { let _ = store::save(&db); }
+    let caps = winget_stable_caps(&db.web_sources);
     let items: Vec<Value> = db.winget_sources.iter().map(|w| {
-        let available = w.status == "ok" && !w.local_version.trim().is_empty() && !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater;
+        let cap = winget_stable_cap(&caps, &w.program);
+        // 稳定版约束：Winget 标注的最新版高于更新日志里的稳定版（通常是灰度/预发布）时不提示更新，也不允许用 Winget 升级到该版本。
+        let clamped = cap.as_ref().map(|c| !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, c) == std::cmp::Ordering::Greater).unwrap_or(false);
+        let available = w.status == "ok" && !clamped && !w.local_version.trim().is_empty() && !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater;
         let mut v = serde_json::to_value(w).unwrap_or(Value::Null);
-        if let Some(o) = v.as_object_mut() { o.insert("update_available".into(), json!(available)); }
+        if let Some(o) = v.as_object_mut() {
+            o.insert("update_available".into(), json!(available));
+            o.insert("clamped_by_stable".into(), json!(clamped));
+            o.insert("stable_cap".into(), json!(cap.clone().unwrap_or_default()));
+            if clamped {
+                o.insert("reason".into(), json!(format!("Winget 标注最新版 {} 高于更新日志稳定版 {}（可能为灰度或预发布），暂不提示更新；以稳定版 {} 为准", w.latest_version, cap.clone().unwrap_or_default(), cap.clone().unwrap_or_default())));
+            }
+        }
         v
     }).collect();
     json!({"ok": true, "items": items, "winget_available": stackcore::winget::available()})

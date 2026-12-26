@@ -53,9 +53,45 @@ pub fn show(app: &AppHandle, title: &str, body: &str, count: usize, gh: usize, w
 
 fn norm_key(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
 
+fn base_norm(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut cut = lower.len();
+    for pat in ["(", "（", "版本", " version"] { if let Some(i) = lower.find(pat) { if i < cut { cut = i; } } }
+    let base = &lower[..cut];
+    let mut keep: Vec<&str> = Vec::new();
+    for t in base.split_whitespace() {
+        let versionish = t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && (t.contains('.') || t.chars().all(|c| c.is_ascii_digit())) && !t.contains('-');
+        let go_versionish = t.chars().any(|c| c.is_ascii_digit()) && t.contains('.') && t.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) && t.len() > 3;
+        if versionish || go_versionish { break; }
+        keep.push(t);
+    }
+    norm_key(&keep.join(" "))
+}
+
+fn stable_caps(db: &stackcore::store::Db) -> std::collections::HashMap<String, String> {
+    let mut caps: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for w in &db.web_sources {
+        if w.status != "ok" || w.version_source_url.trim().is_empty() || w.latest_version.trim().is_empty() { continue; }
+        for raw in [w.program.as_str(), w.name.as_str()] {
+            for key in [norm_key(raw), base_norm(raw)] {
+                if key.is_empty() { continue; }
+                let newer = caps.get(&key).map(|prev| stackcore::updates::compare_version(&w.latest_version, prev) == std::cmp::Ordering::Greater).unwrap_or(true);
+                if newer { caps.insert(key, w.latest_version.trim().to_string()); }
+            }
+        }
+    }
+    caps
+}
+
+fn cap_for(caps: &std::collections::HashMap<String, String>, program: &str) -> Option<String> {
+    for key in [norm_key(program), base_norm(program)] { if let Some(v) = caps.get(&key) { return Some(v.clone()); } }
+    None
+}
+
 /// 收集所有来源的待更新软件，并按程序名去重，只保留版本号最高的那个来源。
 fn pending_updates() -> (Vec<String>, usize, usize, usize) {
     let db = stackcore::store::load();
+    let caps = stable_caps(&db);
     let mut best: std::collections::BTreeMap<String, (String, String, String, &'static str)> = std::collections::BTreeMap::new();
     let mut add = |kind: &'static str, program: &str, local: &str, latest: &str| {
         let prog = program.trim(); let lo = local.trim(); let hi = latest.trim();
@@ -77,7 +113,10 @@ fn pending_updates() -> (Vec<String>, usize, usize, usize) {
         if w.status == "ok" && !w.download_url.trim().is_empty() { add("web", if w.name.trim().is_empty() { &w.program } else { &w.name }, &w.local_version, &w.latest_version); }
     }
     for g in &db.winget_sources {
-        if g.status == "ok" { add("winget", &g.program, &g.local_version, &g.latest_version); }
+        if g.status != "ok" { continue; }
+        // 稳定版约束：Winget 最新版高于带版本来源页的网页源稳定版时，忽略这条 Winget 更新。
+        if let Some(cap) = cap_for(&caps, &g.program) { if stackcore::updates::compare_version(&g.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
+        add("winget", &g.program, &g.local_version, &g.latest_version);
     }
     let mut gh = 0usize; let mut web = 0usize; let mut wg = 0usize;
     let mut items: Vec<String> = Vec::new();
