@@ -1,7 +1,7 @@
 //! 桌面更新提醒：独立的置顶小窗，按设置停靠在屏幕角落，可自动消失。
 use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 static PAYLOAD: OnceLock<Mutex<Value>> = OnceLock::new();
 fn payload_cell() -> &'static Mutex<Value> { PAYLOAD.get_or_init(|| Mutex::new(json!({}))) }
@@ -34,12 +34,8 @@ fn position_window(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(), St
 pub fn show(app: &AppHandle, title: &str, body: &str, count: usize, gh: usize, web: usize, duration: u64) -> Result<Value, String> {
     let payload = json!({"title": title, "body": body, "count": count, "github": gh, "web": web, "duration": duration});
     if let Ok(mut g) = payload_cell().lock() { *g = payload.clone(); }
-    if let Some(win) = app.get_webview_window("update-notify") {
-        let _ = app.emit_to("update-notify", "notify-refresh", payload.clone());
-        let _ = position_window(app, &win);
-        let _ = win.show();
-        return Ok(json!({"ok": true, "reused": true}));
-    }
+    // 每次提醒都重建窗口，确保页面重新加载并读取最新 payload，避免复用隐藏窗口时事件丢失。
+    if let Some(win) = app.get_webview_window("update-notify") { let _ = win.destroy(); }
     let win = WebviewWindowBuilder::new(app, "update-notify", WebviewUrl::App("notify.html".into()))
         .title("StackDeck 更新提醒")
         .inner_size(372.0, 118.0)

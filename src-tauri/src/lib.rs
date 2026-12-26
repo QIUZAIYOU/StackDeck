@@ -651,14 +651,17 @@ fn set_general_setting(key: String, value: Value) -> Value {
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
 
+// 注意：通知相关命令必须是 async。同步 Tauri 命令运行在主线程，
+// 在其中调用窗口的 show()/set_position()/close() 会等待主线程事件循环，造成自锁、按钮一直置灰。
 #[tauri::command]
-fn notify_close(app: tauri::AppHandle) -> Value {
+async fn notify_close(app: tauri::AppHandle) -> Value {
     if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
+    stackcore::diagnostics::info("notify", "提醒窗口已关闭");
     json!({"ok": true})
 }
 
 #[tauri::command]
-fn notify_open_updates(app: tauri::AppHandle) -> Value {
+async fn notify_open_updates(app: tauri::AppHandle) -> Value {
     tray::show_main(&app);
     let _ = tauri::Emitter::emit(&app, "stackdeck:open-updates", ());
     if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
@@ -666,7 +669,7 @@ fn notify_open_updates(app: tauri::AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn notify_updates_if_needed(app: tauri::AppHandle, force: Option<bool>) -> Value {
+async fn notify_updates_if_needed(app: tauri::AppHandle, force: Option<bool>) -> Value {
     notify::check_and_notify(&app, force.unwrap_or(false))
 }
 
