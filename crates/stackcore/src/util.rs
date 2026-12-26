@@ -56,6 +56,23 @@ pub fn run_as_admin(exe: &str) -> bool {
 #[cfg(not(windows))]
 pub fn run_as_admin(_exe: &str) -> bool { false }
 
+/// 以管理员身份启动并携带命令行参数（用于启动时自动提权，保留 --tray 等参数）。
+#[cfg(windows)]
+pub fn run_as_admin_args(exe: &str, args: &str) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect() };
+    let verb = wide("runas");
+    let file = wide(exe);
+    let params = wide(args);
+    let params_ptr = if args.trim().is_empty() { std::ptr::null() } else { params.as_ptr() };
+    let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params_ptr, std::ptr::null(), 1) };
+    result as isize > 32
+}
+
+#[cfg(not(windows))]
+pub fn run_as_admin_args(_exe: &str, _args: &str) -> bool { false }
+
 /// 目标路径所在磁盘的可用字节数（Win32 GetDiskFreeSpaceExW，不经过 PowerShell）。
 #[cfg(windows)]
 pub fn free_space(path: &str) -> Option<u64> {

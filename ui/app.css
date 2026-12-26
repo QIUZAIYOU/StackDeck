@@ -92,9 +92,9 @@ h1, h2, h3, h4, p { margin: 0; }
 .crumb-current { color: var(--ink); font-weight: 500; }
 .topmeta { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 
-/* 管理员标识：提权运行时贴顶栏右侧，非管理员下不显示 */
-.admin-chip { display: none; align-items: center; gap: 5px; padding: 2px 9px 2px 7px; border-radius: 999px; background: var(--signal-soft); color: var(--signal-ink); font-size: 12px; font-weight: 500; white-space: nowrap; -webkit-app-region: no-drag; }
-.admin-chip .icon { width: 12px; height: 12px; }
+/* 管理员标识：提权运行时贴在软件名称后面的简化盾牌图标，非管理员下不显示 */
+.admin-chip { display: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: -2px; border-radius: 5px; color: var(--signal-ink); background: transparent; flex: none; -webkit-app-region: no-drag; }
+.admin-chip .icon { width: 13px; height: 13px; }
 html.is-admin .admin-chip { display: inline-flex; }
 
 /* 自绘窗口按钮 */

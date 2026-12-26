@@ -17,6 +17,8 @@ pub struct Db {
     pub winget_sources: Vec<WingetSource>,
     #[serde(default)]
     pub chocolatey_sources: Vec<ChocolateySource>,
+    #[serde(default)]
+    pub scoop_sources: Vec<ScoopSource>,
     pub history: Vec<HistoryEntry>,
     pub settings: Settings,
     pub captures: Vec<CaptureEntry>,
@@ -61,6 +63,19 @@ pub struct WebSource {
     #[serde(default)] pub download_ready: bool,
     #[serde(default)] pub asset: String,
     #[serde(default)] pub asset_sha256: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ScoopSource {
+    #[serde(default)] pub id: String,
+    #[serde(default)] pub package_id: String,
+    #[serde(default)] pub bucket: String,
+    #[serde(default)] pub program: String,
+    #[serde(default)] pub local_version: String,
+    #[serde(default)] pub latest_version: String,
+    #[serde(default)] pub status: String,
+    #[serde(default)] pub reason: String,
+    #[serde(default)] pub checked_at: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -188,6 +203,9 @@ pub struct Settings {
     /// 是否已用已安装程序自动匹配过 Chocolatey 源（首次启动自动执行一次）
     #[serde(default)]
     pub chocolatey_autobind_done: bool,
+    /// 是否已用已安装程序自动匹配过 Scoop 源（首次启动自动执行一次）
+    #[serde(default)]
+    pub scoop_autobind_done: bool,
 }
 
 fn default_true() -> bool { true }
@@ -243,6 +261,7 @@ impl Default for Settings {
             notify_last_signature: String::new(),
             winget_autobind_done: false,
             chocolatey_autobind_done: false,
+            scoop_autobind_done: false,
         }
     }
 }

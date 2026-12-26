@@ -57,9 +57,8 @@
 
   <div class="workspace">
     <header class="topbar" data-tone="normal">
-  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">更新源</span></div>
+  <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">更新源</span></div>
   <div class="topmeta">11 个源 · 8 个已核对 · 后台自动检查开启</div>
-  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
   <div class="winctl">
     <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
     <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
@@ -73,7 +72,7 @@
           <div>
             <p class="eyebrow">更新源清单</p>
             <h1>更新源</h1>
-            <p class="page-lede">用 GitHub、Winget、Chocolatey 或网页四种更新源核对版本；同一软件多个来源都提示有更新时，只保留版本号最高的那个，并用更新日志里的稳定版约束 Winget 与 Chocolatey 的灰度版本。</p>
+            <p class="page-lede">用 GitHub、Winget、Chocolatey、Scoop 或网页五种更新源核对版本；同一软件多个来源都提示有更新时，只保留版本号最高的那个，并用更新日志里的稳定版约束 Winget、Chocolatey 与 Scoop 的灰度版本。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button" id="guess-sources"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span>猜仓库</span></button>
@@ -85,6 +84,7 @@
           <button class="chip is-on" type="button" role="tab" data-src-tab="github" aria-selected="true">GitHub<span class="count" data-src-count="github">11</span></button>
           <button class="chip" type="button" role="tab" data-src-tab="winget" aria-selected="false">Winget<span class="count" data-src-count="winget">2</span></button>
           <button class="chip" type="button" role="tab" data-src-tab="chocolatey" aria-selected="false">Chocolatey<span class="count" data-src-count="chocolatey">4</span></button>
+          <button class="chip" type="button" role="tab" data-src-tab="scoop" aria-selected="false">Scoop<span class="count" data-src-count="scoop">2</span></button>
           <button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页<span class="count" data-src-count="web">3</span></button>
         </div>
 
@@ -217,12 +217,35 @@
                 <button id="chocolatey-check" class="btn btn-sm" type="button">核对全部</button>
                 <button id="chocolatey-autobind" class="btn btn-sm btn-signal" type="button">自动匹配已安装程序</button>
               </div>
-              <div class="small muted">包 ID 可在 Chocolatey 社区包页面找到，例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">googlechrome</span>；也可以点「自动匹配已安装程序」。查询走社区源 OData 接口，不依赖本机是否安装 Chocolatey；升级需要本机有 <span class="mono">choco</span> 命令。</div>
+              <div class="small muted">包 ID 可在 Chocolatey 社区包页面找到，例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">googlechrome</span>；也可以点「自动匹配已安装程序」。查询走社区源 OData 接口，不依赖本机是否安装 Chocolatey；升级需要本机有 <span class="mono">choco</span> 命令。<button class="link-btn" type="button">打开 Chocolatey 安装说明</button></div>
               <div id="chocolatey-list">
                 <div class="gh-card" style="margin-top:8px">
                   <div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">7-Zip<span class="tag tag-msi" style="margin-left:6px">Chocolatey</span></div><div class="gh-sub mono">7zip</div></div><span class="status-chip">有更新</span></div>
                   <div class="gh-body"><span class="mono">本地 24.09 → 25.01</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">用 Chocolatey 升级</button><button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span></div>
                   <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">本地 24.09 ，源上 25.01</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div id="design-scoop-view" data-design-preview="scoop-view" style="display:none">
+          <section class="panel" style="margin-top:14px" aria-label="Scoop 更新源">
+            <div class="panel-head"><h2>Scoop 更新源</h2><span class="small muted" style="margin-left:auto">读取 Scoop 官方 Main / Extras 桶的 manifest 查询最新版；同一软件多个来源有更新时只保留最高版本</span></div>
+            <div class="panel-body" style="padding:12px 14px">
+              <div class="inline" style="flex-wrap:wrap;margin-bottom:6px">
+                <input id="scoop-package-id" class="input code-field" style="flex:1;min-width:260px" placeholder="Scoop 应用名，例如 git" aria-label="Scoop 应用名">
+                <input id="scoop-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名">
+                <button id="scoop-add" class="btn btn-sm btn-signal" type="button">添加并核对</button>
+                <button id="scoop-check" class="btn btn-sm" type="button">核对全部</button>
+                <button id="scoop-autobind" class="btn btn-sm btn-signal" type="button">自动匹配已安装程序</button>
+              </div>
+              <div class="small muted">不知道 Scoop 应用名？点「自动匹配已安装程序」，有 scoop 时读取本地已安装应用，没有时按已安装程序名查询 Main / Extras 桶 manifest 自动绑定；也可以手动填写应用名（例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">vscode</span>）。查询走官方 manifest，升级需要本机有 <span class="mono">scoop</span> 命令。<button class="link-btn" type="button">打开 Scoop 安装说明</button></div>
+              <div id="scoop-list">
+                <div class="gh-card" style="margin-top:8px">
+                  <div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">Git<span class="tag tag-msi" style="margin-left:6px">Scoop</span></div><div class="gh-sub mono">git · main</div></div><span class="status-chip">有更新</span></div>
+                  <div class="gh-body"><span class="mono">本地 2.50.0 → 2.56.1.2</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">用 Scoop 升级</button><button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span></div>
+                  <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">本地 2.50.0 ，源上 2.56.1.2</div>
                 </div>
               </div>
             </div>
@@ -309,6 +332,7 @@
   var web = document.getElementById("design-web-view");
   var wgv = document.getElementById("design-winget-view");
   var cgv = document.getElementById("design-chocolatey-view");
+  var sgv = document.getElementById("design-scoop-view");
   var guessBtn = document.getElementById("guess-sources");
   if (!tabs || !gh || !web) return;
   function setTab(mode) {
@@ -321,6 +345,7 @@
     web.style.display = mode === "web" ? "" : "none";
     if (wgv) wgv.style.display = mode === "winget" ? "" : "none";
     if (cgv) cgv.style.display = mode === "chocolatey" ? "" : "none";
+    if (sgv) sgv.style.display = mode === "scoop" ? "" : "none";
     if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
   }
   tabs.addEventListener("click", function (e) {

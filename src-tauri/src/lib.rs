@@ -1117,6 +1117,213 @@ async fn auto_bind_chocolatey_sources(app: tauri::AppHandle) -> Value {
     }
 }
 
+fn scoop_guess_program(app_id: &str, programs: &[stackcore::model::Program]) -> String {
+    let id = app_id.to_lowercase();
+    if id == "vscode" { if let Some(p) = programs.iter().find(|p| { let n = winget_norm(&p.name); n.contains("visualstudiocode") || n == "vscode" }) { return p.name.clone(); } }
+    choco_guess_program(app_id, programs)
+}
+
+#[tauri::command]
+fn list_scoop_sources() -> Value {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut changed = false;
+    for s in db.scoop_sources.iter_mut() {
+        if let Some(v) = choco_local_for(&s.program, &programs) { if s.local_version != v { s.local_version = v; changed = true; } }
+    }
+    if changed { let _ = store::save(&db); }
+    let caps = winget_stable_caps(&db.web_sources);
+    let items: Vec<Value> = db.scoop_sources.iter().map(|s| {
+        let cap = winget_stable_cap(&caps, &s.program);
+        let clamped = cap.as_ref().map(|cp| !s.latest_version.trim().is_empty() && updates::compare_version(&s.latest_version, cp) == std::cmp::Ordering::Greater).unwrap_or(false);
+        let available = s.status == "ok" && !clamped && !s.local_version.trim().is_empty() && !s.latest_version.trim().is_empty() && updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater;
+        let mut v = serde_json::to_value(s).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            o.insert("update_available".into(), json!(available));
+            o.insert("clamped_by_stable".into(), json!(clamped));
+            o.insert("stable_cap".into(), json!(cap.clone().unwrap_or_default()));
+            if clamped { o.insert("reason".into(), json!(format!("Scoop 标注最新版 {} 高于更新日志稳定版 {}（可能为灰度或预发布），暂不提示更新；以稳定版 {} 为准", s.latest_version, cap.clone().unwrap_or_default(), cap.clone().unwrap_or_default()))); }
+        }
+        v
+    }).collect();
+    json!({"ok": true, "items": items, "scoop_available": stackcore::scoop::available()})
+}
+
+#[tauri::command]
+fn add_scoop_source(package_id: String, program: Option<String>) -> Value {
+    let pid = match stackcore::scoop::clean_id(&package_id) { Ok(v) => v, Err(e) => return json!({"ok": false, "error": e}) };
+    let mut db = store::load();
+    if db.scoop_sources.iter().any(|s| s.package_id.eq_ignore_ascii_case(&pid)) { return json!({"ok": false, "error": "这个 Scoop 应用已经在更新源里了"}); }
+    let programs = inventory::list_programs().unwrap_or_default();
+    let prog = program.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| scoop_guess_program(&pid, &programs));
+    let local_version = choco_local_for(&prog, &programs).unwrap_or_default();
+    let id = format!("scoop-{}", util::slug(&format!("{}-{}", pid, prog)));
+    db.scoop_sources.push(store::ScoopSource { id: id.clone(), package_id: pid, bucket: String::new(), program: prog, local_version, latest_version: String::new(), status: "unchecked".into(), reason: "等待核对".into(), checked_at: 0 });
+    match store::save(&db) { Ok(()) => json!({"ok": true, "id": id}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn update_scoop_source(id: String, package_id: Option<String>, program: Option<String>) -> Value {
+    let mut db = store::load();
+    let Some(slot) = db.scoop_sources.iter_mut().find(|s| s.id == id) else { return json!({"ok": false, "error": "找不到这个 Scoop 更新源"}); };
+    if let Some(pid) = package_id { let pid = match stackcore::scoop::clean_id(&pid) { Ok(v) => v, Err(e) => return json!({"ok": false, "error": e}) }; if slot.package_id != pid { slot.package_id = pid; slot.bucket.clear(); slot.latest_version.clear(); slot.status = "unchecked".into(); slot.reason = "等待核对".into(); } }
+    if let Some(prog) = program { let prog = prog.trim().to_string(); if !prog.is_empty() { slot.program = prog; } }
+    let programs = inventory::list_programs().unwrap_or_default();
+    if let Some(v) = choco_local_for(&slot.program, &programs) { slot.local_version = v; }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn remove_scoop_source(id: String) -> Value {
+    let mut db = store::load(); let before = db.scoop_sources.len();
+    db.scoop_sources.retain(|s| s.id != id);
+    if db.scoop_sources.len() == before { return json!({"ok": false, "error": "找不到这个 Scoop 更新源"}); }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+async fn check_scoop_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let db = store::load();
+        let targets: Vec<store::ScoopSource> = db.scoop_sources.iter().filter(|s| ids.as_ref().map(|list| list.iter().any(|id| id == &s.id)).unwrap_or(true)).cloned().collect();
+        let checked: Vec<store::ScoopSource> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets.into_iter().map(|mut s| scope.spawn(move || {
+                s.checked_at = util::now_unix();
+                match stackcore::scoop::check(&s.package_id) {
+                    Ok((latest, bucket)) => {
+                        s.status = "ok".into(); s.latest_version = latest.clone(); s.bucket = bucket;
+                        s.reason = if s.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装程序", latest) }
+                            else if updates::compare_version(&latest, &s.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", s.local_version, latest) }
+                            else { format!("已是最新：本地 {} ，源上 {}", s.local_version, latest) };
+                    }
+                    Err(e) => { s.status = "error".into(); s.reason = e; }
+                }
+                s
+            })).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut db = store::load(); let mut n = 0;
+        for s in checked { if let Some(slot) = db.scoop_sources.iter_mut().find(|x| x.id == s.id) { *slot = s; n += 1; } }
+        let _ = store::save(&db); (n, db.scoop_sources)
+    }).await;
+    match joined { Ok((n, sources)) => { let _ = notify::check_and_notify(&app, false); json!({"ok": true, "checked": n, "sources": sources}) }, Err(e) => json!({"ok": false, "error": format!("Scoop 源核对失败: {e}")}) }
+}
+
+#[tauri::command]
+async fn upgrade_scoop_source(id: String) -> Value {
+    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let db = store::load();
+        let Some(src) = db.scoop_sources.iter().find(|s| s.id == id).cloned() else { return Ok(json!({"ok": false, "error": "找不到这个 Scoop 更新源"})); };
+        let out = match stackcore::scoop::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
+        inventory::invalidate_cache();
+        let programs = inventory::list_programs().unwrap_or_default();
+        let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+        let latest = stackcore::scoop::check(&src.package_id).map(|(v, _)| v).unwrap_or_else(|_| src.latest_version.clone());
+        let mut db2 = store::load();
+        if let Some(slot) = db2.scoop_sources.iter_mut().find(|s| s.id == id) {
+            if !local.is_empty() { slot.local_version = local.clone(); }
+            if !latest.is_empty() { slot.latest_version = latest.clone(); }
+            slot.status = "ok".into(); slot.checked_at = util::now_unix();
+            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Scoop 升级 · 源上 {}", latest) }
+                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Scoop 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        }
+        let _ = store::save(&db2);
+        Ok(json!({"ok": true, "message": "Scoop 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
+    }).await;
+    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Scoop 升级任务失败: {e}")}) }
+}
+
+fn auto_bind_scoop_now() -> Result<Value, String> {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut existing: std::collections::HashSet<String> = db.scoop_sources.iter().map(|s| s.package_id.to_lowercase()).collect();
+    let mut used_programs: std::collections::HashSet<String> = db.scoop_sources.iter().map(|s| winget_norm(&s.program)).filter(|s| !s.is_empty()).collect();
+    let mut added_ids: Vec<String> = Vec::new(); let mut matched = 0usize; let mut skipped = 0usize; let mut source_kind = "manifest";
+    if let Ok(installed) = stackcore::scoop::list_installed() {
+        if !installed.is_empty() {
+            source_kind = "scoop-cli";
+            for (app, ver) in installed {
+                if existing.contains(&app) { skipped += 1; continue; }
+                let Some(pi) = choco_find_program(&app, &programs, &used_programs).or_else(|| { if app == "vscode" { programs.iter().position(|p| winget_norm(&p.name).contains("visualstudiocode")) } else { None } }) else { continue };
+                matched += 1;
+                let p = &programs[pi]; let pname = p.name.clone(); used_programs.insert(winget_norm(&pname)); existing.insert(app.clone());
+                let local = if ver.trim().is_empty() { p.version.trim().to_string() } else { ver.trim().to_string() };
+                let (status, bucket, latest, reason) = match stackcore::scoop::check(&app) {
+                    Ok((l, b)) => ("ok".to_string(), b, l.clone(), if updates::compare_version(&l, &local) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", local, l) } else { format!("已是最新：本地 {} ，源上 {}", local, l) }),
+                    Err(e) => ("error".to_string(), String::new(), String::new(), e),
+                };
+                let mut id = format!("scoop-{}", util::slug(&format!("{}-{}", app, pname)));
+                if db.scoop_sources.iter().any(|s| s.id == id) { id = format!("{}-{}", id, db.scoop_sources.len() + 1); }
+                db.scoop_sources.push(store::ScoopSource { id: id.clone(), package_id: app, bucket, program: pname, local_version: local, latest_version: latest, status, reason, checked_at: util::now_unix() });
+                added_ids.push(id);
+            }
+        }
+    }
+    if added_ids.is_empty() {
+        let winget_bound: std::collections::HashSet<String> = db.winget_sources.iter().map(|w| winget_norm(&w.program)).collect();
+        let mut progs: Vec<&stackcore::model::Program> = programs.iter().filter(|p| { let n = winget_norm(&p.name); !n.is_empty() && !used_programs.contains(&n) && choco_base_name(&p.name).len() >= 3 }).collect();
+        progs.sort_by_key(|p| if winget_bound.contains(&winget_norm(&p.name)) { 1 } else { 0 });
+        let mut tasks: Vec<(usize, String)> = Vec::new();
+        for (idx, p) in progs.iter().enumerate() {
+            let cleaned = p.name.replace("++", "plusplus").replace('+', "plus");
+            let words: Vec<String> = cleaned.split(|c: char| !c.is_ascii_alphanumeric()).filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
+            if words.is_empty() { continue; }
+            let lower_name = p.name.to_lowercase();
+            let mut cands: Vec<String> = Vec::new();
+            let overrides: &[(&str, &str)] = &[("notepad++", "notepadplusplus"), ("vscode", "vscode"), ("visual studio code", "vscode"), ("github cli", "gh"), ("7-zip", "7zip"), ("mozilla firefox", "firefox"), ("google chrome", "googlechrome")];
+            for (k, v) in overrides { if lower_name == *k || choco_base_name(&p.name) == winget_norm(k) { cands.push((*v).to_string()); } }
+            let all: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+            let cc = all.concat(); if cc.len() >= 3 { cands.push(cc); }
+            let hy = all.join("-"); if hy.len() >= 3 { cands.push(hy); }
+            let mut seen = std::collections::HashSet::new();
+            cands.retain(|c| seen.insert(c.clone()) && c.len() >= 3 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') && !existing.contains(c));
+            for c in cands.into_iter().take(2) { if tasks.len() >= 100 { break; } tasks.push((idx, c)); }
+            if tasks.len() >= 100 { break; }
+        }
+        let mut found: std::collections::BTreeMap<usize, (String, String, String)> = std::collections::BTreeMap::new();
+        for chunk in tasks.chunks(8) {
+            let results: Vec<(usize, String, String, String)> = std::thread::scope(|scope| {
+                let hs: Vec<_> = chunk.iter().map(|(idx, cand)| { let idx = *idx; let cand = cand.clone(); scope.spawn(move || {
+                    match stackcore::scoop::check(&cand) { Ok((latest, bucket)) => Some((idx, cand, latest, bucket)), Err(_) => None }
+                })}).collect();
+                hs.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+            });
+            for (idx, app, latest, bucket) in results { found.entry(idx).or_insert((app, latest, bucket)); }
+        }
+        for (idx, (app, latest, bucket)) in found {
+            let p = progs[idx]; let pname = p.name.clone(); let pn = winget_norm(&pname);
+            if used_programs.contains(&pn) || existing.contains(&app) { continue; }
+            let local = p.version.trim().to_string();
+            let reason = if local.is_empty() { format!("源上 {} · 未匹配到本机已安装程序版本", latest) } else if updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", local, latest) } else { format!("已是最新：本地 {} ，源上 {}", local, latest) };
+            let mut id = format!("scoop-{}", util::slug(&format!("{}-{}", app, pname)));
+            if db.scoop_sources.iter().any(|s| s.id == id) { id = format!("{}-{}", id, db.scoop_sources.len() + 1); }
+            db.scoop_sources.push(store::ScoopSource { id: id.clone(), package_id: app.clone(), bucket, program: pname, local_version: local, latest_version: latest, status: "ok".into(), reason, checked_at: util::now_unix() });
+            matched += 1; existing.insert(app); used_programs.insert(pn); added_ids.push(id);
+        }
+    }
+    db.settings.scoop_autobind_done = true;
+    store::save(&db)?;
+    Ok(json!({"ok": true, "added": added_ids.len(), "matched": matched, "skipped": skipped, "source": source_kind, "added_items": added_ids}))
+}
+
+#[tauri::command]
+async fn auto_bind_scoop_sources(app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(auto_bind_scoop_now).await;
+    match joined {
+        Ok(Ok(v)) => { if v.get("added").and_then(|x| x.as_u64()).unwrap_or(0) > 0 { let _ = notify::check_and_notify(&app, false); } v }
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("Scoop 自动匹配任务失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Value {
+    let u = url.trim();
+    if !(u.starts_with("https://") || u.starts_with("http://")) { return json!({"ok": false, "error": "只支持 http/https 链接"}); }
+    json!({"ok": stackcore::util::open_url(u)})
+}
+
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
 
@@ -1330,6 +1537,21 @@ pub fn quit_app(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
+    // 启动时自动提权：非管理员进程用 UAC runas 拉起带相同参数的管理员副本并退出自身；取消 UAC 时退回当前权限继续启动。
+    #[cfg(windows)]
+    {
+        let skip = std::env::args().any(|a| a == "--no-elevate");
+        if !skip && !stackcore::elevation::is_elevated() {
+            if let Ok(exe) = std::env::current_exe() {
+                let params: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-elevate").map(|a| if a.contains(' ') || a.is_empty() { format!("\"{}\"", a) } else { a }).collect();
+                stackcore::diagnostics::info("elevation", "启动时请求以管理员身份运行（UAC runas）");
+                if stackcore::util::run_as_admin_args(&exe.to_string_lossy(), &params.join(" ")) { std::process::exit(0); }
+                stackcore::diagnostics::warn("elevation", "启动自动提权未完成（可能取消了 UAC），继续以当前权限启动");
+            }
+        } else if stackcore::elevation::is_elevated() {
+            stackcore::diagnostics::info("elevation", "当前进程以管理员身份运行");
+        }
+    }
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let message = format!("未捕获的崩溃：{info}");
@@ -1351,35 +1573,45 @@ pub fn run() {
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
             notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
             list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources,
-            list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources
+            list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources,
+            list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url
         ])
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
-            let choco_boot_handle = app.handle().clone();
+            let boot_handle = app.handle().clone();
+            // 串行执行三个包管理器的首次自动绑定，避免并发读写数据库互相覆盖
             std::thread::spawn(move || {
-                if store::load().settings.chocolatey_autobind_done { return; }
-                match auto_bind_chocolatey_now() {
-                    Ok(v) => {
-                        let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
-                        stackcore::diagnostics::info("chocolatey", &format!("已自动匹配 Chocolatey 源：新增 {} 个（来源：{}）", added, v.get("source").and_then(|x| x.as_str()).unwrap_or("api")));
-                        if added > 0 { let _ = notify::check_and_notify(&choco_boot_handle, false); }
+                if !store::load().settings.winget_autobind_done && stackcore::winget::available() {
+                    match auto_bind_winget_now() {
+                        Ok(v) => {
+                            let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
+                            let matched = v.get("matched").and_then(|x| x.as_u64()).unwrap_or(0);
+                            stackcore::diagnostics::info("winget", &format!("已用当前已安装程序自动绑定 Winget 源：新增 {} 个（匹配 {} 个，共识别 {} 行）", added, matched, v.get("total").and_then(|x| x.as_u64()).unwrap_or(0)));
+                            if added > 0 { let _ = notify::check_and_notify(&boot_handle, false); }
+                        }
+                        Err(e) => stackcore::diagnostics::warn("winget", &format!("启动自动绑定失败：{e}")),
                     }
-                    Err(e) => stackcore::diagnostics::warn("chocolatey", &format!("启动自动匹配失败：{e}")),
                 }
-            });
-            let wg_boot_handle = app.handle().clone();
-            std::thread::spawn(move || {
-                if store::load().settings.winget_autobind_done { return; }
-                if !stackcore::winget::available() { return; }
-                match auto_bind_winget_now() {
-                    Ok(v) => {
-                        let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
-                        let matched = v.get("matched").and_then(|x| x.as_u64()).unwrap_or(0);
-                        stackcore::diagnostics::info("winget", &format!("已用当前已安装程序自动绑定 Winget 源：新增 {} 个（匹配 {} 个，共识别 {} 行）", added, matched, v.get("total").and_then(|x| x.as_u64()).unwrap_or(0)));
-                        if added > 0 { let _ = notify::check_and_notify(&wg_boot_handle, false); }
+                if !store::load().settings.chocolatey_autobind_done {
+                    match auto_bind_chocolatey_now() {
+                        Ok(v) => {
+                            let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
+                            stackcore::diagnostics::info("chocolatey", &format!("已自动匹配 Chocolatey 源：新增 {} 个（来源：{}）", added, v.get("source").and_then(|x| x.as_str()).unwrap_or("api")));
+                            if added > 0 { let _ = notify::check_and_notify(&boot_handle, false); }
+                        }
+                        Err(e) => stackcore::diagnostics::warn("chocolatey", &format!("启动自动匹配失败：{e}")),
                     }
-                    Err(e) => stackcore::diagnostics::warn("winget", &format!("启动自动绑定失败：{e}")),
+                }
+                if !store::load().settings.scoop_autobind_done {
+                    match auto_bind_scoop_now() {
+                        Ok(v) => {
+                            let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
+                            stackcore::diagnostics::info("scoop", &format!("已自动匹配 Scoop 源：新增 {} 个（来源：{}）", added, v.get("source").and_then(|x| x.as_str()).unwrap_or("manifest")));
+                            if added > 0 { let _ = notify::check_and_notify(&boot_handle, false); }
+                        }
+                        Err(e) => stackcore::diagnostics::warn("scoop", &format!("启动自动匹配失败：{e}")),
+                    }
                 }
             });
             stackcore::diagnostics::info("app", &format!("StackDeck {} 启动 · 日志目录 {}", app.package_info().version, stackcore::diagnostics::log_dir().to_string_lossy()));

@@ -57,9 +57,8 @@
 
   <div class="workspace">
     <header class="topbar" data-tone="normal">
-  <div class="crumbs"><span>StackDeck</span><span class="crumb-sep">/</span><span class="crumb-current">设置</span></div>
+  <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">设置</span></div>
   <div class="topmeta">仅保存在本机 · 配置目录 D:\StackDeck\config</div>
-  <span class="admin-chip" title="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>管理员模式</span>
   <div class="winctl">
     <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
     <button class="winbtn" type="button" data-win="maximize" aria-label="最大化" title="最大化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-maximize"></use></svg></button>
@@ -287,7 +286,7 @@
               <div class="setting-row">
                 <div class="setting-txt">
                   <div class="setting-name">管理员权限</div>
-                  <div class="setting-desc" id="admin-status">安装驱动、写入系统目录等操作需要管理员令牌。需要时由 Windows UAC 确认后以管理员身份重启。</div>
+                  <div class="setting-desc" id="admin-status">安装驱动、写入系统目录等操作需要管理员令牌。软件启动时会自动请求管理员权限，取消 UAC 时以当前权限继续运行。</div>
                 </div>
                 <div class="setting-ctl"><button class="btn btn-sm" id="admin-restart" type="button">以管理员身份重启</button></div>
               </div>

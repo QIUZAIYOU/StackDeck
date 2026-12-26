@@ -31,8 +31,8 @@ fn position_window(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(), St
     Ok(())
 }
 
-pub fn show(app: &AppHandle, title: &str, body: &str, count: usize, gh: usize, web: usize, wg: usize, ch: usize, duration: u64) -> Result<Value, String> {
-    let payload = json!({"title": title, "body": body, "count": count, "github": gh, "web": web, "winget": wg, "choco": ch, "duration": duration});
+pub fn show(app: &AppHandle, title: &str, body: &str, count: usize, gh: usize, web: usize, wg: usize, ch: usize, sk: usize, duration: u64) -> Result<Value, String> {
+    let payload = json!({"title": title, "body": body, "count": count, "github": gh, "web": web, "winget": wg, "choco": ch, "scoop": sk, "duration": duration});
     if let Ok(mut g) = payload_cell().lock() { *g = payload.clone(); }
     // 每次提醒都重建窗口，确保页面重新加载并读取最新 payload，避免复用隐藏窗口时事件丢失。
     if let Some(win) = app.get_webview_window("update-notify") { let _ = win.destroy(); }
@@ -89,7 +89,7 @@ fn cap_for(caps: &std::collections::HashMap<String, String>, program: &str) -> O
 }
 
 /// 收集所有来源的待更新软件，并按程序名去重，只保留版本号最高的那个来源。
-fn pending_updates() -> (Vec<String>, usize, usize, usize, usize) {
+fn pending_updates() -> (Vec<String>, usize, usize, usize, usize, usize) {
     let db = stackcore::store::load();
     let caps = stable_caps(&db);
     let mut best: std::collections::BTreeMap<String, (String, String, String, &'static str)> = std::collections::BTreeMap::new();
@@ -123,13 +123,18 @@ fn pending_updates() -> (Vec<String>, usize, usize, usize, usize) {
         if let Some(cap) = cap_for(&caps, &c.program) { if stackcore::updates::compare_version(&c.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
         add("choco", &c.program, &c.local_version, &c.latest_version);
     }
-    let mut gh = 0usize; let mut web = 0usize; let mut wg = 0usize; let mut ch = 0usize;
+    for s in &db.scoop_sources {
+        if s.status != "ok" { continue; }
+        if let Some(cap) = cap_for(&caps, &s.program) { if stackcore::updates::compare_version(&s.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
+        add("scoop", &s.program, &s.local_version, &s.latest_version);
+    }
+    let mut gh = 0usize; let mut web = 0usize; let mut wg = 0usize; let mut ch = 0usize; let mut sk = 0usize;
     let mut items: Vec<String> = Vec::new();
     for (_, (program, local, latest, kind)) in best {
-        match kind { "github" => gh += 1, "web" => web += 1, "winget" => wg += 1, "choco" => ch += 1, _ => {} }
+        match kind { "github" => gh += 1, "web" => web += 1, "winget" => wg += 1, "choco" => ch += 1, "scoop" => sk += 1, _ => {} }
         items.push(format!("{} {} → {}", program, local, latest));
     }
-    (items, gh, web, wg, ch)
+    (items, gh, web, wg, ch, sk)
 }
 
 /// 检查是否有待更新软件并弹桌面提醒。force=true 时忽略去重，用于「发送测试提醒」。
@@ -137,27 +142,27 @@ pub fn check_and_notify(app: &AppHandle, force: bool) -> Value {
     let db = stackcore::store::load();
     let enabled = db.settings.desktop_notify;
     if !enabled && !force { return json!({"ok": true, "skipped": "disabled"}); }
-    let (items, gh, web, wg, ch) = pending_updates();
+    let (items, gh, web, wg, ch, sk) = pending_updates();
     let count = items.len();
     let duration = db.settings.notify_duration_secs;
     if count == 0 {
         if force {
-            return match show(app, "StackDeck 更新提醒", "当前没有发现可更新软件；有新版本时会在这里提醒你。", 0, 0, 0, 0, 0, duration) {
+            return match show(app, "StackDeck 更新提醒", "当前没有发现可更新软件；有新版本时会在这里提醒你。", 0, 0, 0, 0, 0, 0, duration) {
                 Ok(v) => json!({"ok": true, "shown": true, "test": true, "count": 0, "result": v}),
                 Err(e) => json!({"ok": false, "error": e}),
             };
         }
         return json!({"ok": true, "skipped": "no-updates", "count": 0});
     }
-    let sig = format!("{}|gh={}|web={}|wg={}|ch={}", items.join("||"), gh, web, wg, ch);
+    let sig = format!("{}|gh={}|web={}|wg={}|ch={}|sk={}", items.join("||"), gh, web, wg, ch, sk);
     if !force && db.settings.notify_last_signature == sig { return json!({"ok": true, "skipped": "already-notified", "count": count}); }
     let preview: Vec<String> = items.iter().take(2).cloned().collect();
     let body = if count > 2 { format!("{} 等 {} 个软件有新版本", preview.join("、"), count) } else { preview.join("、") };
     let title = format!("发现 {} 个软件更新", count);
-    match show(app, &title, &body, count, gh, web, wg, ch, duration) {
+    match show(app, &title, &body, count, gh, web, wg, ch, sk, duration) {
         Ok(v) => {
             let mut db2 = stackcore::store::load(); db2.settings.notify_last_signature = sig; let _ = stackcore::store::save(&db2);
-            stackcore::diagnostics::info("notify", &format!("桌面更新提醒已显示：{} 个更新（GitHub {} / 网页 {} / Winget {} / Chocolatey {}）", count, gh, web, wg, ch));
+            stackcore::diagnostics::info("notify", &format!("桌面更新提醒已显示：{} 个更新（GitHub {} / 网页 {} / Winget {} / Chocolatey {} / Scoop {}）", count, gh, web, wg, ch, sk));
             json!({"ok": true, "shown": true, "count": count, "result": v})
         }
         Err(e) => { stackcore::diagnostics::warn("notify", &e); json!({"ok": false, "error": e}) }
