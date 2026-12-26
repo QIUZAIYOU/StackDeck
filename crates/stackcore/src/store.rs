@@ -304,7 +304,9 @@ pub fn load() -> Db {
 pub fn save(db: &Db) -> std::result::Result<(), String> {
     crate::paths::ensure().map_err(|e| { let msg = format!("创建数据目录失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
     let p = crate::paths::db_path();
-    let s = serde_json::to_string_pretty(db).map_err(|e| { let msg = format!("序列化数据库失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
+    // 紧凑 JSON：写入更快、文件更小；读取仍走同一 serde 结构。
+    let s = serde_json::to_string(db).map_err(|e| { let msg = format!("序列化数据库失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
+    if std::fs::read_to_string(&p).map(|old| old == s).unwrap_or(false) { return Ok(()); }
     std::fs::write(&p, s).map_err(|e| { let msg = format!("写入数据库失败（{}）：{e}", p.to_string_lossy()); crate::diagnostics::error("store", &msg); msg })
 }
 

@@ -40,8 +40,14 @@ fn run_choco(args: &[&str], timeout_secs: u64) -> Result<String, String> {
     if out.status.success() { Ok(text) } else { Err(if text.is_empty() { format!("choco 退出码 {:?}", out.status.code()) } else { text.chars().take(700).collect() }) }
 }
 
+/// 检查 choco 是否可用；结果短时缓存，避免每次列更新源都启动一次 choco 进程。
 pub fn available() -> bool {
-    std::process::Command::new("choco").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(Instant, bool)>>> = std::sync::OnceLock::new();
+    let lock = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = lock.lock() { if let Some((at, v)) = *g { if at.elapsed() < Duration::from_secs(30) { return v; } } }
+    let v = std::process::Command::new("choco").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    if let Ok(mut g) = lock.lock() { *g = Some((Instant::now(), v)); }
+    v
 }
 
 /// 校验并规范化 Chocolatey 包 ID。包 ID 作为 URL 查询参数的一部分，只允许安全字符。

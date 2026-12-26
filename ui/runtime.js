@@ -7,7 +7,19 @@
   if (page === "index" || page === "") page = "all"; // 入口就是「全部软件」这一屏
   if (!T || !T.invoke) { window.SD = { preview: true }; return; }
 
-  const invoke = T.invoke;
+  const rawInvoke = T.invoke;
+  const invokeInFlight = new Map();
+  const SHARED_READ_CMDS = new Set(["list_programs", "list_github_sources", "list_web_sources", "list_winget_sources", "list_chocolatey_sources", "list_scoop_sources", "index_repo"]);
+  // 同一时刻多个页面区域请求同一份只读清单时共用一次后端调用与同一份返回数据（启动时侧栏计数与页面渲染并行会重复请求）。
+  const invoke = (cmd, args) => {
+    if (!SHARED_READ_CMDS.has(cmd)) return rawInvoke(cmd, args);
+    const key = cmd + "|" + JSON.stringify(args || {});
+    const running = invokeInFlight.get(key);
+    if (running) return running;
+    const task = Promise.resolve().then(() => rawInvoke(cmd, args)).finally(() => { invokeInFlight.delete(key); });
+    invokeInFlight.set(key, task);
+    return task;
+  };
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const listen = window.__TAURI__.event && window.__TAURI__.event.listen;
@@ -242,12 +254,10 @@
   let navRefreshSeq = 0;
   const isPendingWebSource = (w) => !!(w && w.status === "ok" && w.update_available && w.download_url);
   function syncUpdateCounts() {
-    navRefreshSeq += 1;
     const total = sdPendingUpdateCount !== null ? sdPendingUpdateCount : (sdGithubUpdateCount + sdWebUpdateCount + sdWingetUpdateCount + sdChocolateyUpdateCount + sdScoopUpdateCount);
     $$(".n-updates .nav-count").forEach((e) => { e.textContent = String(total); });
   }
   function syncSourceCounts() {
-    navRefreshSeq += 1;
     const total = sdGithubSourceCount + sdWebSourceCount + sdWingetSourceCount + sdChocolateySourceCount + sdScoopSourceCount;
     $$(".n-sources .nav-count").forEach((e) => { e.textContent = String(total); });
     const gh = $("#source-tabs [data-src-count='github']"); if (gh) gh.textContent = String(sdGithubSourceCount);
@@ -291,15 +301,6 @@
     syncSourceCounts();
     set(".n-install .nav-count", repo.length);
     set(".n-installers .nav-count", repo.length);
-  }
-  async function refreshDriverCount() {
-    try {
-      const r = await invoke("scan_drivers", { force: false });
-      if (r && r.ok) {
-        const data = r.data || {};
-        const el = $(".n-drivers .nav-count"); if (el) el.textContent = (data.problems || []).length;
-      }
-    } catch (_) {}
   }
   function setTopMeta(text) { const e = $(".topmeta"); if (e) e.textContent = text; }
 
@@ -747,8 +748,7 @@
       } catch (e) { toast(String(e), true); } finally { if (btn) btn.disabled = false; }
     };
     const bindBtn = $("#winget-autobind", panel); if (bindBtn) bindBtn.onclick = () => runAutoBind(false);
-    await paint();
-    if (!lastItems.length && !localStorage.getItem("sd.winget.autobind.v1")) { try { localStorage.setItem("sd.winget.autobind.v1", "1"); } catch (_) {} runAutoBind(true); }
+    panel.__sdPaint = paint;
   }
 
 
@@ -800,7 +800,7 @@
       } catch (e) { toast(String(e), true); } finally { if (btn) btn.disabled = false; }
     };
     const bindBtn = $("#chocolatey-autobind", panel); if (bindBtn) bindBtn.onclick = () => runAutoBind(false);
-    await paint();
+    panel.__sdPaint = paint;
   }
 
   async function mountScoopSources() {
@@ -851,7 +851,7 @@
       } catch (e) { toast(String(e), true); } finally { if (btn) btn.disabled = false; }
     };
     const bindBtn = $("#scoop-autobind", panel); if (bindBtn) bindBtn.onclick = () => runAutoBind(false);
-    await paint();
+    panel.__sdPaint = paint;
   }
   function mountSourceTabs() {
     const root = $(".page-inner"); const tabs = $("#source-tabs", root); if (!tabs) return;
@@ -871,6 +871,12 @@
       if (scoopPanel) scoopPanel.style.display = mode === "scoop" ? "" : "none";
       // 「猜仓库」与 GitHub 使用说明只属于 GitHub 标签，其他标签下不显示
       if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
+      // 只渲染当前标签页内容：其它更新源面板在首次切换到对应标签时才请求列表并构建卡片，减少首屏 DOM 与 IPC。
+      const targetPanel = mode === "web" ? webPanel : mode === "winget" ? wingetPanel : mode === "chocolatey" ? chocoPanel : mode === "scoop" ? scoopPanel : null;
+      if (targetPanel && !targetPanel.__sdLoaded && typeof targetPanel.__sdPaint === "function") {
+        targetPanel.__sdLoaded = true;
+        Promise.resolve(targetPanel.__sdPaint()).catch(() => {});
+      }
     };
     tabs.onclick = (e) => { const b = e.target.closest("[data-src-tab]"); if (b) { setTab(b.dataset.srcTab); uiSessionSet("sources.tab", b.dataset.srcTab); } };
     setTab(uiSessionGet("sources.tab", "github"));
@@ -967,7 +973,7 @@
     if (cancelEditBtn) cancelEditBtn.onclick = () => { editingId = null; if (addBtn) addBtn.textContent = "添加并识别"; cancelEditBtn.style.display = "none"; setAdv(false); ["web-name", "web-program", "web-url", "web-ver-re", "web-dl-re", "web-manual-ver", "web-direct-dl", "web-version-source", "web-version-source-re"].forEach((id) => { const el = $("#" + id, panel); if (el) el.value = ""; }); clearDraft(["web.name", "web.program", "web.url", "web.ver", "web.dl", "web.manual", "web.direct", "web.versionSource", "web.versionSourceRe"]); toast("已取消编辑"); };
     const checkBtn = $("#web-check", panel); if (checkBtn) checkBtn.onclick = async () => { checkBtn.disabled = true; try { const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { checkBtn.disabled = false; } };
     const urlInput = $("#web-url", panel); if (urlInput) urlInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (addBtn) addBtn.click(); } };
-    await paint();
+    panel.__sdPaint = paint;
   }
 
   async function pageHistory() {
@@ -2010,6 +2016,7 @@
     const r = results[0]; const pk = results[1];
     if (!r || !r.ok) throw new Error((r && r.error) || "驱动扫描失败");
     const data = r.data || {}; const drivers = data.drivers || []; const problems = data.problems || [];
+    const drvBadge = $(".n-drivers .nav-count"); if (drvBadge) drvBadge.textContent = String(problems.length);
     const d = pk && pk.ok ? pk.data : {}; const packs = d.packages || []; const fw = d.firmware || [];
     root.innerHTML = PAGE_TEMPLATE;
     const signed = drivers.filter((x) => x.signed).length;
@@ -2163,7 +2170,7 @@
       await routes[page]();
       ready();
       navTask.catch(() => {});
-      refreshDriverCount();
+      // 驱动扫描耗时较长（约 240 次验签），只在打开「驱动」页面时执行，不在每次启动时后台扫。
       if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
     } catch (e) {
       console.warn("StackDeck runtime:", e);
