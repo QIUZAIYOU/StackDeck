@@ -313,6 +313,38 @@
               </div>
             </section>
 
+            <section class="settings-card" id="notify">
+              <h3>桌面通知</h3>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">桌面更新提醒</div>
+                  <div class="setting-desc">后台或手动核对发现新版本时，在桌面弹出提醒；同一批更新只提醒一次，出现新版本后会再次提醒。</div>
+                </div>
+                <div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="true" aria-label="桌面更新提醒"></button></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">提醒出现位置</div>
+                  <div class="setting-desc">选择提醒在桌面主屏幕上的停靠位置；设置后立即生效，可用下方「发送测试提醒」预览。</div>
+                </div>
+                <div class="setting-ctl"><select class="select" aria-label="提醒出现位置"><option>右上角</option><option>左上角</option><option>右下角</option><option>左下角</option><option>顶部居中</option><option>底部居中</option></select></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">提醒停留时间</div>
+                  <div class="setting-desc">没有操作时提醒自动收起的时间；选择「不自动消失」时需手动关闭，鼠标悬停会暂停计时。</div>
+                </div>
+                <div class="setting-ctl"><select class="select" aria-label="提醒停留时间"><option>10 秒</option><option>5 秒</option><option>15 秒</option><option>30 秒</option><option>60 秒</option><option>不自动消失</option></select></div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-txt">
+                  <div class="setting-name">预览提醒</div>
+                  <div class="setting-desc">立即弹出一条提醒，用来确认当前位置、样式和停留时间是否符合预期。</div>
+                </div>
+                <div class="setting-ctl"><button class="btn btn-sm" type="button">发送测试提醒</button></div>
+              </div>
+            </section>
+
             <section class="settings-card" id="update">
               <h3>更新</h3>
               <div id="update-region">

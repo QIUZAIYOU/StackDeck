@@ -142,12 +142,26 @@ pub struct Settings {
     pub repo_max_mb: u64,
     #[serde(default)]
     pub update: UpdatePreferences,
+    /// 发现新版本时在桌面显示提醒
+    #[serde(default = "default_true")]
+    pub desktop_notify: bool,
+    /// 提醒窗口位置：top-right / top-left / bottom-right / bottom-left / top-center / bottom-center
+    #[serde(default = "default_notify_position")]
+    pub notify_position: String,
+    /// 提醒自动消失秒数，0 表示不自动消失
+    #[serde(default = "default_notify_duration")]
+    pub notify_duration_secs: u64,
+    /// 上一次已提醒的更新签名，用于同一批更新只提醒一次
+    #[serde(default)]
+    pub notify_last_signature: String,
 }
 
 fn default_true() -> bool { true }
 fn default_theme() -> String { "system".into() }
 fn default_repo_keep() -> u32 { 3 }
 fn default_repo_max() -> u64 { 2048 }
+fn default_notify_position() -> String { "top-right".into() }
+fn default_notify_duration() -> u64 { 10 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UpdatePreferences {
@@ -189,6 +203,10 @@ impl Default for Settings {
             repo_keep: 3,
             repo_max_mb: 2048,
             update: UpdatePreferences::default(),
+            desktop_notify: true,
+            notify_position: "top-right".into(),
+            notify_duration_secs: 10,
+            notify_last_signature: String::new(),
         }
     }
 }

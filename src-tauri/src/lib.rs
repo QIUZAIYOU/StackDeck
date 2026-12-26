@@ -4,6 +4,7 @@ use stackcore::{inventory, migrate, paths, store, trace, uninstall, updates, uti
 use tauri::{Emitter, Manager};
 
 pub mod tray;
+pub mod notify;
 pub mod updater;
 
 /// 关闭窗口时的行为：true = 退回托盘，false = 直接退出
@@ -177,7 +178,7 @@ fn remove_web_source(id: String) -> Value {
 }
 
 #[tauri::command]
-async fn check_web_sources(ids: Option<Vec<String>>) -> Value {
+async fn check_web_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -> Value {
     let joined = tokio::task::spawn_blocking(move || {
         let db = store::load();
         let targets: Vec<store::WebSource> = db.web_sources.iter().filter(|s| ids.as_ref().map(|list| list.iter().any(|id| id == &s.id)).unwrap_or(true)).cloned().collect();
@@ -190,7 +191,7 @@ async fn check_web_sources(ids: Option<Vec<String>>) -> Value {
         for checked_src in checked { if let Some(slot) = db.web_sources.iter_mut().find(|x| x.id == checked_src.id) { *slot = checked_src; n += 1; } }
         let _ = store::save(&db); (n, db.web_sources)
     }).await;
-    match joined { Ok((n, sources)) => json!({"ok": true, "checked": n, "sources": sources}), Err(e) => json!({"ok": false, "error": format!("网页更新源核对失败: {e}")}) }
+    match joined { Ok((n, sources)) => { let _ = notify::check_and_notify(&app, false); json!({"ok": true, "checked": n, "sources": sources}) }, Err(e) => json!({"ok": false, "error": format!("网页更新源核对失败: {e}")}) }
 }
 
 #[tauri::command]
@@ -318,7 +319,7 @@ fn run_migration(program: String, target: String, probe: Option<bool>) -> Value 
 }
 
 #[tauri::command]
-async fn check_sources(token: Option<String>) -> Value {
+async fn check_sources(token: Option<String>, app: tauri::AppHandle) -> Value {
     let joined = tokio::task::spawn_blocking(move || {
         let token = token.filter(|t| !t.trim().is_empty()).or_else(stackcore::features::stored_github_token);
         let db = store::load();
@@ -340,7 +341,7 @@ async fn check_sources(token: Option<String>) -> Value {
         (n, db.sources)
     }).await;
     match joined {
-        Ok((n, sources)) => json!({"ok": true, "checked": n, "sources": sources}),
+        Ok((n, sources)) => { let _ = notify::check_and_notify(&app, false); json!({"ok": true, "checked": n, "sources": sources}) },
         Err(e) => json!({"ok": false, "error": format!("核对任务失败: {e}")}),
     }
 }
@@ -583,10 +584,13 @@ fn save_settings(s: Value) -> Value {
     if ![1, 6, 12, 24, 168].contains(&ns.check_interval_hours) { return json!({"ok":false,"error":"更新源核对间隔无效"}); }
     if ns.quarantine_days == 0 || ns.quarantine_days > 365 { return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}); }
     if !["system", "light", "dark"].contains(&ns.theme.as_str()) { return json!({"ok":false,"error":"外观主题只支持 system、light 或 dark"}); }
+    if !["top-right", "top-left", "bottom-right", "bottom-left", "top-center", "bottom-center"].contains(&ns.notify_position.as_str()) { return json!({"ok":false,"error":"通知位置无效"}); }
+    if ![0, 5, 10, 15, 30, 60].contains(&ns.notify_duration_secs) { return json!({"ok":false,"error":"通知停留时间无效"}); }
     let mut db = store::load();
     let mut next = ns;
-    // 自有更新器的偏好走独立命令；这里保留原值，避免旧设置页覆盖它。
+    // 自有更新器的偏好与提醒去重签名不由整包设置覆盖。
     next.update = db.settings.update.clone();
+    next.notify_last_signature = db.settings.notify_last_signature.clone();
     db.settings = next;
     match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
 }
@@ -636,9 +640,34 @@ fn set_general_setting(key: String, value: Value) -> Value {
         "repo_max_mb" => match value.as_u64() { Some(v @ 64..=1048576) => db.settings.repo_max_mb = v, _ => return json!({"ok":false,"error":"仓库上限要在 64 到 1048576 MB 之间"}) },
         "quarantine_days" => match value.as_u64() { Some(v @ 1..=365) => db.settings.quarantine_days = v as u32, _ => return json!({"ok":false,"error":"隔离保留天数必须在 1 到 365 之间"}) },
         "check_interval_hours" => match value.as_u64() { Some(v) if [1,6,12,24,168].contains(&v) => db.settings.check_interval_hours = v as u32, _ => return json!({"ok":false,"error":"更新源核对间隔无效"}) },
+        "desktop_notify" => match as_bool(&value) { Some(v) => { db.settings.desktop_notify = v; if v { db.settings.notify_last_signature.clear(); } }, None => return json!({"ok":false,"error":"需要布尔值"}) },
+        "notify_position" => match value.as_str() { Some(v @ ("top-right" | "top-left" | "bottom-right" | "bottom-left" | "top-center" | "bottom-center")) => db.settings.notify_position = v.into(), _ => return json!({"ok":false,"error":"通知位置无效"}) },
+        "notify_duration_secs" => match value.as_u64() { Some(v @ (0 | 5 | 10 | 15 | 30 | 60)) => db.settings.notify_duration_secs = v, _ => return json!({"ok":false,"error":"通知停留时间无效"}) },
         _ => return json!({"ok":false,"error":format!("未知或暂未接通的设置项：{key}")}),
     }
     match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
+}
+
+#[tauri::command]
+fn notify_get_payload() -> Value { notify::get_payload() }
+
+#[tauri::command]
+fn notify_close(app: tauri::AppHandle) -> Value {
+    if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
+    json!({"ok": true})
+}
+
+#[tauri::command]
+fn notify_open_updates(app: tauri::AppHandle) -> Value {
+    tray::show_main(&app);
+    let _ = tauri::Emitter::emit(&app, "stackdeck:open-updates", ());
+    if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
+    json!({"ok": true})
+}
+
+#[tauri::command]
+fn notify_updates_if_needed(app: tauri::AppHandle, force: Option<bool>) -> Value {
+    notify::check_and_notify(&app, force.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -846,7 +875,8 @@ pub fn run() {
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
-            updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences
+            updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
+            notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed
         ])
         .setup(|app| {
             use tauri::Manager;
@@ -865,6 +895,8 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(30));
                     let checked = stackcore::features::auto_check_due_sources();
                     if checked > 0 { let _ = source_handle.emit("sources-updated", json!({"checked": checked})); }
+                    // 每 30 秒检查一次是否有待更新软件；同一批更新只提醒一次
+                    let _ = notify::check_and_notify(&source_handle, false);
                 }
             });
             updater::start_background(app.handle().clone());

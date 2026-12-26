@@ -1,6 +1,6 @@
 [package]
 name = "stackdeck-setup"
-version = "1.7.22"
+version = "1.8.0"
 edition = "2021"
 rust-version = "1.101"
 description = "StackDeck branded installer"
