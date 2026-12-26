@@ -80,6 +80,44 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
     }
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledRow { pub name: String, pub id: String, pub version: String, pub available: Option<String> }
+
+fn is_version_token(t: &str) -> bool {
+    t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && t.chars().any(|c| c.is_ascii_digit())
+}
+
+/// 解析 \`winget list\` 输出里 winget 已识别的行（Source 为 winget）：Name / Id / Version / Available。
+/// 名称里可能有空格、括号甚至带点号，所以从右侧版本列往前定位包 ID，而不是从左侧切列。
+pub fn parse_installed(output: &str) -> Vec<InstalledRow> {
+    let mut rows = Vec::new();
+    for raw in strip_ansi(output).lines() {
+        let mut tokens: Vec<&str> = raw.split_whitespace().collect();
+        if tokens.len() < 4 || !tokens.last().map(|t| t.eq_ignore_ascii_case("winget")).unwrap_or(false) { continue; }
+        tokens.pop();
+        let mut versions: Vec<String> = Vec::new();
+        let mut id_idx: Option<usize> = None;
+        for i in (0..tokens.len()).rev() {
+            if is_version_token(tokens[i]) { versions.push(tokens[i].to_string()); } else { id_idx = Some(i); break; }
+        }
+        let Some(idx) = id_idx else { continue };
+        if idx == 0 || versions.is_empty() { continue; }
+        let id = tokens[idx];
+        if !id.contains('.') || id.starts_with("ARP\\") || id.starts_with("MSIX\\") { continue; }
+        versions.reverse();
+        let name = tokens[..idx].join(" ");
+        if name.is_empty() { continue; }
+        rows.push(InstalledRow { name, id: id.to_string(), version: versions[0].clone(), available: versions.get(1).cloned() });
+    }
+    rows
+}
+
+pub fn list_installed() -> Result<Vec<InstalledRow>, String> {
+    let out = run_winget(&["list", "--accept-source-agreements", "--disable-interactivity"], 40)?;
+    Ok(parse_installed(&out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +128,16 @@ mod tests {
         assert_eq!(parse_search_version(out, "Other.Id"), None);
         let ansi = "\u{1b}[32mName\u{1b}[0m\r\nGit  Git.Git  2.56.1.2\r\n";
         assert_eq!(parse_search_version(ansi, "git.git").as_deref(), Some("2.56.1.2"));
+    }
+
+    #[test]
+    fn parses_winget_list_recognized_rows() {
+        let out = "名称      ID      版本      可用     源\n-----------------------------------------------\nGit       Git.Git  2.56.1.2          winget\nDBeaver 26.1.0 (current user)  DBeaver.DBeaver.Community  26.1.0  26.3.1  winget\nAdobe Photoshop 2025  ARP\\Machine\\X86\\PHSP_26_7  26.7.0  \nego (lite)  CitroLabs.EgoLite  0.6.5.39  0.6.6.28  winget\nNode.js  OpenJS.NodeJS.LTS  22.1.0  winget\n";
+        let rows = parse_installed(out);
+        assert_eq!(rows.len(), 4);
+        assert_eq!((rows[0].name.as_str(), rows[0].id.as_str(), rows[0].version.as_str(), rows[0].available.as_deref()), ("Git", "Git.Git", "2.56.1.2", None));
+        assert_eq!((rows[1].name.as_str(), rows[1].id.as_str(), rows[1].version.as_str(), rows[1].available.as_deref()), ("DBeaver 26.1.0 (current user)", "DBeaver.DBeaver.Community", "26.1.0", Some("26.3.1")));
+        assert_eq!((rows[2].name.as_str(), rows[2].id.as_str()), ("ego (lite)", "CitroLabs.EgoLite"));
+        assert_eq!((rows[3].name.as_str(), rows[3].id.as_str()), ("Node.js", "OpenJS.NodeJS.LTS"));
     }
 }

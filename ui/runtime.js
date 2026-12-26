@@ -689,7 +689,7 @@
   async function mountWingetSources() {
     const root = $(".page-inner"); if (!root || $("#winget-sources-panel")) return;
     const panel = document.createElement("section"); panel.id = "winget-sources-panel"; panel.className = "panel"; panel.style.marginTop = "14px"; panel.setAttribute("aria-label", "Winget 更新源");
-    panel.innerHTML = '<div class="panel-head"><h2>Winget 更新源</h2><span class="small muted" style="margin-left:auto">通过系统 winget 查询最新版；同一软件多个来源有更新时只保留最高版本</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:6px"><input id="winget-package-id" class="input code-field" style="flex:1;min-width:260px" placeholder="Winget 包 ID，例如 Git.Git" aria-label="Winget 包 ID"><input id="winget-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名"><button id="winget-add" class="btn btn-sm btn-signal" type="button">添加并核对</button><button id="winget-check" class="btn btn-sm" type="button">核对全部</button></div><div class="small muted" id="winget-hint">包 ID 可在 <span class="mono">winget search 软件名</span> 的 ID 列找到；核对时调用本机 winget 的源查询接口，不会自动安装未确认的更新。</div><div id="winget-list"></div></div>';
+    panel.innerHTML = '<div class="panel-head"><h2>Winget 更新源</h2><span class="small muted" style="margin-left:auto">通过系统 winget 查询最新版；同一软件多个来源有更新时只保留最高版本</span></div><div class="panel-body" style="padding:12px 14px"><div class="inline" style="flex-wrap:wrap;margin-bottom:6px"><input id="winget-package-id" class="input code-field" style="flex:1;min-width:260px" placeholder="Winget 包 ID，例如 Git.Git" aria-label="Winget 包 ID"><input id="winget-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名"><button id="winget-add" class="btn btn-sm btn-signal" type="button">添加并核对</button><button id="winget-check" class="btn btn-sm" type="button">核对全部</button><button id="winget-autobind" class="btn btn-sm btn-signal" type="button">自动匹配已安装程序</button></div><div class="small muted" id="winget-hint">不知道 Winget 包 ID？点「自动匹配已安装程序」，会读取 <span class="mono">winget list</span> 里识别到的已安装程序并自动绑定；也可以手动填写包 ID（<span class="mono">winget search 软件名</span> 的 ID 列）。核对时只查询版本，不会自动安装未确认的更新。</div><div id="winget-list"></div></div>';
     root.appendChild(panel);
     const list = $("#winget-list", panel); let checkingIds = new Set(); let lastItems = [];
     const setChecking = (id, on) => { if (on) checkingIds.add(id); else checkingIds.delete(id); };
@@ -724,7 +724,18 @@
       } catch (e) { toast(String(e), true); } finally { addBtn.disabled = false; }
     };
     const checkBtn = $("#winget-check", panel); if (checkBtn) checkBtn.onclick = async () => { if (checkBtn.disabled) return; checkBtn.disabled = true; try { toast("正在核对 Winget 更新源…"); const out = await invoke("check_winget_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个 Winget 源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } catch (e) { toast(String(e), true); } finally { checkBtn.disabled = false; } };
+    const runAutoBind = async (auto) => {
+      const btn = $("#winget-autobind", panel); if (btn) btn.disabled = true;
+      try {
+        toast(auto ? "正在用已安装程序自动匹配 Winget 包…" : "正在重新匹配已安装程序…");
+        const out = await invoke("auto_bind_winget_sources");
+        if (out && out.ok) { toast("自动绑定完成：新增 " + out.added + " 个，匹配 " + out.matched + " 个" + (out.skipped ? "，跳过 " + out.skipped + " 个已存在" : "")); await paint(); }
+        else toast((out && out.error) || "自动匹配失败", true);
+      } catch (e) { toast(String(e), true); } finally { if (btn) btn.disabled = false; }
+    };
+    const bindBtn = $("#winget-autobind", panel); if (bindBtn) bindBtn.onclick = () => runAutoBind(false);
     await paint();
+    if (!lastItems.length && !localStorage.getItem("sd.winget.autobind.v1")) { try { localStorage.setItem("sd.winget.autobind.v1", "1"); } catch (_) {} runAutoBind(true); }
   }
 
   function mountSourceTabs() {

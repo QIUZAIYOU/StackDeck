@@ -168,6 +168,9 @@ pub struct Settings {
     /// 上一次已提醒的更新签名，用于同一批更新只提醒一次
     #[serde(default)]
     pub notify_last_signature: String,
+    /// 是否已用已安装程序自动绑定过 Winget 源（首次启动自动执行一次）
+    #[serde(default)]
+    pub winget_autobind_done: bool,
 }
 
 fn default_true() -> bool { true }
@@ -221,6 +224,7 @@ impl Default for Settings {
             notify_position: "top-right".into(),
             notify_duration_secs: 10,
             notify_last_signature: String::new(),
+            winget_autobind_done: false,
         }
     }
 }

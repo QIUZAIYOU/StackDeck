@@ -191,8 +191,9 @@
                 <input id="winget-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名">
                 <button id="winget-add" class="btn btn-sm btn-signal" type="button">添加并核对</button>
                 <button id="winget-check" class="btn btn-sm" type="button">核对全部</button>
+                <button id="winget-autobind" class="btn btn-sm btn-signal" type="button">自动匹配已安装程序</button>
               </div>
-              <div class="small muted">包 ID 可在 <span class="mono">winget search 软件名</span> 的 ID 列找到；核对时调用本机 winget 的源查询接口。</div>
+              <div class="small muted">不知道 Winget 包 ID？点「自动匹配已安装程序」，会读取 <span class="mono">winget list</span> 里识别到的已安装程序并自动绑定；也可以手动填写包 ID（<span class="mono">winget search 软件名</span> 的 ID 列）。核对时只查询版本，不会自动安装未确认的更新。</div>
               <div id="winget-list">
                 <div class="gh-card" style="margin-top:8px">
                   <div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-layers"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">Git</div><div class="gh-sub mono">Git.Git</div></div><span class="status-chip">有更新</span></div>

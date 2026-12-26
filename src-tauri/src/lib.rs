@@ -664,6 +664,75 @@ fn winget_guess_program(package_id: &str, programs: &[stackcore::model::Program]
     if !last.is_empty() { last.to_string() } else { package_id.to_string() }
 }
 
+fn winget_base_norm(s: &str) -> String {
+    let lower = s.to_lowercase();
+    let mut cut = lower.len();
+    for pat in ["(", "（", "版本", " version"] { if let Some(i) = lower.find(pat) { if i < cut { cut = i; } } }
+    let base = &lower[..cut];
+    let mut keep: Vec<&str> = Vec::new();
+    for t in base.split_whitespace() {
+        let versionish = t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && (t.contains('.') || t.chars().all(|c| c.is_ascii_digit())) && !t.contains('-');
+        let go_versionish = t.chars().any(|c| c.is_ascii_digit()) && t.contains('.') && t.chars().next().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) && t.len() > 3;
+        if versionish || go_versionish { break; }
+        keep.push(t);
+    }
+    winget_norm(&keep.join(" "))
+}
+
+/// 用当前已安装的程序自动匹配 winget 包：读取 \`winget list\` 里被 winget 识别的程序，
+/// 按程序名（忽略括号说明和版本后缀）绑定到本机清单里的程序；winget list 的 Available 列直接作为待更新版本。
+fn auto_bind_winget_now() -> Result<Value, String> {
+    let rows = stackcore::winget::list_installed()?;
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut existing_pkgs: std::collections::HashSet<String> = db.winget_sources.iter().map(|w| w.package_id.to_lowercase()).collect();
+    let mut used_programs: std::collections::HashSet<String> = db.winget_sources.iter().map(|w| winget_norm(&w.program)).filter(|s| !s.is_empty()).collect();
+    let mut added_ids: Vec<String> = Vec::new();
+    let mut matched = 0usize; let mut skipped = 0usize;
+    for row in &rows {
+        if existing_pkgs.contains(&row.id.to_lowercase()) { skipped += 1; continue; }
+        let rn_full = winget_norm(&row.name); let rn_base = winget_base_norm(&row.name);
+        let mut best: Option<(i32, usize)> = None;
+        for (i, p) in programs.iter().enumerate() {
+            let pn = winget_norm(&p.name);
+            if pn.is_empty() || used_programs.contains(&pn) { continue; }
+            let pb = winget_base_norm(&p.name);
+            let a_base = if rn_base.is_empty() { rn_full.as_str() } else { rn_base.as_str() };
+            let b_base = if pb.is_empty() { pn.as_str() } else { pb.as_str() };
+            let score = if pn == rn_full || (!a_base.is_empty() && (pn == a_base || pb == a_base)) { 100 }
+                else if a_base.len() >= 3 && b_base.len() >= 3 && (a_base == b_base || a_base.starts_with(b_base) || b_base.starts_with(a_base) || a_base.contains(b_base) || b_base.contains(a_base)) { 40 + a_base.len().min(b_base.len()) as i32 }
+                else { 0 };
+            if score > 0 && best.map(|(s, _)| score > s).unwrap_or(true) { best = Some((score, i)); }
+        }
+        let Some((_, pi)) = best else { continue };
+        matched += 1;
+        let p = &programs[pi];
+        let pname = p.name.clone();
+        used_programs.insert(winget_norm(&pname));
+        existing_pkgs.insert(row.id.to_lowercase());
+        let local_version = if row.version.trim().is_empty() { p.version.trim().to_string() } else { row.version.trim().to_string() };
+        let latest_version = row.available.clone().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| local_version.clone());
+        let reason = if row.available.is_some() { format!("本地 {} ，源上 {}（来自 winget list）", local_version, latest_version) } else { format!("已是最新：本地 {} ，源上 {}（来自 winget list）", local_version, latest_version) };
+        let mut id = format!("winget-{}", util::slug(&format!("{}-{}", row.id, pname)));
+        if db.winget_sources.iter().any(|w| w.id == id) { id = format!("{}-{}", id, db.winget_sources.len() + 1); }
+        db.winget_sources.push(store::WingetSource { id: id.clone(), package_id: row.id.clone(), program: pname, local_version, latest_version, status: "ok".into(), reason, checked_at: util::now_unix() });
+        added_ids.push(id);
+    }
+    db.settings.winget_autobind_done = true;
+    store::save(&db)?;
+    Ok(json!({"ok": true, "added": added_ids.len(), "matched": matched, "skipped": skipped, "total": rows.len(), "added_items": added_ids}))
+}
+
+#[tauri::command]
+async fn auto_bind_winget_sources(app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(auto_bind_winget_now).await;
+    match joined {
+        Ok(Ok(v)) => { if v.get("added").and_then(|x| x.as_u64()).unwrap_or(0) > 0 { let _ = notify::check_and_notify(&app, false); } v }
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("自动匹配任务失败: {e}")}),
+    }
+}
+
 #[tauri::command]
 fn list_winget_sources() -> Value {
     let mut db = store::load();
@@ -1004,11 +1073,25 @@ pub fn run() {
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
             notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
-            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source
+            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources
         ])
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            let wg_boot_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if store::load().settings.winget_autobind_done { return; }
+                if !stackcore::winget::available() { return; }
+                match auto_bind_winget_now() {
+                    Ok(v) => {
+                        let added = v.get("added").and_then(|x| x.as_u64()).unwrap_or(0);
+                        let matched = v.get("matched").and_then(|x| x.as_u64()).unwrap_or(0);
+                        stackcore::diagnostics::info("winget", &format!("已用当前已安装程序自动绑定 Winget 源：新增 {} 个（匹配 {} 个，共识别 {} 行）", added, matched, v.get("total").and_then(|x| x.as_u64()).unwrap_or(0)));
+                        if added > 0 { let _ = notify::check_and_notify(&wg_boot_handle, false); }
+                    }
+                    Err(e) => stackcore::diagnostics::warn("winget", &format!("启动自动绑定失败：{e}")),
+                }
+            });
             stackcore::diagnostics::info("app", &format!("StackDeck {} 启动 · 日志目录 {}", app.package_info().version, stackcore::diagnostics::log_dir().to_string_lossy()));
             let resume_handle = app.handle().clone();
             std::thread::spawn(move || {
