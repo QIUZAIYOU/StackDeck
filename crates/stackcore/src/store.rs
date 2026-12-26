@@ -13,6 +13,8 @@ pub struct Db {
     pub sources: Vec<GithubSource>,
     #[serde(default)]
     pub web_sources: Vec<WebSource>,
+    #[serde(default)]
+    pub winget_sources: Vec<WingetSource>,
     pub history: Vec<HistoryEntry>,
     pub settings: Settings,
     pub captures: Vec<CaptureEntry>,
@@ -57,6 +59,18 @@ pub struct WebSource {
     #[serde(default)] pub download_ready: bool,
     #[serde(default)] pub asset: String,
     #[serde(default)] pub asset_sha256: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct WingetSource {
+    #[serde(default)] pub id: String,
+    #[serde(default)] pub package_id: String,
+    #[serde(default)] pub program: String,
+    #[serde(default)] pub local_version: String,
+    #[serde(default)] pub latest_version: String,
+    #[serde(default)] pub status: String,
+    #[serde(default)] pub reason: String,
+    #[serde(default)] pub checked_at: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

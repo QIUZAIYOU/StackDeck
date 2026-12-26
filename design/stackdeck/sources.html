@@ -20,7 +20,7 @@
           <div>
             <p class="eyebrow">更新源清单</p>
             <h1>更新源</h1>
-            <p class="page-lede">用 GitHub 或网页两种更新源核对版本；本地版本旧了就提示更新并提供下载。</p>
+            <p class="page-lede">用 GitHub、网页或 Winget 三种更新源核对版本；同一软件多个来源都提示有更新时，只保留版本号最高的那个。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button" id="guess-sources"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span>猜仓库</span></button>
@@ -31,6 +31,7 @@
         <div class="inline" id="source-tabs" role="tablist" aria-label="更新源类型" style="margin-top:14px">
           <button class="chip is-on" type="button" role="tab" data-src-tab="github" aria-selected="true">GitHub<span class="count" data-src-count="github">11</span></button>
           <button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页<span class="count" data-src-count="web">3</span></button>
+            <button class="chip" type="button" role="tab" data-src-tab="winget" aria-selected="false">Winget<span class="count" data-src-count="winget">2</span></button>
         </div>
 
         <div id="design-github-view">
@@ -128,6 +129,28 @@
           </div>
         </div>
 
+        <div id="design-winget-view" data-design-preview="winget-view" style="display:none">
+          <section class="panel" style="margin-top:14px" aria-label="Winget 更新源">
+            <div class="panel-head"><h2>Winget 更新源</h2><span class="small muted" style="margin-left:auto">通过系统 winget 查询最新版；同一软件多个来源有更新时只保留最高版本</span></div>
+            <div class="panel-body" style="padding:12px 14px">
+              <div class="inline" style="flex-wrap:wrap;margin-bottom:6px">
+                <input id="winget-package-id" class="input code-field" style="flex:1;min-width:260px" placeholder="Winget 包 ID，例如 Git.Git" aria-label="Winget 包 ID">
+                <input id="winget-program" class="input" style="width:200px" placeholder="本机程序名（可空，自动匹配）" aria-label="本机程序名">
+                <button id="winget-add" class="btn btn-sm btn-signal" type="button">添加并核对</button>
+                <button id="winget-check" class="btn btn-sm" type="button">核对全部</button>
+              </div>
+              <div class="small muted">包 ID 可在 <span class="mono">winget search 软件名</span> 的 ID 列找到；核对时调用本机 winget 的源查询接口。</div>
+              <div id="winget-list">
+                <div class="gh-card" style="margin-top:8px">
+                  <div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-layers"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">Git</div><div class="gh-sub mono">Git.Git</div></div><span class="status-chip">有更新</span></div>
+                  <div class="gh-body"><span class="mono">本地 2.50.0 → 2.56.1.2</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" type="button">核对</button><button class="btn btn-sm btn-signal" type="button">用 Winget 升级</button><button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span></div>
+                  <div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">本地 2.50.0 ，源上 2.56.1.2</div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
         <div id="design-web-view" data-design-preview="web-view" style="display:none">
           <section class="panel" style="margin-top:14px" aria-label="网页更新源">
             <div class="panel-head"><h2>网页更新源</h2><span class="tip-wrap" tabindex="0" role="note" aria-label="网页更新源填写教程"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span class="tip-pop" role="tooltip"><strong>填写教程：</strong>① 稳定直链或官网下载页（例如 <code>https://cn.3dhome.life/download/windows</code>）：填页面 URL，版本、安装包文件名和下载地址会自动识别；官网发新版后保持同一 URL 即可。② 普通静态下载页：填页面 URL 自动提取版本号和 exe/msi 链接；自动失败时再用版本/下载正则。③ JS 动态页（如夸克、即梦、ego lite）：会解析页面脚本与配置接口拿到真实安装包地址；下载页不带版本号时，在高级设置填「版本来源页」（更新日志 / Release Notes）即可自动获取最新版本，不必手填固定版本号。④ 绑定本机程序：点卡片「绑定程序」选择已安装程序，自动读取真实版本参与比较；追踪安装完成后也会回写程序名和版本。</span></span><span class="small muted" style="margin-left:auto">适用于没有 GitHub 仓库的官网/下载页</span></div>
@@ -206,6 +229,7 @@
   var tabs = document.getElementById("source-tabs");
   var gh = document.getElementById("design-github-view");
   var web = document.getElementById("design-web-view");
+  var wgv = document.getElementById("design-winget-view");
   if (!tabs || !gh || !web) return;
   function setTab(mode) {
     Array.prototype.forEach.call(tabs.querySelectorAll("[data-src-tab]"), function (b) {
@@ -215,6 +239,7 @@
     });
     gh.style.display = mode === "github" ? "" : "none";
     web.style.display = mode === "web" ? "" : "none";
+    if (wgv) wgv.style.display = mode === "winget" ? "" : "none";
   }
   tabs.addEventListener("click", function (e) {
     var b = e.target.closest("[data-src-tab]");

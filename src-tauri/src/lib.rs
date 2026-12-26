@@ -648,6 +648,129 @@ fn set_general_setting(key: String, value: Value) -> Value {
     match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
 }
 
+fn winget_norm(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
+
+fn winget_local_for(program: &str, programs: &[stackcore::model::Program]) -> Option<String> {
+    let target = winget_norm(program);
+    if target.is_empty() { return None; }
+    programs.iter().find(|p| winget_norm(&p.name) == target).map(|p| p.version.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn winget_guess_program(package_id: &str, programs: &[stackcore::model::Program]) -> String {
+    let last = package_id.rsplit('.').next().unwrap_or(package_id).trim();
+    let full = winget_norm(package_id);
+    let last_norm = winget_norm(last);
+    if let Some(p) = programs.iter().find(|p| { let n = winget_norm(&p.name); !n.is_empty() && (n == last_norm || n == full) }) { return p.name.clone(); }
+    if !last.is_empty() { last.to_string() } else { package_id.to_string() }
+}
+
+#[tauri::command]
+fn list_winget_sources() -> Value {
+    let mut db = store::load();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let mut changed = false;
+    for w in db.winget_sources.iter_mut() {
+        if let Some(v) = winget_local_for(&w.program, &programs) { if w.local_version != v { w.local_version = v; changed = true; } }
+    }
+    if changed { let _ = store::save(&db); }
+    let items: Vec<Value> = db.winget_sources.iter().map(|w| {
+        let available = w.status == "ok" && !w.local_version.trim().is_empty() && !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater;
+        let mut v = serde_json::to_value(w).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() { o.insert("update_available".into(), json!(available)); }
+        v
+    }).collect();
+    json!({"ok": true, "items": items, "winget_available": stackcore::winget::available()})
+}
+
+#[tauri::command]
+fn add_winget_source(package_id: String, program: Option<String>) -> Value {
+    let pid = package_id.trim().to_string();
+    if pid.is_empty() || pid.chars().any(|c| c.is_whitespace()) { return json!({"ok": false, "error": "Winget 包 ID 不能为空且不能包含空白，例如 Git.Git"}); }
+    let mut db = store::load();
+    if db.winget_sources.iter().any(|w| w.package_id.eq_ignore_ascii_case(&pid)) { return json!({"ok": false, "error": "这个 Winget 包已经在更新源里了"}); }
+    let programs = inventory::list_programs().unwrap_or_default();
+    let prog = program.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| winget_guess_program(&pid, &programs));
+    let local_version = winget_local_for(&prog, &programs).unwrap_or_default();
+    let id = format!("winget-{}", util::slug(&format!("{}-{}", pid, prog)));
+    let src = store::WingetSource { id: id.clone(), package_id: pid, program: prog, local_version, latest_version: String::new(), status: "unchecked".into(), reason: "等待核对".into(), checked_at: 0 };
+    db.winget_sources.push(src);
+    match store::save(&db) { Ok(()) => json!({"ok": true, "id": id}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn update_winget_source(id: String, package_id: Option<String>, program: Option<String>) -> Value {
+    let mut db = store::load();
+    let Some(slot) = db.winget_sources.iter_mut().find(|w| w.id == id) else { return json!({"ok": false, "error": "找不到这个 Winget 更新源"}); };
+    if let Some(pid) = package_id { let pid = pid.trim().to_string(); if pid.is_empty() || pid.chars().any(|c| c.is_whitespace()) { return json!({"ok": false, "error": "Winget 包 ID 不能为空且不能包含空白"}); } if slot.package_id != pid { slot.package_id = pid; slot.latest_version.clear(); slot.status = "unchecked".into(); slot.reason = "等待核对".into(); } }
+    if let Some(prog) = program { let prog = prog.trim().to_string(); if !prog.is_empty() { slot.program = prog; } }
+    let programs = inventory::list_programs().unwrap_or_default();
+    if let Some(v) = winget_local_for(&slot.program, &programs) { slot.local_version = v; }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+fn remove_winget_source(id: String) -> Value {
+    let mut db = store::load();
+    let before = db.winget_sources.len();
+    db.winget_sources.retain(|w| w.id != id);
+    if db.winget_sources.len() == before { return json!({"ok": false, "error": "找不到这个 Winget 更新源"}); }
+    match store::save(&db) { Ok(()) => json!({"ok": true}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+#[tauri::command]
+async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let db = store::load();
+        let targets: Vec<store::WingetSource> = db.winget_sources.iter().filter(|w| ids.as_ref().map(|list| list.iter().any(|id| id == &w.id)).unwrap_or(true)).cloned().collect();
+        let checked: Vec<store::WingetSource> = std::thread::scope(|scope| {
+            let handles: Vec<_> = targets.into_iter().map(|mut w| scope.spawn(move || {
+                w.checked_at = util::now_unix();
+                match stackcore::winget::check_version(&w.package_id) {
+                    Ok(latest) => {
+                        w.status = "ok".into();
+                        w.latest_version = latest.clone();
+                        w.reason = if w.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装程序", latest) }
+                            else if updates::compare_version(&latest, &w.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", w.local_version, latest) }
+                            else { format!("已是最新：本地 {} ，源上 {}", w.local_version, latest) };
+                    }
+                    Err(e) => { w.status = "error".into(); w.reason = e; }
+                }
+                w
+            })).collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        });
+        let mut db = store::load(); let mut n = 0;
+        for w in checked { if let Some(slot) = db.winget_sources.iter_mut().find(|x| x.id == w.id) { *slot = w; n += 1; } }
+        let _ = store::save(&db); (n, db.winget_sources)
+    }).await;
+    match joined { Ok((n, sources)) => { let _ = notify::check_and_notify(&app, false); json!({"ok": true, "checked": n, "sources": sources}) }, Err(e) => json!({"ok": false, "error": format!("Winget 源核对失败: {e}")}) }
+}
+
+#[tauri::command]
+async fn upgrade_winget_source(id: String) -> Value {
+    let joined = tokio::task::spawn_blocking(move || {
+        let db = store::load();
+        let Some(src) = db.winget_sources.iter().find(|w| w.id == id).cloned() else { return Ok::<Value, String>(json!({"ok": false, "error": "找不到这个 Winget 更新源"})); };
+        let out = match stackcore::winget::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
+        inventory::invalidate_cache();
+        let programs = inventory::list_programs().unwrap_or_default();
+        let local = winget_local_for(&src.program, &programs).unwrap_or_default();
+        let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+        let mut db2 = store::load();
+        if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) {
+            if !local.is_empty() { slot.local_version = local.clone(); }
+            if !latest.is_empty() { slot.latest_version = latest.clone(); }
+            slot.status = "ok".into(); slot.checked_at = util::now_unix();
+            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Winget 升级 · 源上 {}", latest) }
+                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Winget 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        }
+        let _ = store::save(&db2);
+        Ok(json!({"ok": true, "message": "Winget 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
+    }).await;
+    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Winget 升级任务失败: {e}")}) }
+}
+
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
 
@@ -880,7 +1003,8 @@ pub fn run() {
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
-            notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed
+            notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
+            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source
         ])
         .setup(|app| {
             use tauri::Manager;
