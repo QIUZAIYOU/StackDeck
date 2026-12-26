@@ -339,16 +339,36 @@ fn version_from_version_source(html: &str, custom_regex: &str) -> String {
     for pat in [r"(?is)<script\b[^>]*>.*?</script>", r"(?is)<style\b[^>]*>.*?</style>", r"(?is)<textarea\b[^>]*>.*?</textarea>"] {
         if let Ok(re) = Regex::new(pat) { cleaned = re.replace_all(&cleaned, " ").into_owned(); }
     }
-    // 0) 优先取更新日志标题里的版本（通常按时间倒序排列，第一条就是最新版；避免把正文里的 Chromium/Node 版本当软件版本）
+    // 0) 优先从更新日志标题里取稳定版版本号：
+    //    - 跳过带「灰度中 / 内测 / Beta / RC / Preview」等非公开状态标签的条目（标题内或标题后紧邻的一小段里出现即跳过），
+    //      例如 ego lite 最新一条 0.6.6.28 标了「灰度中」，官方稳定最新版仍是下一条 0.6.5.39；
+    //    - 在剩余稳定条目里取最高版本，避免某些更新日志不是严格倒序时拿错。
+    let unstable_label = |text: &str| -> bool {
+        let t = text.to_lowercase();
+        let zh = ["灰度", "内测", "封测", "公测", "测试版", "测试中", "预览版", "抢先", "尝鲜", "限流", "分批", "部分用户", "白名单", "定向推送", "定向用户", "仅部分用户", "抽签", "候补"];
+        if zh.iter().any(|k| t.contains(k)) { return true; }
+        Regex::new(r"(?i)\b(beta|alpha|rc\d*|preview|canary|nightly|insider|early access|experimental|release candidate|rolling out)\b").ok().map(|re| re.is_match(&t)).unwrap_or(false)
+    };
+    let strip_tags = |s: &str| -> String { Regex::new(r"(?is)<[^>]+>").ok().map(|t| t.replace_all(s, " ").into_owned()).unwrap_or_else(|| s.to_string()) };
     if let Ok(hre) = Regex::new(r"(?is)<h[1-4][^>]*>(.*?)</h[1-4]>") {
         if let Ok(vre) = Regex::new(r"\bv?(\d+\.\d+(?:\.\d+){0,3})\b") {
+            let mut saw_any = false;
+            let mut best_heading = String::new();
             for hc in hre.captures_iter(&cleaned) {
-                let inner = Regex::new(r"(?is)<[^>]+>").ok().map(|t| t.replace_all(&hc[1], " ").into_owned()).unwrap_or_else(|| hc[1].to_string());
-                if let Some(vm) = vre.captures(&inner) {
-                    let v = vm[1].trim().trim_start_matches(['v', 'V']);
-                    if !v.is_empty() { return v.to_string(); }
-                }
+                let inner = strip_tags(&hc[1]);
+                let Some(vm) = vre.captures(&inner) else { continue };
+                let v = vm[1].trim().trim_start_matches(['v', 'V']).to_string();
+                if v.is_empty() { continue; }
+                saw_any = true;
+                // 状态标签可能写在标题里（ego: h2 内 span「（灰度中）」），也可能紧跟在标题下方，检查到下一个标题之前的前 300 字。
+                let after_raw = &cleaned[hc.get(0).map(|m| m.end()).unwrap_or(0)..];
+                let until_next = Regex::new(r"(?is)<h[1-4][\s>]").ok().and_then(|r| r.find(after_raw)).map(|m| &after_raw[..m.start()]).unwrap_or(after_raw);
+                let snippet: String = strip_tags(&until_next.chars().take(320).collect::<String>());
+                if unstable_label(&format!("{} {}", inner, snippet)) { continue; }
+                if best_heading.is_empty() || crate::updates::compare_version(&v, &best_heading) == std::cmp::Ordering::Greater { best_heading = v; }
             }
+            if !best_heading.is_empty() { return best_heading; }
+            if saw_any { return String::new(); }
         }
     }
     let mut best = String::new();
@@ -620,7 +640,11 @@ mod tests {
     }
     #[test]
     fn version_source_prefers_changelog_heading_and_supports_custom_regex() {
-        assert_eq!(version_from_version_source("<h2>ego(lite) 0.6.6.28 灰度中</h2><p>Node 从 v26.13.0 升级至 v26.15.0</p>", ""), "0.6.6.28");
+        let ego_changelog = "<h2>ego(lite) 0.6.6.28（灰度中）</h2><p>灰度发布，仅部分用户可见</p><h2>ego(lite) 0.6.5.39</h2><p>正式版</p><h2>ego(lite) 0.6.5.36</h2>";
+        assert_eq!(version_from_version_source(ego_changelog, ""), "0.6.5.39");
+        assert_eq!(version_from_version_source("<h2>ego(lite) 0.6.6.28</h2><p>（灰度中）</p>", ""), "");
+        assert_eq!(version_from_version_source("<h2>ego(lite) 0.6.5.39</h2><h2>ego(lite) 0.6.6.28 Beta</h2>", ""), "0.6.5.39");
+        assert_eq!(version_from_version_source("<h2>版本 2.0.0 RC1</h2><h2>版本 1.9.0</h2>", ""), "1.9.0");
         assert_eq!(version_from_version_source("<p>版本号：v1.2.3</p>", ""), "1.2.3");
         assert_eq!(version_from_version_source("版本发布：9.8.7", "发布：([0-9.]+)"), "9.8.7");
         assert_eq!(version_from_version_source("<h2>Release 2.0.0</h2>", "<h2>Release ([0-9.]+)</h2>"), "2.0.0");
