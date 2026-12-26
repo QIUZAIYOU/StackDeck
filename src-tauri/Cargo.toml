@@ -2,6 +2,7 @@
 name = "stackdeck"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "StackDeck 软件管家"
 default-run = "stackdeck"
 

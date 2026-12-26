@@ -107,6 +107,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// 目录大小（递归），失败时返回已累计的量
+#[optimize(speed)]
 pub fn dir_size(path: &Path) -> u64 {
     let mut total = 0u64;
     let Ok(rd) = std::fs::read_dir(path) else { return 0 };
@@ -123,6 +124,7 @@ pub fn dir_size(path: &Path) -> u64 {
     total
 }
 
+#[optimize(speed)]
 pub fn norm_path(p: &str) -> String {
     p.replace('/', "\\").trim_end_matches('\\').to_string()
 }

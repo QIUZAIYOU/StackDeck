@@ -2,6 +2,7 @@
 name = "stackcore"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "StackDeck 核心引擎：清单枚举、快照、追踪、卸载、迁移、更新源"
 
 [dependencies]

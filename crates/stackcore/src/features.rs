@@ -35,6 +35,7 @@ fn progress_map() -> &'static std::sync::Mutex<std::collections::HashMap<String,
     DOWNLOAD_PROGRESS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+#[optimize(speed)]
 pub fn set_download_progress(id: &str, phase: &str, downloaded: u64, total: Option<u64>, active: bool) {
     let percent = total.filter(|t| *t > 0).map(|t| (((downloaded.min(t) as f64) / (t as f64)) * 100.0).round().clamp(0.0, 100.0) as u8);
     if let Ok(mut g) = progress_map().lock() {
@@ -43,6 +44,7 @@ pub fn set_download_progress(id: &str, phase: &str, downloaded: u64, total: Opti
 }
 
 /// 前端下载进度轮询：返回当前资产已下载字节、总字节（Content-Length 未知时为 null）与百分比。
+#[optimize(speed)]
 pub fn download_progress(id: &str) -> Value {
     if let Ok(g) = progress_map().lock() {
         if let Some(v) = g.get(id) { return v.clone(); }

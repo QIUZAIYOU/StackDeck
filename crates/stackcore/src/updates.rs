@@ -41,6 +41,7 @@ pub const API: &str = "https://api.github.com";
 const USER_AGENT: &str = concat!("StackDeck/", env!("CARGO_PKG_VERSION"));
 
 /// 比较两个版本号：返回 Ordering。容忍 v 前缀、日期版本、后缀；比较全部数字段而不是只看前四段。
+#[optimize(speed)]
 pub fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
     let pa = parse_ver(a);
     let pb = parse_ver(b);
@@ -100,6 +101,7 @@ pub fn installed_version_for(src: &GithubSource, programs: &[Program]) -> Option
     installed_program_for(src, programs).map(|p| p.version.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+#[optimize(speed)]
 fn parse_ver(s: &str) -> Vec<u64> {
     let s = s.trim().trim_start_matches('v').trim_start_matches('V');
     // 取开头的一段数字与点
@@ -114,6 +116,7 @@ fn parse_ver(s: &str) -> Vec<u64> {
         .collect()
 }
 
+#[optimize(speed)]
 pub fn is_newer(local: &str, remote: &str) -> bool {
     if remote.trim().is_empty() { return false; }
     if local.trim().is_empty() { return true; }

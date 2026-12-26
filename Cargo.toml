@@ -3,8 +3,9 @@ resolver = "2"
 members = ["crates/stackcore", "src-tauri"]
 
 [workspace.package]
-version = "1.7.21"
+version = "1.7.22"
 edition = "2021"
+rust-version = "1.101"
 
 [profile.release]
 opt-level = "s"
@@ -12,3 +13,5 @@ lto = "thin"
 strip = true
 codegen-units = 16
 panic = "abort"
+# Rust 1.101: 去掉产物里的绝对路径，发布更隐私、可复现
+trim-paths = "object"

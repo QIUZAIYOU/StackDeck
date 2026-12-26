@@ -125,6 +125,7 @@ fn header_filename(cd: &str) -> String {
     String::new()
 }
 
+#[optimize(speed)]
 fn version_from_filename(name: &str) -> String {
     let base = Regex::new(r"(\d+\.\d+(?:\.\d+){0,3})").ok().and_then(|re| re.captures(name)).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_default();
     if base.is_empty() { return String::new(); }
@@ -323,6 +324,7 @@ fn discover_spa_download(html: &str, page_url: &str) -> Option<(String, String, 
 }
 
 /// 解析独立版本来源页（更新日志 / Release Notes）里的最新版本号。
+#[optimize(size)]
 fn version_from_version_source(html: &str, custom_regex: &str) -> String {
     if !custom_regex.trim().is_empty() {
         if let Ok(re) = Regex::new(custom_regex.trim()) {
