@@ -779,8 +779,10 @@ fn list_winget_sources() -> Value {
                 if !ver.trim().is_empty() && w.local_version != ver.trim() { w.local_version = ver.trim().to_string(); touched = true; }
                 if !name.trim().is_empty() && w.program != name.trim() && (w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list")) { w.program = name.trim().to_string(); touched = true; }
                 let explicit_failure = w.reason.starts_with("升级失败") || w.reason.starts_with("升级未完成") || w.reason.starts_with("升级后无法确认");
-                if (touched || w.reason.contains("本机登记仍为本地")) && !explicit_failure {
-                    w.reason = if updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", w.local_version, w.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", w.local_version, w.latest_version) };
+                let had_marker = w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list");
+                if (touched || had_marker) && !explicit_failure {
+                    let new_reason = if updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", w.local_version, w.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", w.local_version, w.latest_version) };
+                    if w.reason != new_reason { w.reason = new_reason; fixed = true; }
                 }
                 if touched { w.checked_at = util::now_unix(); fixed = true; }
             }
