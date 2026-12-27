@@ -144,7 +144,12 @@ pub fn dir_size(path: &Path) -> u64 {
 
 #[optimize(speed)]
 pub fn norm_path(p: &str) -> String {
-    p.replace('/', "\\").trim_end_matches('\\').to_string()
+    // 部分安装器会把 InstallLocation 写成带引号的路径（例如 "D:\Nomo"），统一去掉首尾空白和成对引号
+    let mut s = p.trim();
+    for q in ['"', '\''] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) { s = s[1..s.len() - 1].trim(); }
+    }
+    s.replace('/', "\\").trim_end_matches('\\').to_string()
 }
 
 pub fn path_starts_with(path: &str, root: &str) -> bool {
@@ -192,5 +197,12 @@ mod tests {
         assert!(out.status.success());
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("测试中文"), "PowerShell stdout was not UTF-8: {text:?}");
+    }
+
+    #[test]
+    fn norm_path_strips_quotes_and_normalizes_slashes() {
+        assert_eq!(norm_path("\"D:\\Nomo\""), "D:\\Nomo");
+        assert_eq!(norm_path("  'E:/Apps/Nomo/ ' "), "E:\\Apps\\Nomo");
+        assert_eq!(norm_path("D:\\Nomo\\"), "D:\\Nomo");
     }
 }
