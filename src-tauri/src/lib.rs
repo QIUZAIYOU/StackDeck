@@ -299,24 +299,151 @@ async fn run_uninstall(program_id: String, silent: bool) -> Value {
     }).await { Ok(v) => v, Err(e) => json!({"ok": false, "error": format!("卸载任务失败：{e}")}) }
 }
 
+static MIGRATION_PROGRESS: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+static MIGRATION_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_mig_progress(percent: u32, stage: &str, detail: &str, running: bool, error: Option<&str>) {
+    let mut g = MIGRATION_PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = g.get_or_insert_with(|| json!({"logs": []}));
+    let Some(obj) = slot.as_object_mut() else { return };
+    obj.insert("percent".into(), json!(percent));
+    obj.insert("stage".into(), json!(stage));
+    obj.insert("detail".into(), json!(detail));
+    obj.insert("running".into(), json!(running));
+    obj.insert("error".into(), json!(error));
+    if running {
+        let line = format!("{}% · {} · {}", percent, stage, detail);
+        let logs = obj.entry("logs").or_insert_with(|| json!([]));
+        if let Some(arr) = logs.as_array_mut() {
+            if arr.last().and_then(|v| v.as_str()) != Some(line.as_str()) {
+                arr.push(json!(line));
+                if arr.len() > 80 { let n = arr.len() - 80; arr.drain(0..n); }
+            }
+        }
+    }
+}
+
+fn finish_mig_progress(ok: bool, error: Option<String>, logs: Option<Vec<String>>, program: &str, source: &str, target: &str) {
+    let mut g = MIGRATION_PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+    let old_percent = g.as_ref().and_then(|v| v.get("percent")).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+    let old_logs = g.as_ref().and_then(|v| v.get("logs")).cloned().unwrap_or_else(|| json!([]));
+    let final_logs = logs.filter(|l| !l.is_empty()).map(|l| json!(l)).unwrap_or(old_logs);
+    *g = Some(json!({
+        "running": false,
+        "percent": if ok { 100 } else { old_percent },
+        "stage": if ok { "完成" } else { "失败" },
+        "detail": if ok { format!("{} 已迁移到 {}", program, target) } else { error.clone().unwrap_or_else(|| "迁移未完成".into()) },
+        "error": error,
+        "logs": final_logs,
+        "program": program,
+        "source": source,
+        "target": target,
+    }));
+}
+
 #[tauri::command]
-fn assess_migration(program: String, target: String) -> Value {
-    match migrate::assess(&program, &target) {
-        Ok(a) => json!({"ok": true, "assessment": a}),
-        Err(e) => json!({"ok": false, "error": e}),
+fn migration_progress() -> Value {
+    MIGRATION_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+fn migration_default_root() -> String {
+    migrate::default_target_root()
+}
+
+#[tauri::command]
+async fn pick_migration_folder(current: Option<String>) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择迁移目标目录");
+    if let Some(dir) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = std::path::PathBuf::from(dir.trim_matches('"'));
+        if p.is_dir() {
+            dialog = dialog.set_directory(p);
+        } else if let Some(parent) = p.parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(parent);
+        }
+    }
+    dialog.pick_folder().await.map(|h| h.path().to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn assess_migration(program: String, target: String) -> Value {
+    match tokio::task::spawn_blocking(move || migrate::assess(&program, &target)).await {
+        Ok(Ok(a)) => json!({"ok": true, "assessment": a}),
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("迁移评估任务失败: {e}")}),
     }
 }
 
 #[tauri::command]
-fn run_migration(program: String, target: String, probe: Option<bool>) -> Value {
-    let a = match migrate::assess(&program, &target) {
-        Ok(a) => a,
-        Err(e) => return json!({"ok": false, "error": e}),
-    };
-    let killed = uninstall::kill_processes_using(&a.source);
-    let r = migrate::execute(&a, probe.unwrap_or(true));
-    inventory::invalidate_cache();
-    json!({"ok": r.ok, "result": r, "error": r.error, "killed": killed})
+async fn run_migration(program: String, target: String, keep_junction: Option<bool>) -> Value {
+    if MIGRATION_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return json!({"ok": false, "error": "已有迁移任务在进行中，请等待它结束"});
+    }
+    {
+        let mut g = MIGRATION_PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(json!({"running": true, "percent": 0, "stage": "准备", "detail": "正在校验源目录与目标目录", "error": null, "logs": [], "program": program, "target": target}));
+    }
+    let program_for_task = program.clone();
+    let target_for_task = target.clone();
+    let joined = tokio::task::spawn_blocking(move || {
+        set_mig_progress(2, "评估", "正在重新核对迁移条件", true, None);
+        let a = match migrate::assess(&program_for_task, &target_for_task) {
+            Ok(a) => a,
+            Err(e) => {
+                finish_mig_progress(false, Some(e.clone()), None, &program_for_task, "", &target_for_task);
+                return json!({"ok": false, "error": e, "program": program_for_task, "source": "", "target": target_for_task});
+            }
+        };
+        let source = a.source.clone();
+        if !a.blockers.is_empty() {
+            let e = a.blockers.join("；");
+            let logs = vec![format!("迁移被阻断：{e}")];
+            finish_mig_progress(false, Some(e.clone()), Some(logs), &a.program, &source, &a.target);
+            return json!({"ok": false, "error": e, "assessment": a, "program": a.program, "source": source, "target": target_for_task});
+        }
+        set_mig_progress(4, "结束占用进程", "正在结束占用源目录的程序", true, None);
+        let killed = uninstall::kill_processes_using(&source);
+        if !killed.is_empty() { std::thread::sleep(std::time::Duration::from_millis(400)); }
+        let start_detail = format!("已结束 {} 个占用进程，开始搬移文件", killed.len());
+        set_mig_progress(6, "迁移", &start_detail, true, None);
+        let opts = migrate::MigrateOptions { keep_junction: keep_junction.unwrap_or(true) };
+        let mut r = migrate::execute_with_progress(&a, &opts, &mut |p| set_mig_progress(p.percent, &p.stage, &p.detail, true, None));
+        if !killed.is_empty() {
+            r.log.insert(0, format!("迁移前结束了 {} 个占用进程（PID：{}）", killed.len(), killed.join(", ")));
+        }
+        inventory::invalidate_cache();
+        // 写入真实历史记录（成功和失败都记）
+        let now = util::now_unix();
+        let detail = if r.ok {
+            format!("{} → {}；搬移 {} 个文件，改写 {} 处引用{}，文件大小与 SHA-256 已核对", a.source, a.target, r.moved_files, r.rewritten, if r.junction_created { "，旧路径目录联结已建立" } else { "" })
+        } else {
+            format!("{} → {}；未完成：{}", a.source, a.target, r.error.clone().unwrap_or_default())
+        };
+        let mut db = store::load();
+        store::add_history(&mut db, store::HistoryEntry {
+            id: format!("h-{now}-migrate"),
+            created: now,
+            title: format!("迁移 {}", a.program),
+            action: "migrate".into(),
+            program: a.program.clone(),
+            result: if r.ok { "ok".into() } else { "warn".into() },
+            detail,
+            undo: None,
+            rollback_state: "none".into(),
+        });
+        let _ = store::save(&db);
+        finish_mig_progress(r.ok, r.error.clone(), Some(r.log.clone()), &a.program, &a.source, &a.target);
+        json!({"ok": r.ok, "result": r, "error": r.error, "killed": killed, "program": a.program, "source": a.source, "target": a.target})
+    }).await;
+    MIGRATION_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    match joined {
+        Ok(v) => v,
+        Err(e) => {
+            let msg = format!("迁移任务异常中断: {e}");
+            finish_mig_progress(false, Some(msg.clone()), None, &program, "", &target);
+            json!({"ok": false, "error": msg})
+        }
+    }
 }
 
 #[tauri::command]
@@ -1852,7 +1979,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
-            assess_migration, run_migration, check_sources, discover_sources,
+            assess_migration, run_migration, migration_progress, migration_default_root, pick_migration_folder, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, clear_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,

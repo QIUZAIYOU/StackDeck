@@ -73,7 +73,7 @@
           <div>
             <p class="eyebrow">换个地方放</p>
             <h1>无损迁移</h1>
-            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。先评估能不能搬：服务、驱动、COM、MSI 任何一项会坏，就直说不给搬。</p>
+            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。先评估能不能搬：MSI、商店应用、权限不足或目标目录不可用会被直接拦下；迁移时显示实时进度，失败自动回滚。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新评估全部</span></button>
@@ -109,7 +109,7 @@
           <i class="step-line is-done"></i>
           <div class="step is-current"><span class="step-num">2</span><span>看迁移计划</span></div>
           <i class="step-line"></i>
-          <div class="step"><span class="step-num">3</span><span>停服务与进程</span></div>
+          <div class="step"><span class="step-num">3</span><span>结束占用进程</span></div>
           <i class="step-line"></i>
           <div class="step"><span class="step-num">4</span><span>搬文件</span></div>
           <i class="step-line"></i>
@@ -213,7 +213,7 @@
 
             <div class="callout">
               <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
-              <div>搬完后会<strong>试启动一次目标程序</strong>（可关掉）。起不来就自动把文件和注册表退回原位，不会留一个半残的安装。</div>
+              <div>搬文件前会先检查目标目录：<strong>非空目录直接拒绝</strong>，不会覆盖或删除已有内容。跨卷复制会逐文件校验 SHA-256，全部完成后才清理源目录备份；任何一步失败都会自动回滚。</div>
             </div>
           </div>
 

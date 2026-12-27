@@ -2149,8 +2149,15 @@
     const progs = (pr.items || []).filter((p) => p.install_location);
     root.innerHTML = PAGE_TEMPLATE;
     setTopMeta(progs.length + " 个带安装目录的程序可评估");
-    setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI 或带服务项会标为不可迁移", "按已登记大小估算"]);
-    let selectedId = null, results = new Map(), targetRoot = uiSessionGet("migrate.target", "D:\\StackDeckMoved");
+    setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI、商店应用等会标为不可迁移", "按已登记大小估算"]);
+
+    let selectedId = null, results = new Map(), targets = new Map(), busy = false, progressTimer = null;
+    let targetRoot = uiSessionGet("migrate.root", "");
+    if (!targetRoot) {
+      try { targetRoot = await invoke("migration_default_root"); } catch (_) { targetRoot = ""; }
+      if (!targetRoot) targetRoot = "C:\\StackDeckMoved";
+      uiSessionSet("migrate.root", targetRoot);
+    }
     const parseDate = (s) => { s = String(s || "").trim(); if (/^\d{8}$/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8); if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) return s.replace(/\//g, "-").slice(0, 10); return ""; };
     const isRecent = (p) => { const d = parseDate(p.install_date); if (!d) return false; const t = Date.parse(d + "T00:00:00"); return Number.isFinite(t) && (Date.now() - t) >= 0 && (Date.now() - t) <= 30 * 86400000; };
     const isSystemName = (p) => { const t = String(p.name || "") + " " + String(p.publisher || ""); return /update for|security update|hotfix|\bKB\d+|visual c\+\+.*redistributable|\.net.*(runtime|hosting|sdk)|windows sdk|windows driver|microsoft edge|directx/i.test(t); };
@@ -2161,7 +2168,9 @@
     const chipsEl = $(".toolbar .chips", root);
     const paintChips = () => { if (!chipsEl) return; chipsEl.innerHTML = cats.map(([k, l]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-mig-chip="' + k + '" type="button">' + l + '<span class="count">' + progs.filter((p) => inCategory(p, k)).length + '</span></button>').join(""); };
     const visibleProgs = () => progs.filter((p) => { if (!inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
-    const targetOf = (p) => targetRoot.replace(/[\\/]+$/,"") + "\\" + String(p.name || "app").replace(/[<>:"/\\|?*]/g, "_");
+    const safeName = (p) => String(p.name || "app").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "").trim() || "app";
+    const defaultTarget = (p) => String(targetRoot).replace(/[\\/]+$/g, "") + "\\" + safeName(p);
+    const targetOf = (p) => targets.get(p.id) || defaultTarget(p);
     const w = $(".wizard", root);
     const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
     if (left) {
@@ -2169,16 +2178,64 @@
       if (panel) panel.innerHTML = '<div class="panel-head"><h2>评估结果</h2><span class="small muted" id="mig-count">共 ' + progs.length + ' 个程序 · 点击一行选中</span></div><div class="panel-body" id="mig-body"></div><div class="panel-foot"><span class="small muted">先选中一行，再点「看计划」评估后迁移</span><a class="link-btn" href="all.html">回到全部软件<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a></div>';
     }
     const body = $("#mig-body", root);
+
+    const ensureProgressUi = () => {
+      let mask = $("#mig-progress-mask");
+      if (!mask) {
+        mask = document.createElement("div");
+        mask.id = "mig-progress-mask"; mask.className = "sd-dialog-mask";
+        mask.innerHTML = '<div class="sd-dialog-card" role="dialog" aria-modal="true" aria-label="迁移进度"><div class="sd-dialog-head"><h3 id="mig-progress-title">正在迁移</h3></div><div class="sd-dialog-body"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong id="mig-progress-stage" style="font-size:13px;color:var(--ink)"></strong><span id="mig-progress-percent" class="mono" style="font-size:13px"></span></div><div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i id="mig-progress-fill" style="display:block;height:100%;width:0%;border-radius:999px;background:var(--signal-deep,var(--signal));transition:width .18s ease"></i></div><p id="mig-progress-detail" class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere"></p><details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">查看步骤日志</summary><div id="mig-progress-log" class="small muted mono" style="margin-top:6px;max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div></details></div><div class="sd-dialog-actions" id="mig-progress-actions"></div></div>';
+        document.body.appendChild(mask);
+      }
+      return mask;
+    };
+    const paintProgress = (p) => {
+      const mask = ensureProgressUi();
+      const pct = Math.max(0, Math.min(100, Number(p && p.percent) || 0));
+      $("#mig-progress-title", mask).textContent = p && p.running ? "正在迁移" : (p && p.error ? "迁移未完成" : "迁移完成");
+      $("#mig-progress-stage", mask).textContent = p && p.stage ? p.stage : "";
+      $("#mig-progress-percent", mask).textContent = pct + "%";
+      $("#mig-progress-fill", mask).style.width = pct + "%";
+      $("#mig-progress-detail", mask).textContent = (p && p.detail) || "";
+      const logs = p && Array.isArray(p.logs) ? p.logs : [];
+      $("#mig-progress-log", mask).textContent = logs.join("\n");
+    };
+    const closeProgress = () => { const m = $("#mig-progress-mask"); if (m) m.remove(); };
+
+    const refLabel = { uninstall: "卸载登记", app_paths: "App Paths", service: "服务", run: "启动项", shortcut: "快捷方式" };
     const renderRight = () => {
       if (!right) return;
       const p = progs.find((x) => x.id === selectedId) || null;
       const done = p ? results.get(p.id) : null;
       const a = done && done.assessment;
       const blocked = a ? (a.blockers || []) : [];
-      const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.needs_restart ? " · 需要重启" : "");
-      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : targetRoot) + '" aria-label="迁移目标目录" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-apply-target" type="button">应用</button></div></dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、驱动、MSI 和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会停止占用进程，可回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希 → 删源」<span class="hint">同卷才用原子改名</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后自动试启动</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div></div></section>';
-      const inp = $("#mig-target", right); const apply = $("#mig-apply-target", right);
-      if (apply) apply.onclick = () => { if (inp && inp.value.trim()) { targetRoot = inp.value.trim(); uiSessionSet("migrate.target", targetRoot); if (selectedId) { const pp = progs.find((x) => x.id === selectedId); if (pp && results.get(pp.id)) results.delete(pp.id); } renderRows(); renderRight(); toast("目标目录已更新，请重新评估"); } };
+      const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.needs_restart ? " · 需要重启" : "") + (a.needs_admin ? " · 需要管理员" : "");
+      const refSummary = a && a.references && a.references.length
+        ? Object.entries(a.references.reduce((m, r) => { m[r.kind] = (m[r.kind] || 0) + 1; return m; }, {})).map(([k, n]) => (refLabel[k] || k) + " " + n).join(" · ")
+        : (a ? "未发现需要改写的路径引用（只搬文件）" : "—");
+      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline" style="display:flex;gap:6px;align-items:center"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : "") + '" aria-label="迁移目标目录" placeholder="例如 D:\\Apps\\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择文件夹…</button><button class="btn btn-sm" id="mig-apply-target" type="button" style="flex:none">应用</button></div></dd><dt>将改写的引用</dt><dd>' + esc(refSummary) + '</dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、MSI、目标目录和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷时先复制到临时目录并逐文件核对 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径保留目录联结指向新路径<span class="hint">兼容把路径写死的组件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时拒绝迁移，绝不覆盖或删除已有文件</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div></div></section>';
+      const inp = $("#mig-target", right);
+      const apply = $("#mig-apply-target", right);
+      const pick = $("#mig-pick-target", right);
+      const applyTarget = (fromClick) => {
+        if (!p || !inp) return;
+        const val = inp.value.trim();
+        if (!val) { toast("请填写迁移目标目录", true); return; }
+        if (val !== targetOf(p)) {
+          targets.set(p.id, val); results.delete(p.id);
+          renderRows(); renderRight();
+          toast("目标目录已更新，请重新评估");
+        } else if (fromClick) {
+          toast("目标目录未变化");
+        }
+      };
+      if (apply) apply.onclick = () => applyTarget(true);
+      if (pick) pick.onclick = async () => {
+        try {
+          const picked = await invoke("pick_migration_folder", { current: inp ? inp.value.trim() : "" });
+          if (picked && inp) { inp.value = picked; applyTarget(false); }
+        } catch (e) { toast("无法打开文件夹选择窗口：" + String(e), true); }
+      };
       if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (apply) apply.click(); } };
     };
     const renderRows = () => {
@@ -2186,15 +2243,19 @@
       const countEl = $("#mig-count", root); if (countEl) countEl.textContent = "共 " + progs.length + " 个程序 · 当前显示 " + vis.length + " 个";
       if (body) body.innerHTML = vis.map((p) => {
         const done = results.get(p.id); const a = done && done.assessment; const blocked = a ? (a.blockers || []) : [];
-        return '<div class="detect-row' + (p.id === selectedId ? " is-active" : "") + '" data-mig-row="' + esc(p.id) + '" data-mig-name="' + esc(p.name) + '"><span class="detect-ico ' + (a && !blocked.length ? "is-signal" : "") + '" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span>' + (a ? (blocked.length ? ' <span class="tag tag-danger">不可迁移</span>' : '<span class="tag tag-ok">可迁移</span>' + (a.needs_restart ? '<span class="tag tag-warn">需重启</span>' : '')) : '') + '</div><div class="detect-path">' + esc(p.install_location || "") + '</div><div class="small muted" data-mig-result>' + (a ? (blocked.length ? "不能迁移：" + esc(blocked.join("；")) : "可以迁移" + (a.reasons && a.reasons.length ? " · " + esc(a.reasons.join("；")) : "")) : "点击「看计划」评估") + '</div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="' + esc(p.id) + '" type="button">看计划</button><button class="btn btn-sm ' + (a && !blocked.length && p.id === selectedId ? "btn-signal" : "") + '" data-mig-run="' + esc(p.id) + '" ' + (!(a && !blocked.length) ? "disabled " : "") + 'type="button">' + (p.id === selectedId ? "迁移选中" : "迁移") + '</button></div></div>';
+        return '<div class="detect-row' + (p.id === selectedId ? " is-active" : "") + '" data-mig-row="' + esc(p.id) + '" data-mig-name="' + esc(p.name) + '"><span class="detect-ico ' + (a && !blocked.length ? "is-signal" : "") + '" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span>' + (a ? (blocked.length ? ' <span class="tag tag-danger">不可迁移</span>' : '<span class="tag tag-ok">可迁移</span>' + (a.needs_restart ? '<span class="tag tag-warn">需重启</span>' : '')) : '') + '</div><div class="detect-path">' + esc(p.install_location || "") + '</div><div class="small muted" data-mig-result>' + (a ? (blocked.length ? "不能迁移：" + esc(blocked.join("；")) : "可以迁移 · 目标 " + esc(done.target) + (a.reasons && a.reasons.length ? " · " + esc(a.reasons.join("；")) : "")) : "点击「看计划」评估") + '</div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="' + esc(p.id) + '" type="button">看计划</button><button class="btn btn-sm ' + (a && !blocked.length && p.id === selectedId ? "btn-signal" : "") + '" data-mig-run="' + esc(p.id) + '" ' + (!(a && !blocked.length) ? "disabled " : "") + 'type="button">' + (p.id === selectedId ? "迁移选中" : "迁移") + '</button></div></div>';
       }).join("") || emptyHtml(progs.length ? "没有匹配的程序" : "没有可评估的程序", progs.length ? "换个筛选条件或清空搜索。" : "本机程序没有登记可用的安装目录。");
       const acts = $$(".page-heading .heading-actions .btn", root);
       if (acts[1]) { const sp = acts[1].querySelector("span"); if (sp) sp.textContent = selectedId ? "迁移选中的 1 个" : "先选中一个程序"; acts[1].disabled = false; }
     };
     const select = (id) => { selectedId = id; renderRows(); renderRight(); const row = $('[data-mig-row="' + id + '"]', root); if (row) row.scrollIntoView({ block: "nearest" }); };
+    const inputValueFor = (p) => { const inp = right && $("#mig-target", right); return (selectedId === p.id && inp && inp.value.trim()) ? inp.value.trim() : ""; };
     const assess = async (p) => {
+      if (busy) return;
+      const edited = inputValueFor(p); if (edited) targets.set(p.id, edited);
       select(p.id);
-      const target = targetOf(p); const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl);
+      const target = targetOf(p);
+      const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl);
       if (out) out.textContent = "正在评估…";
       try {
         const r = await invoke("assess_migration", { program: p.name, target });
@@ -2204,13 +2265,52 @@
       } catch (e) { if (out) out.textContent = "评估失败：" + String(e); toast("评估失败：" + String(e), true); }
     };
     const migrate = async (p) => {
-      const done = results.get(p.id); if (!done) return toast("请先点「看计划」完成评估", true);
-      const blocked = done.assessment && done.assessment.blockers || []; if (blocked.length) return toast("不能迁移：" + blocked.join("；"), true);
-      if (!(await sdConfirm("把 " + p.name + " 迁移到 " + done.target + "？\n程序会先停止相关进程，修改引用并试启动；失败时按记录回滚。", { title: "无损迁移" }))) return;
-      const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl); if (out) out.textContent = "正在迁移，请保持程序运行…";
-      try { const r = await invoke("run_migration", { program: p.name, target: done.target, probe: true }); const ok = r && r.ok; const msg = ok ? "迁移完成，记录已写入历史" : ((r && (r.error || (r.result && r.result.error))) || "迁移失败"); if (out) out.textContent = msg; toast(ok ? "迁移完成" : "迁移未完成", !ok); if (ok) { setTimeout(() => location.reload(), 1000); } } catch (e) { if (out) out.textContent = String(e); toast(String(e), true); }
+      if (busy) return;
+      const edited = inputValueFor(p); if (edited) targets.set(p.id, edited);
+      const done = results.get(p.id);
+      if (!done) return toast("请先点「看计划」完成评估", true);
+      if (done.target !== targetOf(p)) return toast("目标目录已改动，请重新点「看计划」评估", true);
+      const blocked = done.assessment && done.assessment.blockers || [];
+      if (blocked.length) return toast("不能迁移：" + blocked.join("；"), true);
+      if (!(await sdConfirm("把 " + p.name + " 迁移到 " + done.target + "？\n迁移前会结束占用进程；跨卷复制会逐个文件核对哈希，失败会自动回滚。", { title: "无损迁移" }))) return;
+      busy = true;
+      const rowEl = $('[data-mig-row="' + p.id + '"]', root); const out = rowEl && $("[data-mig-result]", rowEl);
+      if (out) out.textContent = "正在迁移…";
+      const mask = ensureProgressUi();
+      paintProgress({ percent: 0, stage: "准备", detail: "正在校验源目录与目标目录", running: true, error: null, logs: [] });
+      const poll = async () => {
+        if (!busy) return;
+        try { const pg = await invoke("migration_progress"); if (pg) paintProgress(pg); } catch (_) {}
+        if (busy) progressTimer = setTimeout(poll, 120);
+      };
+      progressTimer = setTimeout(poll, 60);
+      try {
+        const r = await invoke("run_migration", { program: p.name, target: done.target, keepJunction: true });
+        busy = false; if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+        let pg = null; try { pg = await invoke("migration_progress"); } catch (_) {}
+        const ok = !!(r && r.ok);
+        const errText = !ok ? ((r && (r.error || (r.result && r.result.error))) || "迁移失败") : "";
+        paintProgress(pg || { percent: ok ? 100 : 0, stage: ok ? "完成" : "失败", detail: ok ? "" : errText, running: false, error: ok ? null : errText, logs: (r && r.result && r.result.log) || [] });
+        const actions = $("#mig-progress-actions", mask);
+        if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">' + (ok ? "完成" : "关闭") + '</button>';
+        const btn = $("#mig-progress-ok", mask);
+        if (btn) btn.onclick = () => { if (ok) location.reload(); else { closeProgress(); renderRows(); renderRight(); } };
+        if (out) out.textContent = ok ? "迁移完成" : ("迁移未完成：" + errText);
+        toast(ok ? "迁移完成" : "迁移未完成", !ok);
+      } catch (e) {
+        busy = false; if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+        const msg = String(e);
+        paintProgress({ percent: 0, stage: "失败", title: "迁移未完成", detail: msg, running: false, error: msg, logs: [] });
+        const actions = $("#mig-progress-actions", mask);
+        if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">关闭</button>';
+        const btn = $("#mig-progress-ok", mask);
+        if (btn) btn.onclick = () => { closeProgress(); renderRows(); renderRight(); };
+        if (out) out.textContent = "迁移失败：" + msg;
+        toast("迁移失败：" + msg, true);
+      }
     };
     if (body) body.onclick = (e) => {
+      if (busy) return;
       const row = e.target.closest("[data-mig-row]"); if (!row) return;
       const p = progs.find((x) => x.id === row.dataset.migRow); if (!p) return;
       const assessBtn = e.target.closest("[data-mig-assess]"); const runBtn = e.target.closest("[data-mig-run]");
@@ -2219,17 +2319,14 @@
       select(p.id);
     };
     const acts = $$(".page-heading .heading-actions .btn", root);
-    if (acts[0]) acts[0].onclick = () => location.reload();
-    if (acts[1]) acts[1].onclick = () => { const p = progs.find((x) => x.id === selectedId); if (!p) return toast("先点击选中一个程序", true); if (!results.has(p.id)) { assess(p); return; } migrate(p); };
+    if (acts[0]) acts[0].onclick = () => { if (!busy) location.reload(); };
+    if (acts[1]) acts[1].onclick = () => { if (busy) return; const p = progs.find((x) => x.id === selectedId); if (!p) return toast("先点击选中一个程序", true); if (!results.has(p.id)) { assess(p); return; } migrate(p); };
     const applyFilter = () => { const vis = visibleProgs(); if (!vis.some((p) => p.id === selectedId)) selectedId = vis[0] ? vis[0].id : null; paintChips(); renderRows(); renderRight(); };
     const searchInput = $(".toolbar .search input", root); if (searchInput) searchInput.oninput = () => { query = searchInput.value.trim().toLowerCase(); applyFilter(); };
     if (chipsEl) chipsEl.onclick = (e) => { const b = e.target.closest("[data-mig-chip]"); if (!b) return; filter = b.dataset.migChip; applyFilter(); };
-    const tbtns = $$(".toolbar .toolbar-right .icon-btn", root); if (tbtns[0]) tbtns[0].onclick = () => { asc = !asc; renderRows(); }; if (tbtns[1]) tbtns[1].onclick = () => location.reload();
+    const tbtns = $$(".toolbar .toolbar-right .icon-btn", root); if (tbtns[0]) tbtns[0].onclick = () => { asc = !asc; renderRows(); }; if (tbtns[1]) tbtns[1].onclick = () => { if (!busy) location.reload(); };
     paintChips(); applyFilter();
   }
-
-
-
   /* ── 启动 ─────────────────────────────────────── */
   (async function boot() {
     wireChrome();

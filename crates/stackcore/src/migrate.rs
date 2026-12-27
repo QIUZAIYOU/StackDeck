@@ -30,108 +30,204 @@ pub struct Assessment {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Reference {
-    pub kind: String, // uninstall | app_paths | service | run | com | shortcut | path_env | schedule
+    pub kind: String, // uninstall | app_paths | service | run | shortcut
     pub location: String,
     pub value: String,
+    /// 注册表引用的根键 / 子键 / 值名；快捷方式为空
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub name: String,
 }
 
-fn exe_of(p: &Program) -> Option<String> {
-    if let Some(icon) = p.display_icon.split(',').next() {
-        let icon = icon.trim().trim_matches('"').to_string();
-        if icon.to_lowercase().ends_with(".exe") { return Some(icon); }
-    }
-    None
+/// 迁移执行期间的阶段进度（由调用方转成界面状态）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct MigrateProgress {
+    pub percent: u32,
+    pub stage: String,
+    pub detail: String,
 }
 
-/// 评估一个程序能不能搬
-pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Assessment, String> {
-    let programs = inventory::list_programs()?;
-    let p = programs.iter()
-        .find(|x| x.name.eq_ignore_ascii_case(program_name))
-        .ok_or_else(|| format!("找不到程序：{}", program_name))?;
-
-    let source = util::norm_path(&p.install_location);
-    let target = util::norm_path(target_root);
-    let mut reasons = Vec::new();
-    let mut blockers = Vec::new();
-    let mut needs_restart = false;
-    let mut needs_admin = false;
-
-    // 1) 必须有安装目录
-    if source.is_empty() || !Path::new(&source).exists() {
-        blockers.push("没有可用的安装目录".into());
+impl MigrateProgress {
+    pub fn new(percent: u32, stage: &str, detail: impl Into<String>) -> Self {
+        Self { percent, stage: stage.into(), detail: detail.into() }
     }
-    // 2) 源与目标不能相同或互相包含
-    if util::path_starts_with(&target, &source) || util::path_starts_with(&source, &target) {
-        blockers.push("目标目录与现有目录重叠".into());
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct MigrateResult {
+    pub ok: bool,
+    pub moved_files: u64,
+    pub rewritten: u32,
+    pub log: Vec<String>,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub rolled_back: bool,
+    #[serde(default)]
+    pub junction_created: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct MigrateOptions {
+    pub keep_junction: bool,
+}
+
+impl Default for MigrateOptions {
+    fn default() -> Self { Self { keep_junction: true } }
+}
+
+/// 迁移目标根目录：C 盘当前用户的软件目录下的 StackDeckMoved
+pub fn default_target_root() -> String {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r"AppData\Local")));
+    match local {
+        Some(dir) => dir.join("Programs").join("StackDeckMoved").to_string_lossy().to_string(),
+        None => r"C:\StackDeckMoved".to_string(),
     }
-    // 3) 目标盘空间
-    let size = util::dir_size(Path::new(&source));
-    if let Some(free) = free_space_for(&target) {
-        if free < size {
-            blockers.push(format!("目标盘空间不够：需要 {}，可用 {}", util::human_size(size), util::human_size(free)));
+}
+
+fn split_program_key(key: &str) -> Option<(String, String)> {
+    let (root, path) = key.split_once("::")?;
+    if root.is_empty() || path.is_empty() { return None; }
+    Some((root.to_string(), path.to_string()))
+}
+
+fn valid_target_path(raw: &str) -> Result<String, String> {
+    let t = util::norm_path(raw.trim());
+    if t.is_empty() { return Err("目标目录不能为空".into()); }
+    let b = t.as_bytes();
+    if b.len() < 4 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return Err("目标目录必须是以盘符开头的绝对路径，例如 D:\\Apps\\Arke".into());
+    }
+    let rest = &t[3..];
+    if rest.is_empty() { return Err("目标目录不能是磁盘根目录".into()); }
+    for part in rest.split('\\') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err("目标目录包含无效的路径片段".into());
+        }
+        if part.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control()) {
+            return Err("目标目录包含 Windows 不允许的字符".into());
         }
     }
-    // 4) MSI 安装
-    let us = p.uninstall_string.to_lowercase();
-    if us.contains("msiexec") || p.provenance == Some(Provenance::Msi) {
-        blockers.push("MSI 安装：搬走之后 Windows Installer 找不到安装源".into());
-    }
-    // 5) 商店包
-    if p.provenance == Some(Provenance::Store) {
-        blockers.push("商店应用由系统通道管理，不能这样搬".into());
-    }
-    // 6) 服务
-    let services = services_pointing_to(&source);
-    if !services.is_empty() {
-        needs_restart = true;
-        reasons.push(format!("带 {} 个系统服务，改服务路径后需要重启", services.len()));
-    }
-    // 7) 正在运行
-    if inventory::is_running(p) {
-        reasons.push("程序正在运行，迁移前需要先关掉".into());
-    }
-    // 8) 需要管理员
-    if source.to_lowercase().starts_with(r"c:\program files") {
-        needs_admin = true;
-    }
-
-    let references = collect_references(p, &source);
-
-    let feasibility = if !blockers.is_empty() {
-        Feasibility::Blocked
-    } else if needs_restart || !services.is_empty() || references.iter().any(|r| r.kind == "service") {
-        Feasibility::Risky
-    } else {
-        Feasibility::Ok
-    };
-
-    Ok(Assessment {
-        program: p.name.clone(),
-        source,
-        target,
-        size,
-        feasibility,
-        reasons,
-        blockers,
-        references,
-        needs_restart,
-        needs_admin,
-    })
+    Ok(t)
 }
 
-fn free_space_for(target: &str) -> Option<u64> {
-    let drive = target.chars().next()?;
-    if !drive.is_ascii_alphabetic() { return None; }
-    util::free_space(&format!("{}:\\", drive))
+fn drive_of(p: &Path) -> Option<String> {
+    let s = p.to_string_lossy();
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' { Some(s[..2].to_ascii_lowercase()) } else { None }
+}
+
+fn same_drive(a: &Path, b: &Path) -> bool {
+    matches!((drive_of(a), drive_of(b)), (Some(x), Some(y)) if x == y)
+}
+
+fn is_admin_only_dir(p: &Path) -> bool {
+    let s = util::norm_path(&p.to_string_lossy()).to_lowercase();
+    let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    util::path_starts_with(&s, &sys)
+        || s.starts_with(r"c:\program files\") || s == r"c:\program files"
+        || s.starts_with(r"c:\program files (x86)\") || s == r"c:\program files (x86)"
+        || s.starts_with(r"c:\programdata\") || s == r"c:\programdata"
+}
+
+fn is_protected_source(p: &str) -> bool {
+    let s = util::norm_path(p).to_lowercase();
+    let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    if s.len() <= 3 { return true; } // C:\ 这种磁盘根
+    let mut protected = vec![
+        sys.clone(),
+        r"c:\program files".to_string(),
+        r"c:\program files (x86)".to_string(),
+        r"c:\programdata".to_string(),
+        r"c:\users".to_string(),
+        r"c:\users\public".to_string(),
+    ];
+    if let Ok(profile) = std::env::var("USERPROFILE") { protected.push(util::norm_path(&profile).to_lowercase()); }
+    if let Ok(appdata) = std::env::var("APPDATA") { protected.push(util::norm_path(&appdata).to_lowercase()); }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let l = util::norm_path(&local).to_lowercase();
+        protected.push(l.clone());
+        protected.push(format!(r"{}\programs", l));
+    }
+    protected.iter().any(|x| util::norm_path(x).to_lowercase() == s)
+}
+
+fn is_boundary_after(b: Option<u8>) -> bool {
+    match b {
+        None => true,
+        Some(c) => matches!(c, b'\\' | b'/' | b'"' | b'\'' | b',' | b';' | b' ' | b'\t' | b'\r' | b'\n' | b')' | b']' | b'}' | 0),
+    }
+}
+
+fn is_boundary_before(b: Option<u8>) -> bool {
+    match b {
+        None => true,
+        Some(c) => matches!(c, b'"' | b'\'' | b'=' | b',' | b';' | b' ' | b'\t' | b'\r' | b'\n' | b'(' | b'[' | b'{' | b'\\' | b'/'),
+    }
+}
+
+fn path_matches(value: &str, needle: &str) -> Vec<usize> {
+    let hb = value.as_bytes();
+    let nb = needle.as_bytes();
+    let mut out = Vec::new();
+    if nb.is_empty() || hb.len() < nb.len() { return out; }
+    let mut i = 0;
+    while i + nb.len() <= hb.len() {
+        if hb[i..i + nb.len()].eq_ignore_ascii_case(nb)
+            && is_boundary_before(if i == 0 { None } else { Some(hb[i - 1]) })
+            && is_boundary_after(hb.get(i + nb.len()).copied())
+        {
+            out.push(i);
+            i += nb.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// 值里是否引用了这个目录（大小写不敏感、带路径边界，避免 Arke 误匹配 ArkeTools）
+pub fn contains_path(value: &str, source: &str) -> bool {
+    !path_matches(value, source).is_empty()
+}
+
+/// 把值里所有指向旧目录的路径替换成新目录，保留原有大小写和其余文本
+pub fn replace_path_ci(value: &str, source: &str, target: &str) -> Option<String> {
+    let hits = path_matches(value, source);
+    if hits.is_empty() { return None; }
+    let mut out = String::with_capacity(value.len() + hits.len() * target.len());
+    let mut last = 0;
+    for at in hits {
+        out.push_str(&value[last..at]);
+        out.push_str(target);
+        last = at + source.len();
+    }
+    out.push_str(&value[last..]);
+    if out == value { None } else { Some(out) }
+}
+
+fn reg_ref(kind: &str, root: &str, path: &str, name: &str, value: &str) -> Reference {
+    Reference {
+        kind: kind.into(),
+        location: format!(r"{}\{}\{}", root, path, name),
+        value: value.into(),
+        root: root.into(),
+        path: path.into(),
+        name: name.into(),
+    }
 }
 
 pub fn services_pointing_to(root: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for name in registry::subkeys("HKLM", r"SYSTEM\CurrentControlSet\Services") {
-        let k = format!(r"SYSTEM\CurrentControlSet\Services\{}", name);
+    let base = r"SYSTEM\CurrentControlSet\Services";
+    for name in registry::subkeys("HKLM", base) {
+        let k = format!(r"{}\{}", base, name);
         if let Some(img) = registry::get_str("HKLM", &k, "ImagePath") {
-            if util::path_starts_with(img.trim_matches('"'), root) {
+            if contains_path(&img, root) {
                 out.push((name, img));
             }
         }
@@ -141,45 +237,68 @@ pub fn services_pointing_to(root: &str) -> Vec<(String, String)> {
 
 /// 扫这一个程序涉及的所有「路径引用」
 pub fn collect_references(p: &Program, source: &str) -> Vec<Reference> {
-    let mut out = Vec::new();
-    let src_l = source.to_lowercase();
+    let mut out: Vec<Reference> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut push = |r: Reference| {
+        let key = format!("{}|{}|{}|{}|{}", r.kind, r.root, r.path, r.name, r.location);
+        if seen.insert(key) { out.push(r); }
+    };
 
-    // Uninstall 键里的路径
-    let (root, path) = crate::uninstall::split_reg_key(&p.registry_key);
-    for v in ["InstallLocation", "DisplayIcon", "UninstallString", "QuietUninstallString"] {
-        if let Some(val) = registry::get_str(&root, &path, v) {
-            if val.to_lowercase().contains(&src_l) {
-                out.push(Reference { kind: "uninstall".into(), location: format!(r"{}\{}\{}", root, path, v), value: val });
+    // Uninstall 键里的所有字符串值（含 Inno Setup: App Path 等自定义值）
+    if let Some((root, path)) = split_program_key(&p.registry_key) {
+        for (name, val) in registry::values(&root, &path) {
+            if contains_path(&val, source) {
+                push(reg_ref("uninstall", &root, &path, &name, &val));
             }
         }
     }
-    // App Paths
-    for k in registry::subkeys("HKLM", r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths") {
-        let full = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{}", k);
-        if let Some(v) = registry::get_str("HKLM", &full, "") {
-            if v.to_lowercase().contains(&src_l) {
-                out.push(Reference { kind: "app_paths".into(), location: format!(r"HKLM\{}", full), value: v });
+    // App Paths（HKLM / HKCU，默认值 Exe 与 Path 值）
+    for root in ["HKLM", "HKCU"] {
+        let base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
+        for k in registry::subkeys(root, base) {
+            let full = format!(r"{}\{}", base, k);
+            for vn in ["", "Path"] {
+                if let Some(v) = registry::get_str(root, &full, vn) {
+                    if contains_path(&v, source) {
+                        push(reg_ref("app_paths", root, &full, vn, &v));
+                    }
+                }
             }
         }
     }
-    // 服务
-    for (name, img) in services_pointing_to(source) {
-        out.push(Reference { kind: "service".into(), location: format!(r"HKLM\SYSTEM\CurrentControlSet\Services\{}", name), value: img });
+    // 服务 ImagePath（HKLM）
+    let svc_base = r"SYSTEM\CurrentControlSet\Services";
+    for name in registry::subkeys("HKLM", svc_base) {
+        let full = format!(r"{}\{}", svc_base, name);
+        if let Some(img) = registry::get_str("HKLM", &full, "ImagePath") {
+            if contains_path(&img, source) {
+                push(reg_ref("service", "HKLM", &full, "ImagePath", &img));
+            }
+        }
     }
     // Run / RunOnce
-    for (root, base) in [("HKLM", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"), ("HKCU", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run")] {
-        for (n, v) in registry::values(root, base) {
-            if v.to_lowercase().contains(&src_l) {
-                out.push(Reference { kind: "run".into(), location: format!(r"{}\{}\{}", root, base, n), value: v });
+    for root in ["HKLM", "HKCU"] {
+        for base in [r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce"] {
+            for (n, v) in registry::values(root, base) {
+                if contains_path(&v, source) {
+                    push(reg_ref("run", root, base, &n, &v));
+                }
             }
         }
     }
-    // 快捷方式（开始菜单 + 桌面）
+    // 快捷方式（开始菜单、桌面、公共桌面、启动目录）
     for dir in shortcut_dirs() {
         for f in walk_lnk(Path::new(&dir)) {
             if let Ok(target) = read_lnk_target(&f) {
-                if target.to_lowercase().contains(&src_l) {
-                    out.push(Reference { kind: "shortcut".into(), location: f.to_string_lossy().to_string(), value: target });
+                if contains_path(&target, source) {
+                    push(Reference {
+                        kind: "shortcut".into(),
+                        location: f.to_string_lossy().to_string(),
+                        value: target,
+                        root: String::new(),
+                        path: String::new(),
+                        name: String::new(),
+                    });
                 }
             }
         }
@@ -205,7 +324,9 @@ fn walk_lnk(dir: &Path) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return out };
     for e in rd.flatten() {
         let p = e.path();
-        if p.is_dir() { out.extend(walk_lnk(&p)); }
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_symlink() { continue; }
+        if ft.is_dir() { out.extend(walk_lnk(&p)); }
         else if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
             out.push(p);
         }
@@ -214,14 +335,12 @@ fn walk_lnk(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// 读 .lnk 的目标路径：进程内解析 MS-SHLLINK 的 LinkInfo，不拉起外部进程
-/// （早先每读一个快捷方式起一次 PowerShell，扫几百个快捷方式要几分钟）
 pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
     let d = std::fs::read(path).map_err(|e| e.to_string())?;
     if d.len() < 0x4c { return Err("不是 .lnk".into()); }
     let flags = le32(&d, 0x14)?;
     let mut off = 0x4c;
     if flags & 0x01 != 0 {
-        // 有 LinkTargetIDList
         let len = le16(&d, off)? as usize;
         off += 2 + len;
     }
@@ -230,7 +349,6 @@ pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
         let li_size = le32(&d, li)? as usize;
         let li_hdr = le32(&d, li + 4)? as usize;
         let end = (li + li_size).min(d.len());
-
         let base_off = le32(&d, li + 16)? as usize;
         let suffix_off = le32(&d, li + 24)? as usize;
         let mut target = cstr(&d, li.saturating_add(base_off), end);
@@ -240,8 +358,6 @@ pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
             target.push_str(&suffix);
         }
         if !target.is_empty() { return Ok(target); }
-
-        // Unicode 版本（LinkInfoHeaderSize >= 0x24）
         if li_hdr >= 0x24 {
             let bo = le32(&d, li + 28)? as usize;
             let so = le32(&d, li + 32)? as usize;
@@ -254,7 +370,6 @@ pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
             if !t.is_empty() { return Ok(t); }
         }
     }
-    // 兜底：从原始字节里找一个带盘符的路径
     let text = String::from_utf8_lossy(&d).to_string();
     for part in text.split('\0') {
         if part.len() > 3 && part.as_bytes().get(1) == Some(&b':') && part.starts_with(|c: char| c.is_ascii_alphabetic()) {
@@ -272,14 +387,12 @@ fn le32(d: &[u8], at: usize) -> std::result::Result<u32, String> {
     if at + 4 > d.len() { return Err("越界".into()); }
     Ok(u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]))
 }
-/// 从 at 起读一个 ANSI 串，到 0 或 end 为止
 fn cstr(d: &[u8], at: usize, end: usize) -> String {
     if at >= d.len() || at >= end { return String::new(); }
     let slice = &d[at..end.min(d.len())];
     let stop = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
     String::from_utf8_lossy(&slice[..stop]).to_string()
 }
-/// 从 at 起读一个 UTF-16LE 串
 fn wstr(d: &[u8], at: usize, end: usize) -> String {
     if at >= d.len() || at >= end { return String::new(); }
     let slice = &d[at..end.min(d.len())];
@@ -294,183 +407,694 @@ fn wstr(d: &[u8], at: usize, end: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/* ───────────────────────── 执行迁移 ───────────────────────── */
+/* ───────────────────────── 目录扫描与安全搬移 ───────────────────────── */
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct MigrateResult {
-    pub ok: bool,
-    pub moved_files: u64,
-    pub rewritten: u32,
-    pub log: Vec<String>,
-    pub error: Option<String>,
+#[derive(Clone, Debug, Default)]
+struct TreeScan {
+    dirs: Vec<PathBuf>,
+    files: Vec<(PathBuf, u64)>,
+    total: u64,
 }
 
-/// 一次迁移的全部可变动作：老引用值 → 新引用值，文件老位置 → 新位置
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-pub struct Plan {
-    pub program: String,
-    pub source: String,
-    pub target: String,
-    pub refs: Vec<Reference>,
-    pub files_moved: bool,
+fn is_reparse_point(md: &std::fs::Metadata) -> bool {
+    if md.file_type().is_symlink() { return true; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if md.file_attributes() & 0x400 != 0 { return true; }
+    }
+    false
 }
 
-/// 执行：搬文件 → 改引用 → 试启动 → 失败自动回滚
-pub fn execute(a: &Assessment, start_probe: bool) -> MigrateResult {
-    let mut res = MigrateResult::default();
-    let src = PathBuf::from(&a.source);
-    let dst = PathBuf::from(&a.target);
+fn scan_tree(root: &Path) -> std::result::Result<TreeScan, String> {
+    let md = std::fs::symlink_metadata(root).map_err(|e| format!("读取源目录信息失败：{e}"))?;
+    if is_reparse_point(&md) { return Err("源目录本身是符号链接或目录联结，不能迁移".into()); }
+    if !md.is_dir() { return Err("源路径不是目录".into()); }
+    let mut scan = TreeScan::default();
+    scan_dir(root, root, &mut scan)?;
+    scan.files.sort_by(|a, b| a.0.cmp(&b.0));
+    scan.dirs.sort();
+    Ok(scan)
+}
 
-    // 1) 搬文件（同卷 rename，跨卷复制 + 校验 + 删除）
-    if let Some(par) = dst.parent() {
-        if let Err(e) = std::fs::create_dir_all(par) {
-            res.error = Some(format!("建目标目录失败: {}", e));
-            return res;
+fn scan_dir(root: &Path, dir: &Path, scan: &mut TreeScan) -> std::result::Result<(), String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| format!("读取目录失败（{}）：{e}", dir.display()))?;
+    for e in rd {
+        let e = e.map_err(|e| format!("读取目录项失败（{}）：{e}", dir.display()))?;
+        let p = e.path();
+        let md = std::fs::symlink_metadata(&p).map_err(|e| format!("读取文件信息失败（{}）：{e}", p.display()))?;
+        let rel = p.strip_prefix(root).map(|x| x.to_path_buf()).unwrap_or_else(|_| p.clone());
+        if is_reparse_point(&md) {
+            return Err(format!("源目录包含符号链接或目录联结，无法保证无损迁移：{}", rel.display()));
+        }
+        if md.is_dir() {
+            scan.dirs.push(rel);
+            scan_dir(root, &p, scan)?;
+        } else if md.is_file() {
+            scan.total += md.len();
+            scan.files.push((rel, md.len()));
+        } else {
+            return Err(format!("源目录包含特殊文件，无法无损复制：{}", rel.display()));
         }
     }
-    let moved = match move_tree(&src, &dst) {
-        Ok(n) => n,
-        Err(e) => {
-            res.error = Some(format!("搬文件失败: {}", e));
-            return res;
-        }
-    };
-    res.moved_files = moved;
-    res.log.push(format!("搬走 {} 个文件到 {}", moved, a.target));
+    Ok(())
+}
 
-    // 2) 改引用（按老值替换）
-    let mut written: Vec<Reference> = Vec::new();
-    for r in &a.references {
-        let newv = r.value.replace(&a.source, &a.target);
-        if newv == r.value { continue; }
-        match r.kind.as_str() {
-            "uninstall" | "app_paths" => {
-                let (root, path, name) = split_location(&r.location);
-                if registry::set_str(&root, &path, &name, &newv).is_ok() {
-                    written.push(r.clone());
-                    res.rewritten += 1;
+fn ensure_dst_available(dst: &Path) -> std::result::Result<bool, String> {
+    match std::fs::symlink_metadata(dst) {
+        Ok(md) => {
+            if is_reparse_point(&md) { return Err("目标路径是符号链接或目录联结，不能作为安装目录".into()); }
+            if !md.is_dir() { return Err("目标路径已存在且不是目录".into()); }
+            let mut rd = std::fs::read_dir(dst).map_err(|e| format!("无法检查目标目录：{e}"))?;
+            if rd.next().is_some() { return Err("目标目录已存在且不是空的，请换一个空目录或新目录".into()); }
+            Ok(true)
+        }
+        Err(_) => {
+            // 最近的已存在祖先必须是目录，避免把目标建在一个普通文件下面
+            let mut cur = dst.parent();
+            while let Some(p) = cur {
+                match std::fs::symlink_metadata(p) {
+                    Ok(md) if md.is_dir() => break,
+                    Ok(_) => return Err(format!("目标路径的上级不是目录：{}", p.display())),
+                    Err(_) => cur = p.parent(),
+                }
+            }
+            Ok(false)
+        }
+    }
+}
+
+fn unique_sibling(path: &Path, tag: &str) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "item".into());
+    for n in 0..1000u32 {
+        let cand = parent.join(format!("{}.stackdeck-{}-{}-{}", name, tag, std::process::id(), n));
+        if !cand.exists() { return cand; }
+    }
+    parent.join(format!("{}.stackdeck-{}-{}", name, tag, util::now_unix()))
+}
+
+fn copy_verify(src: &Path, dst: &Path, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<(u64, TreeScan), String> {
+    let scan = scan_tree(src)?;
+    std::fs::create_dir_all(dst).map_err(|e| format!("创建临时目录失败：{e}"))?;
+    for d in &scan.dirs {
+        std::fs::create_dir_all(dst.join(d)).map_err(|e| format!("创建目录失败（{}）：{e}", d.display()))?;
+    }
+    let total_files = scan.files.len() as u64;
+    let total_bytes = scan.total.max(1);
+    let mut done_bytes = 0u64;
+    for (idx, (rel, size)) in scan.files.iter().enumerate() {
+        let from = src.join(rel);
+        let to = dst.join(rel);
+        if let Some(par) = to.parent() { std::fs::create_dir_all(par).map_err(|e| format!("创建目录失败（{}）：{e}", par.display()))?; }
+        std::fs::copy(&from, &to).map_err(|e| format!("复制失败（{}）：{e}", rel.display()))?;
+        let md = std::fs::metadata(&to).map_err(|e| format!("读取复制结果失败（{}）：{e}", rel.display()))?;
+        if md.len() != *size {
+            return Err(format!("复制后文件大小不一致：{}（期望 {}，实际 {}）", rel.display(), size, md.len()));
+        }
+        let h1 = util::sha256_file(&from).map_err(|e| format!("计算源文件哈希失败（{}）：{e}", rel.display()))?;
+        let h2 = util::sha256_file(&to).map_err(|e| format!("计算目标文件哈希失败（{}）：{e}", rel.display()))?;
+        if h1 != h2 {
+            return Err(format!("复制后哈希校验失败：{}", rel.display()));
+        }
+        done_bytes += *size;
+        let pct = 12 + ((done_bytes.min(total_bytes) * 58) / total_bytes) as u32;
+        progress(MigrateProgress::new(pct, "复制文件", format!("{}/{} 个文件 · {} · 已校验 SHA-256", idx + 1, total_files, util::human_size(done_bytes))));
+    }
+    progress(MigrateProgress::new(70, "校验文件", format!("{} 个文件全部通过大小与 SHA-256 校验", total_files)));
+    Ok((total_files, scan))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MoveMode { SameVolume, CrossVolume }
+
+#[derive(Clone, Debug)]
+struct MoveState {
+    src: PathBuf,
+    dst: PathBuf,
+    mode: MoveMode,
+    backup: Option<PathBuf>,
+    existing_empty_dst: bool,
+    moved_files: u64,
+}
+
+fn forward_move(src: &Path, dst: &Path, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<MoveState, String> {
+    forward_move_with_mode(src, dst, same_drive(src, dst), progress)
+}
+
+fn forward_move_with_mode(src: &Path, dst: &Path, same_vol: bool, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<MoveState, String> {
+    let existing_empty_dst = ensure_dst_available(dst)?;
+    let scan = scan_tree(src)?;
+    let moved_files = scan.files.len() as u64;
+    if same_vol {
+        progress(MigrateProgress::new(30, "移动文件", "同卷，使用原子重命名"));
+        if existing_empty_dst {
+            std::fs::remove_dir(dst).map_err(|e| format!("无法替换空的目标目录：{e}"))?;
+        }
+        if let Err(e) = std::fs::rename(src, dst) {
+            if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+            return Err(format!("同卷改名失败：{e}"));
+        }
+        progress(MigrateProgress::new(70, "校验文件", format!("{} 个文件已原子移动到新目录", moved_files)));
+        return Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::SameVolume, backup: None, existing_empty_dst, moved_files });
+    }
+    // 跨卷：复制到目标同卷的临时目录，逐文件校验后再换位
+    progress(MigrateProgress::new(12, "复制文件", "跨卷，先复制到临时目录并逐文件校验哈希"));
+    if let Some(par) = dst.parent() { std::fs::create_dir_all(par).map_err(|e| format!("创建目标父目录失败：{e}"))?; }
+    let staging = unique_sibling(dst, "tmp");
+    let copy_result = copy_verify(src, &staging, progress);
+    let (files, _) = match copy_result {
+        Ok(v) => v,
+        Err(e) => { let _ = std::fs::remove_dir_all(&staging); return Err(e); }
+    };
+    if existing_empty_dst {
+        if let Err(e) = std::fs::remove_dir(dst) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(format!("无法替换空的目标目录：{e}"));
+        }
+    }
+    if let Err(e) = std::fs::rename(&staging, dst) {
+        let _ = std::fs::remove_dir_all(&staging);
+        if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+        return Err(format!("临时目录换位到目标失败：{e}"));
+    }
+    // 源目录先改名备份（同卷原子），全部完成后再清理；这样验证期间源文件不会被提前删除
+    let backup = unique_sibling(src, "old");
+    if let Err(e) = std::fs::rename(src, &backup) {
+        let _ = std::fs::remove_dir_all(dst);
+        if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+        return Err(format!("保留源目录备份失败：{e}"));
+    }
+    progress(MigrateProgress::new(72, "移动文件", format!("{} 个文件已就位，源目录已改名备份", files)));
+    Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::CrossVolume, backup: Some(backup), existing_empty_dst, moved_files: files })
+}
+
+fn rollback_move(state: &MoveState) -> Vec<String> {
+    let mut errs = Vec::new();
+    match state.mode {
+        MoveMode::SameVolume => {
+            if state.dst.exists() {
+                if state.src.exists() { errs.push(format!("回滚时原位置已被占用：{}", state.src.display())); }
+                else if let Err(e) = std::fs::rename(&state.dst, &state.src) { errs.push(format!("回滚改名失败（{} → {}）：{e}", state.dst.display(), state.src.display())); }
+            } else {
+                errs.push(format!("回滚时新目录已不存在：{}", state.dst.display()));
+            }
+            if state.existing_empty_dst && !state.dst.exists() { let _ = std::fs::create_dir(&state.dst); }
+        }
+        MoveMode::CrossVolume => {
+            if let Some(backup) = &state.backup {
+                if backup.exists() {
+                    if state.src.exists() { errs.push(format!("回滚时原位置已被占用：{}", state.src.display())); }
+                    else if let Err(e) = std::fs::rename(backup, &state.src) { errs.push(format!("回滚恢复源目录失败：{e}")); }
                 } else {
-                    res.error = Some(format!("改写失败: {}", r.location));
-                    rollback(&a, &written, moved);
-                    return res;
+                    errs.push(format!("源目录备份不存在：{}", backup.display()));
                 }
+            } else {
+                errs.push("缺少源目录备份，无法回滚".into());
             }
-            "service" => {
-                let (root, path, name) = split_location(&r.location);
-                if registry::set_str(&root, &path, &name, &newv).is_ok() {
-                    written.push(r.clone());
-                    res.rewritten += 1;
-                }
+            if state.dst.exists() {
+                if let Err(e) = std::fs::remove_dir_all(&state.dst) { errs.push(format!("清理目标副本失败（{}）：{e}", state.dst.display())); }
             }
-            "run" => {
-                let (root, path, name) = split_location(&r.location);
-                if registry::set_str(&root, &path, &name, &newv).is_ok() {
-                    written.push(r.clone());
-                    res.rewritten += 1;
+            if state.existing_empty_dst && !state.dst.exists() { let _ = std::fs::create_dir(&state.dst); }
+        }
+    }
+    errs
+}
+
+#[cfg(windows)]
+fn create_junction(link: &Path, target: &Path) -> std::result::Result<(), String> {
+    let out = util::quiet_command("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .map_err(|e| format!("启动 mklink 失败：{e}"))?;
+    if !out.status.success() {
+        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return Err(msg.trim().chars().take(300).collect());
+    }
+    if !link.exists() { return Err("mklink 已退出但没有创建出目录联结".into()); }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn create_junction(_link: &Path, _target: &Path) -> std::result::Result<(), String> {
+    Err("当前系统不支持目录联结".into())
+}
+
+fn remove_junction(link: &Path) -> std::result::Result<(), String> {
+    if !link.exists() { return Ok(()); }
+    std::fs::remove_dir(link).map_err(|e| format!("移除目录联结失败（{}）：{e}", link.display()))
+}
+
+fn rewrite_shortcut(lnk: &str, old_dir: &str, new_dir: &str, new_target: &str) -> std::result::Result<(), String> {
+    let ps = format!(
+        "$ErrorActionPreference='Stop'; $old='{old}'; $new='{new}'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut('{p}'); $s.TargetPath='{t}'; foreach ($prop in @('WorkingDirectory','IconLocation')) {{ $v=$s.$prop; if ($v -and $v.IndexOf($old,[StringComparison]::OrdinalIgnoreCase) -ge 0) {{ $s.$prop=[regex]::Replace($v,[regex]::Escape($old),$new.Replace('$','$$'),[System.Text.RegularExpressions.RegexOptions]::IgnoreCase) }} }}; $s.Save()",
+        old = old_dir.replace('\'', "''"),
+        new = new_dir.replace('\'', "''"),
+        p = lnk.replace('\'', "''"),
+        t = new_target.replace('\'', "''")
+    );
+    let out = util::quiet_powershell(&ps).output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
+    if out.status.success() { Ok(()) } else {
+        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        Err(msg.trim().chars().take(300).collect())
+    }
+}
+
+fn restore_refs(written: &[Reference], source_dir: &str, target_dir: &str) -> Vec<String> {
+    let mut errs = Vec::new();
+    for r in written.iter().rev() {
+        match r.kind.as_str() {
+            "uninstall" | "app_paths" | "service" | "run" => {
+                if let Err(e) = registry::set_str(&r.root, &r.path, &r.name, &r.value) {
+                    errs.push(format!("恢复注册表值失败（{}）：{e}", r.location));
                 }
             }
             "shortcut" => {
-                // 用 PowerShell 改 .lnk 目标
-                let ps = format!(
-                    r#"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{p}'); $s.TargetPath='{t}'; $s.Save()"#,
-                    p = r.location.replace('\'', "''"),
-                    t = newv.replace('\'', "''")
-                );
-                let ok = match util::quiet_powershell(&ps).status() {
-                    Ok(s) => s.success(),
-                    Err(e) => { crate::diagnostics::warn("migrate", &format!("改写快捷方式失败（{}）：{e}", r.location)); false }
-                };
-                if !ok { crate::diagnostics::warn("migrate", &format!("改写快捷方式失败：{}", r.location)); }
-                if ok { written.push(r.clone()); res.rewritten += 1; }
+                if let Err(e) = rewrite_shortcut(&r.location, target_dir, source_dir, &r.value) {
+                    errs.push(format!("恢复快捷方式失败（{}）：{e}", r.location));
+                }
             }
             _ => {}
         }
     }
-    res.log.push(format!("改写 {} 处引用", res.rewritten));
+    errs
+}
 
-    // 3) 试启动（可关）
-    if start_probe {
-        if let Some(exe) = exe_of_for(&dst) {
-            let out = util::quiet_command(&exe).arg("--version").output();
-            let ok = out.map(|o| o.status.success()).unwrap_or(false);
-            if !ok {
-                res.log.push("试启动失败，正在回滚".into());
-                rollback(&a, &written, moved);
-                res.error = Some("试启动失败，已退回原位".into());
-                return res;
+fn rollback_all(state: &MoveState, written: &[Reference], junction_created: bool) -> Vec<String> {
+    let mut errs = Vec::new();
+    if junction_created {
+        if let Err(e) = remove_junction(&state.src) { errs.push(e); }
+    }
+    let src_s = state.src.to_string_lossy().to_string();
+    let dst_s = state.dst.to_string_lossy().to_string();
+    errs.extend(restore_refs(written, &src_s, &dst_s));
+    errs.extend(rollback_move(state));
+    errs
+}
+
+/// 评估一个程序能不能搬
+pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Assessment, String> {
+    let programs = inventory::list_programs()?;
+    let p = programs.iter()
+        .find(|x| x.name.eq_ignore_ascii_case(program_name))
+        .ok_or_else(|| format!("找不到程序：{}", program_name))?;
+
+    let source = util::norm_path(&p.install_location);
+    let target = match valid_target_path(target_root) {
+        Ok(t) => t,
+        Err(e) => {
+            let shown = util::norm_path(target_root);
+            let mut blockers = vec![e];
+            if source.is_empty() || !Path::new(&source).is_dir() { blockers.push("没有可用的安装目录".into()); }
+            return Ok(Assessment {
+                program: p.name.clone(), source, target: shown, size: 0, feasibility: Feasibility::Blocked,
+                reasons: Vec::new(), blockers, references: Vec::new(), needs_restart: false, needs_admin: false,
+            });
+        }
+    };
+    let src_path = Path::new(&source);
+    let tgt_path = Path::new(&target);
+    let mut reasons = Vec::new();
+    let mut blockers = Vec::new();
+    let mut needs_restart = false;
+    let mut needs_admin = false;
+
+    // 1) 源目录必须存在且不是系统目录
+    if source.is_empty() || !src_path.is_dir() {
+        blockers.push("没有可用的安装目录".into());
+    } else {
+        if is_protected_source(&source) {
+            blockers.push("这是系统或磁盘根目录，不能整体迁移".into());
+        }
+        match scan_tree(src_path) {
+            Ok(s) => {
+                // 2) 目标盘空间（同卷改名不需要额外空间）
+                if !same_drive(src_path, tgt_path) {
+                    if let Some(free) = free_space_for(&target) {
+                        if free < s.total {
+                            blockers.push(format!("目标盘空间不够：需要 {}，可用 {}", util::human_size(s.total), util::human_size(free)));
+                        }
+                    }
+                }
+            }
+            Err(e) => blockers.push(e),
+        }
+    }
+    // 3) 源与目标不能相同或互相包含
+    if util::path_starts_with(&target, &source) || util::path_starts_with(&source, &target) {
+        blockers.push("目标目录与现有目录重叠".into());
+    }
+    // 4) 目标目录必须不存在、或是空目录；绝不覆盖已有内容
+    if let Err(e) = ensure_dst_available(tgt_path) { blockers.push(e); }
+    // 5) MSI 安装
+    let us = p.uninstall_string.to_lowercase();
+    if us.contains("msiexec") || p.provenance == Some(Provenance::Msi) {
+        blockers.push("MSI 安装：搬走之后 Windows Installer 找不到安装源".into());
+    }
+    // 6) 商店包
+    if p.provenance == Some(Provenance::Store) {
+        blockers.push("商店应用由系统通道管理，不能这样搬".into());
+    }
+    // 7) 服务
+    let services = services_pointing_to(&source);
+    if !services.is_empty() {
+        needs_restart = true;
+        reasons.push(format!("带 {} 个系统服务，改写服务路径后需要重启", services.len()));
+    }
+    // 8) 正在运行（执行前会结束占用进程）
+    if inventory::is_running(p) {
+        reasons.push("程序正在运行，迁移前会先结束占用进程".into());
+    }
+    // 9) 权限：写 HKLM / Program Files 需要管理员
+    if is_admin_only_dir(src_path) || is_admin_only_dir(tgt_path) {
+        needs_admin = true;
+    }
+    let size = dir_total_size(src_path);
+    let references = if src_path.is_dir() { collect_references(p, &source) } else { Vec::new() };
+    if references.iter().any(|r| r.root.eq_ignore_ascii_case("HKLM")) || references.iter().any(|r| r.kind == "service") {
+        needs_admin = true;
+    }
+    if needs_admin && !crate::elevation::is_elevated() {
+        blockers.push("需要以管理员身份运行 StackDeck 才能改写 HKLM 或 Program Files".into());
+    }
+
+    let feasibility = if !blockers.is_empty() {
+        Feasibility::Blocked
+    } else if needs_restart || !services.is_empty() || references.iter().any(|r| r.kind == "service") {
+        Feasibility::Risky
+    } else {
+        Feasibility::Ok
+    };
+
+    Ok(Assessment {
+        program: p.name.clone(),
+        source,
+        target,
+        size,
+        feasibility,
+        reasons,
+        blockers,
+        references,
+        needs_restart,
+        needs_admin,
+    })
+}
+
+fn dir_total_size(dir: &Path) -> u64 {
+    scan_tree(dir).map(|s| s.total).unwrap_or(0)
+}
+
+fn free_space_for(target: &str) -> Option<u64> {
+    let drive = target.chars().next()?;
+    if !drive.is_ascii_alphabetic() { return None; }
+    util::free_space(&format!("{}:\\", drive))
+}
+
+/* ───────────────────────── 执行迁移 ───────────────────────── */
+
+/// 执行：安全搬文件 → 改引用 → 校验 → 失败自动回滚
+pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &mut dyn FnMut(MigrateProgress)) -> MigrateResult {
+    let mut res = MigrateResult::default();
+    let src = PathBuf::from(&a.source);
+    let dst = PathBuf::from(&a.target);
+
+    progress(MigrateProgress::new(5, "检查目录", "重新确认源目录与目标目录状态"));
+    if !src.is_dir() {
+        res.error = Some("源目录不存在或不是目录".into());
+        return res;
+    }
+    if let Err(e) = ensure_dst_available(&dst) {
+        res.error = Some(e);
+        return res;
+    }
+
+    let state = match forward_move(&src, &dst, progress) {
+        Ok(s) => s,
+        Err(e) => {
+            res.error = Some(format!("搬文件失败：{e}；源目录未改动"));
+            return res;
+        }
+    };
+    res.moved_files = state.moved_files;
+    res.log.push(format!("搬走 {} 个文件到 {}", state.moved_files, a.target));
+
+    // 改写引用：任何一处失败都整体回滚
+    let total_refs = a.references.len().max(1);
+    progress(MigrateProgress::new(74, "改写引用", format!("共 {} 处引用待处理", a.references.len())));
+    let mut written: Vec<Reference> = Vec::new();
+    let mut failure: Option<String> = None;
+    for (idx, r) in a.references.iter().enumerate() {
+        let Some(newv) = replace_path_ci(&r.value, &a.source, &a.target) else {
+            res.log.push(format!("跳过未匹配的引用：{}", r.location));
+            continue;
+        };
+        let step_pct = 74 + (((idx + 1) as u32 * 11) / total_refs as u32).min(85);
+        let step_detail = format!("{}/{} · {}", idx + 1, a.references.len(), r.kind);
+        match r.kind.as_str() {
+            "uninstall" | "app_paths" | "service" | "run" => {
+                if r.root.is_empty() || r.path.is_empty() {
+                    failure = Some(format!("引用缺少注册表位置：{}", r.location));
+                    break;
+                }
+                match registry::set_str(&r.root, &r.path, &r.name, &newv) {
+                    Ok(()) => {
+                        let back = registry::get_str(&r.root, &r.path, &r.name);
+                        if back.as_deref() == Some(newv.as_str()) {
+                            written.push(r.clone());
+                            res.rewritten += 1;
+                        } else {
+                            // 写入后读回不一致：尽量恢复旧值后再走回滚
+                            let _ = registry::set_str(&r.root, &r.path, &r.name, &r.value);
+                            failure = Some(format!("注册表改写后回读不一致：{}", r.location));
+                            break;
+                        }
+                    }
+                    Err(e) => { failure = Some(format!("改写注册表失败（{}）：{e}", r.location)); break; }
+                }
+            }
+            "shortcut" => {
+                match rewrite_shortcut(&r.location, &a.source, &a.target, &newv) {
+                    Ok(()) => {
+                        let ok = read_lnk_target(Path::new(&r.location))
+                            .map(|t| t.eq_ignore_ascii_case(&newv))
+                            .unwrap_or(false);
+                        if ok {
+                            written.push(r.clone());
+                            res.rewritten += 1;
+                        } else {
+                            let _ = rewrite_shortcut(&r.location, &a.target, &a.source, &r.value);
+                            failure = Some(format!("快捷方式改写后核对不一致：{}", r.location));
+                            break;
+                        }
+                    }
+                    Err(e) => { failure = Some(format!("改写快捷方式失败（{}）：{e}", r.location)); break; }
+                }
+            }
+            _ => {}
+        }
+        progress(MigrateProgress::new(step_pct, "改写引用", step_detail));
+    }
+
+    let mut junction_created = false;
+    if failure.is_none() && opts.keep_junction {
+        progress(MigrateProgress::new(88, "创建联结", format!("把旧路径留给新目录：{}", a.source)));
+        match create_junction(&src, &dst) {
+            Ok(()) => {
+                junction_created = true;
+                res.junction_created = true;
+                res.log.push(format!("已创建旧路径目录联结：{} → {}", a.source, a.target));
+            }
+            Err(e) => {
+                res.log.push(format!("旧路径目录联结创建失败（引用已指向新位置）：{e}"));
             }
         }
     }
 
+    if let Some(msg) = failure {
+        progress(MigrateProgress::new(92, "回滚", "迁移未完成，正在恢复文件与引用"));
+        let errs = rollback_all(&state, &written, junction_created);
+        if errs.is_empty() {
+            res.rolled_back = true;
+            res.log.push("已自动回滚：文件与引用已恢复原位".into());
+            res.error = Some(format!("{msg}；已自动回滚到原位置"));
+        } else {
+            res.log.push(format!("回滚存在问题：{}", errs.join("；")));
+            res.error = Some(format!("{msg}；回滚存在问题：{}", errs.join("；")));
+        }
+        res.ok = false;
+        return res;
+    }
+
+    // 跨卷：全部完成后再清理源目录备份
+    if let Some(backup) = &state.backup {
+        match std::fs::remove_dir_all(backup) {
+            Ok(()) => res.log.push("已清理源目录备份".into()),
+            Err(e) => res.log.push(format!("源目录备份清理失败（可稍后手动删除 {}）：{e}", backup.display())),
+        }
+    }
+
+    progress(MigrateProgress::new(97, "核对结果", "文件哈希与引用均已核对通过"));
     res.ok = true;
+    res.log.push(format!("迁移完成：{} → {}", a.source, a.target));
     res
 }
 
-fn exe_of_for(dir: &Path) -> Option<PathBuf> {
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = e.path();
-        if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("exe")).unwrap_or(false) {
-            return Some(p);
+pub fn execute(a: &Assessment, opts: &MigrateOptions) -> MigrateResult {
+    execute_with_progress(a, opts, &mut |_| {})
+}
+
+/* ───────────────────────── 自检 ───────────────────────── */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("stackdeck-migrate-{}-{}-{}", tag, std::process::id(), util::now_unix()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn sample_assessment(src: &Path, dst: &Path, refs: Vec<Reference>) -> Assessment {
+        Assessment {
+            program: "Fixture".into(), source: util::norm_path(&src.to_string_lossy()), target: util::norm_path(&dst.to_string_lossy()),
+            size: 0, feasibility: Feasibility::Ok, reasons: Vec::new(), blockers: Vec::new(), references: refs, needs_restart: false, needs_admin: false,
         }
     }
-    None
-}
 
-/// 把注册表位置拆成 (root, path, value_name)。App Paths 的值名是空串
-fn split_location(loc: &str) -> (String, String, String) {
-    let mut parts: Vec<&str> = loc.split('\\').collect();
-    if parts.is_empty() { return (String::new(), String::new(), String::new()); }
-    let root = parts.remove(0).to_string();
-    if parts.len() > 1 && (loc.contains("App Paths") || loc.contains("\\Run\\")) {
-        let name = parts.pop().unwrap().to_string();
-        (root, parts.join("\\"), name)
-    } else {
-        (root, parts.join("\\"), String::new())
+    #[test]
+    fn path_replace_respects_boundaries_and_case() {
+        let v = r#""c:\program files\Arke\unins000.exe" /S"#;
+        assert_eq!(replace_path_ci(v, r"C:\Program Files\Arke", r"D:\RUST\Arke").as_deref(), Some(r#""D:\RUST\Arke\unins000.exe" /S"#));
+        assert_eq!(replace_path_ci(r"C:\Program Files\ArkeTools\x.exe", r"C:\Program Files\Arke", r"D:\X"), None);
+        assert_eq!(replace_path_ci(r"C:\Program Files\Arke", r"C:\Program Files\Arke", r"D:\X").as_deref(), Some(r"D:\X"));
+        assert!(contains_path(r"C:\Program Files\Arke\", r"C:\Program Files\Arke"));
     }
-}
 
-fn move_tree(src: &Path, dst: &Path) -> std::result::Result<u64, String> {
-    if !src.exists() { return Err("源目录不存在".into()); }
-    if let Some(par) = dst.parent() { std::fs::create_dir_all(par).map_err(|e| e.to_string())?; }
-    // 同卷：整目录改名（原子）
-    if std::fs::rename(src, dst).is_ok() {
-        return Ok(util::dir_size(dst).max(1));
+    #[test]
+    fn program_key_uses_double_colon() {
+        let (root, path) = split_program_key(r"HKCU::SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{GUID}_is1").unwrap();
+        assert_eq!(root, "HKCU");
+        assert_eq!(path, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{GUID}_is1");
     }
-    // 跨卷：复制 + 校验 + 删除源
-    let n = copy_tree(src, dst)?;
-    let a = util::dir_size(src);
-    let b = util::dir_size(dst);
-    if a != b {
-        let _ = std::fs::remove_dir_all(dst);
-        return Err("拷贝校验失败（大小不一致），已删除目标".into());
-    }
-    std::fs::remove_dir_all(src).map_err(|e| e.to_string())?;
-    Ok(n)
-}
 
-fn copy_tree(src: &Path, dst: &Path) -> std::result::Result<u64, String> {
-    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
-    let mut n = 0u64;
-    for e in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
-        let from = e.path();
-        let to = dst.join(e.file_name());
-        if from.is_dir() { n += copy_tree(&from, &to)?; }
-        else {
-            std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
-            n += 1;
-        }
-    }
-    Ok(n)
-}
+    #[test]
+    fn non_empty_destination_is_refused_without_deleting_it() {
+        let base = temp_root("dst");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("app.exe"), b"app").unwrap();
+        std::fs::write(src.join("sub").join("data.bin"), b"data").unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(dst.join("keep.txt"), b"user-data").unwrap();
 
-fn rollback(a: &Assessment, written: &[Reference], moved: u64) {
-    // 改回去
-    for r in written {
-        let oldv = r.value.clone();
-        let (root, path, name) = split_location(&r.location);
-        let _ = registry::set_str(&root, &path, &name, &oldv);
+        let a = sample_assessment(&src, &dst, Vec::new());
+        let r = execute(&a, &MigrateOptions { keep_junction: false });
+        assert!(!r.ok);
+        assert!(r.error.unwrap_or_default().contains("不是空的"), "must explain non-empty destination");
+        assert_eq!(std::fs::read(dst.join("keep.txt")).unwrap(), b"user-data");
+        assert_eq!(std::fs::read(src.join("app.exe")).unwrap(), b"app");
+        let _ = std::fs::remove_dir_all(&base);
     }
-    // 文件搬回去
-    let _ = move_tree(Path::new(&a.target), Path::new(&a.source));
-    let _ = moved;
+
+    #[test]
+    fn same_volume_move_and_failed_ref_rolls_back_completely() {
+        let base = temp_root("rollback");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("app.exe"), b"app-bytes").unwrap();
+        std::fs::write(src.join("sub").join("data.bin"), b"data-bytes").unwrap();
+        // 这条引用写到不存在的根键，必然失败，用来验证搬完文件后的自动回滚
+        let bad_value = format!("{}\\app.exe", util::norm_path(&src.to_string_lossy()));
+        let refs = vec![Reference {
+            kind: "uninstall".into(), location: r"NO_SUCH_ROOT\Software\X\DisplayIcon".into(), value: bad_value,
+            root: "NO_SUCH_ROOT".into(), path: r"Software\X".into(), name: "DisplayIcon".into(),
+        }];
+        let a = sample_assessment(&src, &dst, refs);
+        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false }, &mut |_| {});
+        assert!(!r.ok, "invalid registry root must fail the migration");
+        assert!(r.rolled_back, "files must roll back: {:?}", r.error);
+        assert!(!dst.exists(), "new directory must be gone after rollback");
+        assert_eq!(std::fs::read(src.join("app.exe")).unwrap(), b"app-bytes");
+        assert_eq!(std::fs::read(src.join("sub").join("data.bin")).unwrap(), b"data-bytes");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn same_volume_success_moves_tree_and_keeps_content() {
+        let base = temp_root("ok");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("empty")).unwrap();
+        std::fs::write(src.join("app.exe"), b"app-bytes").unwrap();
+        let a = sample_assessment(&src, &dst, Vec::new());
+        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false }, &mut |_| {});
+        assert!(r.ok, "migration should succeed: {:?}", r.error);
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(dst.join("app.exe")).unwrap(), b"app-bytes");
+        assert!(dst.join("empty").is_dir());
+        assert_eq!(r.moved_files, 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copy_verify_copies_and_hashes() {
+        let base = temp_root("copy");
+        let src = base.join("src");
+        let dst = base.join("copy");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("a.txt"), b"hello").unwrap();
+        std::fs::write(src.join("sub").join("b.bin"), &[1u8, 2, 3, 4]).unwrap();
+        let (n, scan) = copy_verify(&src, &dst, &mut |_| {}).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(scan.files.len(), 2);
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(std::fs::read(dst.join("sub").join("b.bin")).unwrap(), &[1u8, 2, 3, 4]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_volume_path_keeps_source_backup_and_rolls_back_cleanly() {
+        let base = temp_root("cross");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("app.exe"), b"app-bytes").unwrap();
+        std::fs::write(src.join("sub").join("data.bin"), b"data-bytes").unwrap();
+        let state = forward_move_with_mode(&src, &dst, false, &mut |_| {}).unwrap();
+        assert_eq!(state.mode, MoveMode::CrossVolume);
+        // 复制校验完成后目标就位，源目录被改名备份而不是直接删除
+        assert!(!src.exists(), "source path should be vacated");
+        assert!(dst.join("app.exe").is_file());
+        assert!(state.backup.as_ref().map(|b| b.is_dir()).unwrap_or(false), "source backup must exist");
+        let errs = rollback_move(&state);
+        assert!(errs.is_empty(), "rollback errors: {errs:?}");
+        assert!(src.join("app.exe").is_file());
+        assert_eq!(std::fs::read(src.join("sub").join("data.bin")).unwrap(), b"data-bytes");
+        assert!(!dst.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_create_and_remove_with_spaces() {
+        let base = temp_root("junction");
+        let src = base.join("old dir");
+        let dst = base.join("new dir");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("keep.txt"), b"keep").unwrap();
+        // 模拟真实顺序：先把源目录搬到新位置、旧路径空出来，再在旧路径建联结
+        std::fs::rename(&src, &dst).unwrap();
+        create_junction(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(src.join("keep.txt")).unwrap(), b"keep");
+        remove_junction(&src).unwrap();
+        assert!(!src.exists());
+        assert!(dst.join("keep.txt").is_file(), "removing junction must not delete target contents");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
