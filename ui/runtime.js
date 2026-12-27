@@ -1537,6 +1537,7 @@
     let selectedDetail = null;
     const states = new Map();
     const progressTimers = new Map();
+    for (const s of readyItems) { const rs = String(s.reason || ""); if (/升级失败|升级未完成|升级后无法确认/.test(rs)) states.set(s.id, rs); }
     const selected = new Set(readyItems.map((s) => s.id));
     const persistManual = (ids) => { manual = ids.slice(); try { localStorage.setItem(ORDER_KEY, JSON.stringify(manual)); } catch (_) { /* 本地排序不可用不影响更新 */ } };
     const sortItems = (items) => {

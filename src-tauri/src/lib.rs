@@ -766,6 +766,23 @@ fn list_winget_sources() -> Value {
         if let Some(v) = winget_local_for(&w.program, &programs) { if w.local_version != v { w.local_version = v; changed = true; } }
     }
     if changed { let _ = store::save(&db); }
+    // 修复旧版本遗留：升级后程序名带版本号变化，导致此前只按程序名刷新时残留“本机登记仍为本地旧版本”的记录；按 winget list 的包 ID 对账一次。
+    if db.winget_sources.iter().any(|w| w.reason.contains("本机登记仍为本地")) {
+        if let Ok(rows) = stackcore::winget::list_installed() {
+            let map: std::collections::HashMap<String, String> = rows.into_iter().map(|r| (r.id.to_lowercase(), r.version)).collect();
+            let mut fixed = false;
+            for w in db.winget_sources.iter_mut() {
+                if !w.reason.contains("本机登记仍为本地") { continue; }
+                if let Some(ver) = map.get(&w.package_id.to_lowercase()) {
+                    if !ver.trim().is_empty() { w.local_version = ver.trim().to_string(); }
+                    w.reason = if updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", w.local_version, w.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", w.local_version, w.latest_version) };
+                    w.checked_at = util::now_unix(); fixed = true;
+                }
+            }
+            if fixed { changed = true; }
+        }
+    }
+    if changed { let _ = store::save(&db); }
     let caps = winget_stable_caps(&db.web_sources);
     let items: Vec<Value> = db.winget_sources.iter().map(|w| {
         let cap = winget_stable_cap(&caps, &w.program);
@@ -1289,67 +1306,126 @@ where F: FnOnce() -> Result<Value, String> + Send + 'static {
     val
 }
 
+fn winget_installed_from_list(package_id: &str) -> Option<String> {
+    let rows = stackcore::winget::list_installed().ok()?;
+    rows.into_iter().find(|r| r.id.eq_ignore_ascii_case(package_id)).map(|r| r.version).filter(|v| !v.trim().is_empty())
+}
+
+fn short_error(e: &str) -> String { e.chars().rev().take(360).collect::<String>().chars().rev().collect::<String>() }
+
 fn upgrade_winget_now(id: &str) -> Value {
     let db = store::load();
     let Some(src) = db.winget_sources.iter().find(|w| w.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Winget 更新源"}); };
-    let out = match stackcore::winget::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    let out = match stackcore::winget::upgrade(&src.package_id) {
+        Ok(o) => o,
+        Err(e) => {
+            let msg = format!("升级失败：{}", short_error(&e));
+            let mut db2 = store::load();
+            if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) { slot.checked_at = util::now_unix(); slot.reason = msg.clone(); }
+            let _ = store::save(&db2);
+            stackcore::diagnostics::warn("winget", &format!("{}（{}）升级失败：{}", src.program, src.package_id, e));
+            return json!({"ok": false, "error": e});
+        }
+    };
     inventory::invalidate_cache();
     let programs = inventory::list_programs().unwrap_or_default();
-    let local = winget_local_for(&src.program, &programs).unwrap_or_default();
+    // 升级后程序名可能带新版本号（如 DBeaver 26.1.0 → 26.3.1），按旧程序名匹配会失败；优先按包 ID 从 winget list 读取真实已安装版本。
+    let local = winget_installed_from_list(&src.package_id).or_else(|| winget_local_for(&src.program, &programs)).unwrap_or_else(|| src.local_version.clone());
     let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+    let still_outdated = !local.trim().is_empty() && !latest.trim().is_empty() && updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater;
     let mut db2 = store::load();
+    let mut reason = String::new();
     if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) {
-        if !local.is_empty() { slot.local_version = local.clone(); }
-        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        if !local.trim().is_empty() { slot.local_version = local.clone(); }
+        if !latest.trim().is_empty() { slot.latest_version = latest.clone(); }
         slot.status = "ok".into(); slot.checked_at = util::now_unix();
-        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Winget 升级 · 源上 {}", latest) }
-            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Winget 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        reason = if still_outdated { format!("升级未完成：本机 {}，源上 {}（Winget 执行后本机版本仍未达到目标；可能被正在运行的程序、安装器交互或包本身限制阻止）", local, latest) }
+            else if local.trim().is_empty() { format!("升级后无法确认本机版本 · 源上 {}", latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", local, latest) };
+        slot.reason = reason.clone();
     }
     let _ = store::save(&db2);
-    json!({"ok": true, "message": "Winget 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+    let tail = out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>();
+    if still_outdated || local.trim().is_empty() {
+        stackcore::diagnostics::warn("winget", &format!("{}（{}）：{}", src.program, src.package_id, reason));
+        return json!({"ok": false, "error": reason, "output": tail, "local_version": local, "latest_version": latest});
+    }
+    stackcore::diagnostics::info("winget", &format!("{}（{}）升级完成：本地 {}，源上 {}", src.program, src.package_id, local, latest));
+    json!({"ok": true, "message": format!("Winget 升级完成（本地 {}）", local), "output": tail})
 }
 
 fn upgrade_chocolatey_now(id: &str) -> Value {
     let db = store::load();
     let Some(src) = db.chocolatey_sources.iter().find(|c| c.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"}); };
-    let out = match stackcore::chocolatey::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    let out = match stackcore::chocolatey::upgrade(&src.package_id) {
+        Ok(o) => o,
+        Err(e) => {
+            let msg = format!("升级失败：{}", short_error(&e));
+            let mut db2 = store::load();
+            if let Some(slot) = db2.chocolatey_sources.iter_mut().find(|c| c.id == id) { slot.checked_at = util::now_unix(); slot.reason = msg; }
+            let _ = store::save(&db2);
+            stackcore::diagnostics::warn("chocolatey", &format!("{}（{}）升级失败：{}", src.program, src.package_id, e));
+            return json!({"ok": false, "error": e});
+        }
+    };
     inventory::invalidate_cache();
     let programs = inventory::list_programs().unwrap_or_default();
-    let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+    let from_cli = stackcore::chocolatey::list_installed().ok().and_then(|rows| rows.into_iter().find(|(k, _)| k.eq_ignore_ascii_case(&src.package_id)).map(|(_, v)| v));
+    let local = from_cli.or_else(|| choco_local_for(&src.program, &programs)).unwrap_or_else(|| src.local_version.clone());
     let latest = stackcore::chocolatey::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+    let still_outdated = !local.trim().is_empty() && !latest.trim().is_empty() && updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater;
     let mut db2 = store::load();
+    let mut reason = String::new();
     if let Some(slot) = db2.chocolatey_sources.iter_mut().find(|c| c.id == id) {
-        if !local.is_empty() { slot.local_version = local.clone(); }
-        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        if !local.trim().is_empty() { slot.local_version = local.clone(); }
+        if !latest.trim().is_empty() { slot.latest_version = latest.clone(); }
         slot.status = "ok".into(); slot.checked_at = util::now_unix();
-        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Chocolatey 升级 · 源上 {}", latest) }
-            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Chocolatey 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        reason = if still_outdated { format!("升级未完成：本机 {}，源上 {}（Chocolatey 执行后本机版本仍未达到目标）", local, latest) }
+            else if local.trim().is_empty() { format!("升级后无法确认本机版本 · 源上 {}", latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", local, latest) };
+        slot.reason = reason.clone();
     }
     let _ = store::save(&db2);
-    json!({"ok": true, "message": "Chocolatey 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+    let tail = out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>();
+    if still_outdated || local.trim().is_empty() { return json!({"ok": false, "error": reason, "output": tail, "local_version": local, "latest_version": latest}); }
+    json!({"ok": true, "message": format!("Chocolatey 升级完成（本地 {}）", local), "output": tail})
 }
 
 fn upgrade_scoop_now(id: &str) -> Value {
     let db = store::load();
     let Some(src) = db.scoop_sources.iter().find(|s| s.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Scoop 更新源"}); };
-    let out = match stackcore::scoop::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    let out = match stackcore::scoop::upgrade(&src.package_id) {
+        Ok(o) => o,
+        Err(e) => {
+            let msg = format!("升级失败：{}", short_error(&e));
+            let mut db2 = store::load();
+            if let Some(slot) = db2.scoop_sources.iter_mut().find(|s| s.id == id) { slot.checked_at = util::now_unix(); slot.reason = msg; }
+            let _ = store::save(&db2);
+            stackcore::diagnostics::warn("scoop", &format!("{}（{}）升级失败：{}", src.program, src.package_id, e));
+            return json!({"ok": false, "error": e});
+        }
+    };
     inventory::invalidate_cache();
     let programs = inventory::list_programs().unwrap_or_default();
-    let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+    let from_cli = stackcore::scoop::list_installed().ok().and_then(|rows| rows.into_iter().find(|(k, _)| k.eq_ignore_ascii_case(&src.package_id)).map(|(_, v)| v));
+    let local = from_cli.or_else(|| choco_local_for(&src.program, &programs)).unwrap_or_else(|| src.local_version.clone());
     let latest = stackcore::scoop::check(&src.package_id).map(|(v, _)| v).unwrap_or_else(|_| src.latest_version.clone());
+    let still_outdated = !local.trim().is_empty() && !latest.trim().is_empty() && updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater;
     let mut db2 = store::load();
+    let mut reason = String::new();
     if let Some(slot) = db2.scoop_sources.iter_mut().find(|s| s.id == id) {
-        if !local.is_empty() { slot.local_version = local.clone(); }
-        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        if !local.trim().is_empty() { slot.local_version = local.clone(); }
+        if !latest.trim().is_empty() { slot.latest_version = latest.clone(); }
         slot.status = "ok".into(); slot.checked_at = util::now_unix();
-        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Scoop 升级 · 源上 {}", latest) }
-            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Scoop 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+        reason = if still_outdated { format!("升级未完成：本机 {}，源上 {}（Scoop 执行后本机版本仍未达到目标）", local, latest) }
+            else if local.trim().is_empty() { format!("升级后无法确认本机版本 · 源上 {}", latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", local, latest) };
+        slot.reason = reason.clone();
     }
     let _ = store::save(&db2);
-    json!({"ok": true, "message": "Scoop 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+    let tail = out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>();
+    if still_outdated || local.trim().is_empty() { return json!({"ok": false, "error": reason, "output": tail, "local_version": local, "latest_version": latest}); }
+    json!({"ok": true, "message": format!("Scoop 升级完成（本地 {}）", local), "output": tail})
 }
 
 fn value_ok(v: &Value) -> Result<String, String> {
@@ -1410,8 +1486,8 @@ fn start_update_batch(items: Vec<Value>) -> Value {
             tasks::set_detail(&tid, &format!("正在更新 {}（{}/{}）", name, i + 1, n));
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_update_item(item))).unwrap_or_else(|_| Err("更新任务异常中止".into()));
             match res {
-                Ok(msg) => tasks::step_done(&tid, i, true, &msg),
-                Err(e) => tasks::step_done(&tid, i, false, &e),
+                Ok(msg) => { tasks::step_done(&tid, i, true, &msg); stackcore::diagnostics::info("tasks", &format!("{} 更新完成：{}", name, msg)); }
+                Err(e) => { tasks::step_done(&tid, i, false, &e); stackcore::diagnostics::warn("tasks", &format!("{} 更新失败：{}", name, e)); }
             }
         }
         inventory::invalidate_cache();

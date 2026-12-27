@@ -79,8 +79,10 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
         Ok(text) => Ok(text),
         Err(e) => {
             let l = e.to_lowercase();
-            if l.contains("no applicable update found") || l.contains("找不到适用的更新") || l.contains("没有可用") || l.contains("no installed package found") || l.contains("找不到已安装") {
-                Ok(e)
+            if l.contains("no applicable update found") || l.contains("找不到适用的更新") || l.contains("没有可用") {
+                Err(format!("Winget 没有可用的升级：可能是已是最新、安装架构不匹配，或该包不支持自动升级。原始信息：{}", e.chars().take(320).collect::<String>()))
+            } else if l.contains("no installed package found") || l.contains("找不到已安装") {
+                Err(format!("Winget 找不到对应的已安装包，可能安装来源与包 ID 不匹配。原始信息：{}", e.chars().take(320).collect::<String>()))
             } else { Err(e) }
         }
     }
