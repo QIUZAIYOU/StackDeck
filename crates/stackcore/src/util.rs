@@ -8,6 +8,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// 建一个「不弹黑框」的命令
 pub fn quiet_command<S: AsRef<std::ffi::OsStr>>(program: S) -> std::process::Command {
+    // no-flash-ok: quiet_command 内部，紧接着统一设置 CREATE_NO_WINDOW
     let mut c = std::process::Command::new(program);
     #[cfg(windows)]
     {

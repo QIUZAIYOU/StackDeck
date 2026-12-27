@@ -288,7 +288,7 @@ pub fn capture_install(installer: &str) -> Result<Value, String> {
     let before = crate::snapshot::capture(7);
     let mut cmd = if ext == "msi" {
         let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c
-    } else { std::process::Command::new(&path) };
+    } else { util::quiet_command(&path) };
     let status = cmd.stdin(Stdio::null()).status().map_err(|e| format!("无法启动安装程序：{e}"))?;
     crate::inventory::invalidate_cache();
     let after = crate::snapshot::capture(7);
@@ -559,7 +559,7 @@ pub fn capture_install_events<F: Fn(&str, u32, &str) + Send>(installer: &str, ca
     std::fs::write(pending_dir.join("pending-before.json"), serde_json::to_string(&before).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::write(pending_dir.join("pending-meta.json"), serde_json::json!({"installer":path.to_string_lossy(),"started":started}).to_string()).map_err(|e| e.to_string())?;
     progress("running_installer", 20, "安装前快照完成，正在运行安装程序并等待退出");
-    let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c } else { std::process::Command::new(&path) };
+    let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path); c } else { util::quiet_command(&path) };
     let mut child = match cmd.stdin(Stdio::null()).spawn() { Ok(c) => c, Err(e) => { let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err(format!("无法启动安装程序：{e}")); } };
     let status = loop {
         if cancel.load(Ordering::SeqCst) { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(pending_dir.join("pending-before.json")); let _ = std::fs::remove_file(pending_dir.join("pending-meta.json")); return Err("录制已取消；安装程序已终止，未写入追踪记录。".into()); }
@@ -831,4 +831,3 @@ mod tests {
         assert_eq!(token_blob_from_file(&raw), raw);
     }
 }
-

@@ -45,7 +45,7 @@ pub fn available() -> bool {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(Instant, bool)>>> = std::sync::OnceLock::new();
     let lock = CACHE.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(g) = lock.lock() { if let Some((at, v)) = *g { if at.elapsed() < Duration::from_secs(30) { return v; } } }
-    let v = std::process::Command::new("choco").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    let v = crate::util::quiet_command("choco").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
     if let Ok(mut g) = lock.lock() { *g = Some((Instant::now(), v)); }
     v
 }

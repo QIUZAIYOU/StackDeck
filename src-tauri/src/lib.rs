@@ -1713,6 +1713,7 @@ fn open_diagnostics_dir() -> Value {
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(windows)]
     {
+        // no-flash-ok: explorer 是 GUI 子系统，不创建控制台窗口
         match std::process::Command::new("explorer").arg(&dir).spawn() {
             Ok(_) => json!({"ok": true}),
             Err(e) => json!({"ok": false, "error": format!("无法打开日志目录：{e}")}),

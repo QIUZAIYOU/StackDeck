@@ -136,6 +136,7 @@ fn run_engine(target: &str) -> Result<(), String> {
 fn launch_app(target: String) -> Result<(), String> {
     let exe = PathBuf::from(target.trim_matches('"')).join("StackDeck.exe");
     if !exe.is_file() { return Err("没有找到已安装的 StackDeck.exe。".into()); }
+    // no-flash-ok: StackDeck.exe 是 GUI 子系统，不创建控制台窗口
     Command::new(&exe).spawn().map(|_| ()).map_err(|e| format!("无法启动 StackDeck：{e}"))
 }
 

@@ -18,6 +18,8 @@ if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) { throw "Write rele
 
 node --check ui/runtime.js
 if ($LASTEXITCODE -ne 0) { throw 'runtime.js syntax failed' }
+node scripts/check-no-flash.mjs
+if ($LASTEXITCODE -ne 0) { throw 'bare Command::new without CREATE_NO_WINDOW found' }
 node scripts/inline-installer.cjs
 node --check installer-ui/ui/app.js
 if ($LASTEXITCODE -ne 0) { throw 'installer script syntax failed' }
