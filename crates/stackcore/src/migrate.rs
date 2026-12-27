@@ -29,6 +29,9 @@ pub struct Assessment {
     /// 目标目录已存在且不为空（迁移前需要用户确认覆盖）
     #[serde(default)]
     pub target_non_empty: bool,
+    /// 发现的应用用户数据目录：原地保留，文本配置旧路径引用随迁移改写
+    #[serde(default)]
+    pub user_data: Vec<UserDataLocation>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -43,6 +46,19 @@ pub struct Reference {
     pub path: String,
     #[serde(default)]
     pub name: String,
+}
+
+/// 应用用户数据目录（AppData Roaming / Local 下按程序名或发布者匹配到的目录）
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct UserDataLocation {
+    pub path: String,
+    /// roaming | local
+    pub kind: String,
+    pub files: u64,
+    pub bytes: u64,
+    /// 引用旧安装路径的文件数量（含未改写的二进制文件）
+    #[serde(default)]
+    pub path_refs: u32,
 }
 
 /// 迁移执行期间的阶段进度（由调用方转成界面状态）
@@ -70,6 +86,10 @@ pub struct MigrateResult {
     pub rolled_back: bool,
     #[serde(default)]
     pub junction_created: bool,
+    #[serde(default)]
+    pub user_data_rewritten: u32,
+    #[serde(default)]
+    pub user_data_binary_refs: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -214,6 +234,209 @@ pub fn replace_path_ci(value: &str, source: &str, target: &str) -> Option<String
     }
     out.push_str(&value[last..]);
     if out == value { None } else { Some(out) }
+}
+
+fn alpha_num_lower(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+fn name_tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).map(|x| x.to_lowercase()).collect()
+}
+
+fn path_variants(p: &str) -> Vec<String> {
+    let norm = util::norm_path(p);
+    let slash = norm.replace('\\', "/");
+    let escaped = norm.replace('\\', "\\\\");
+    let mut v = vec![norm];
+    for x in [slash, escaped] { if !v.contains(&x) { v.push(x); } }
+    v
+}
+
+fn slice_contains_ci(hay: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || hay.len() < needle.len() { return false; }
+    hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+fn file_contains_path(path: &Path, source: &str) -> bool {
+    let Ok(md) = std::fs::symlink_metadata(path) else { return false; };
+    if md.len() > 32 * 1024 * 1024 { return false; }
+    let Ok(data) = std::fs::read(path) else { return false; };
+    let variants = path_variants(source);
+    if variants.iter().any(|v| slice_contains_ci(&data, v.as_bytes())) { return true; }
+    // UTF-16LE 存储的路径（部分 Windows 配置/日志）
+    if let Some(n) = variants.first() {
+        let wide: Vec<u8> = n.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        if slice_contains_ci(&data, &wide) { return true; }
+    }
+    false
+}
+
+fn scan_user_data(dir: &Path, source: &str) -> (u64, u64, u32) {
+    let mut files = 0u64; let mut bytes = 0u64; let mut ref_files = 0u32;
+    let mut stack = vec![dir.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&cur) else { continue; };
+        for e in rd.flatten() {
+            if visited > 60_000 { return (files, bytes, ref_files); }
+            let p = e.path();
+            let Ok(md) = std::fs::symlink_metadata(&p) else { continue; };
+            if is_reparse_point(&md) { continue; }
+            if md.is_dir() { stack.push(p); continue; }
+            if !md.is_file() { continue; }
+            visited += 1; files += 1; bytes += md.len();
+            if file_contains_path(&p, source) { ref_files += 1; }
+        }
+    }
+    (files, bytes, ref_files)
+}
+
+fn discover_user_data_in(bases: &[(String, PathBuf)], program_name: &str, publisher: &str, source: &str) -> Vec<UserDataLocation> {
+    let mut needles: Vec<String> = Vec::new();
+    let mut add = |raw: &str| {
+        let t = alpha_num_lower(raw);
+        if t.chars().count() < 3 { return; }
+        if matches!(t.as_str(), "microsoft" | "google" | "apple" | "amazon" | "meta" | "adobe" | "inc" | "ltd" | "corp" | "llc" | "the" | "software" | "technologies" | "technology" | "studio" | "team" | "desktop" | "apps" | "tools" | "common" | "data") { return; }
+        if !needles.contains(&t) { needles.push(t); }
+    };
+    add(program_name);
+    add(publisher);
+    if needles.is_empty() { return Vec::new(); }
+    let source_l = util::norm_path(source).to_lowercase();
+    let mut out: Vec<UserDataLocation> = Vec::new();
+    for (kind, base) in bases {
+        let Ok(rd) = std::fs::read_dir(base) else { continue; };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(md) = std::fs::symlink_metadata(&p) else { continue; };
+            if !md.is_dir() || is_reparse_point(&md) { continue; }
+            let name = e.file_name().to_string_lossy().to_string();
+            let tokens = name_tokens(&name);
+            let matched = tokens.iter().any(|t| needles.iter().any(|n| t == n));
+            if !matched { continue; }
+            let pl = util::norm_path(&p.to_string_lossy()).to_lowercase();
+            if pl == source_l || util::path_starts_with(&pl, &source_l) { continue; }
+            let (files, bytes, path_refs) = scan_user_data(&p, source);
+            out.push(UserDataLocation { path: util::norm_path(&p.to_string_lossy()), kind: kind.clone(), files, bytes, path_refs });
+        }
+    }
+    out.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    out.dedup_by(|a, b| a.path.eq_ignore_ascii_case(&b.path));
+    out
+}
+
+/// 发现应用的用户数据目录：%APPDATA% 与 %LOCALAPPDATA% 下目录名按分隔符切词后包含程序名或发布者
+pub fn discover_user_data(program_name: &str, publisher: &str, source: &str) -> Vec<UserDataLocation> {
+    let mut bases: Vec<(String, PathBuf)> = Vec::new();
+    if let Ok(v) = std::env::var("APPDATA") { bases.push(("roaming".into(), PathBuf::from(v))); }
+    if let Ok(v) = std::env::var("LOCALAPPDATA") { bases.push(("local".into(), PathBuf::from(v))); }
+    discover_user_data_in(&bases, program_name, publisher, source)
+}
+
+fn replace_path_bytes_ci(data: &[u8], source: &str, target: &str) -> Option<Vec<u8>> {
+    let nb = source.as_bytes();
+    let tb = target.as_bytes();
+    if nb.is_empty() || data.len() < nb.len() { return None; }
+    let mut out = Vec::with_capacity(data.len() + 16);
+    let mut i = 0usize; let mut last = 0usize; let mut hit = false;
+    while i + nb.len() <= data.len() {
+        if data[i..i + nb.len()].eq_ignore_ascii_case(nb)
+            && is_boundary_before(if i == 0 { None } else { Some(data[i - 1]) })
+            && is_boundary_after(data.get(i + nb.len()).copied())
+        {
+            out.extend_from_slice(&data[last..i]);
+            out.extend_from_slice(tb);
+            i += nb.len(); last = i; hit = true;
+        } else {
+            i += 1;
+        }
+    }
+    if !hit { return None; }
+    out.extend_from_slice(&data[last..]);
+    Some(out)
+}
+
+#[cfg(windows)]
+fn restore_metadata_values(to: &Path, md: &std::fs::Metadata) -> std::result::Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, SetFileAttributesW, SetFileTime};
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let wto = wide(to);
+    let attrs = md.file_attributes();
+    let handle = unsafe { CreateFileW(wto.as_ptr(), 0x100, 0x7, std::ptr::null(), 3, 0x02000000, std::ptr::null_mut()) };
+    if handle == INVALID_HANDLE_VALUE { return Err(format!("打开目标路径以恢复时间失败（{}）：{}", to.display(), std::io::Error::last_os_error())); }
+    let ft = |t: u64| FILETIME { dwLowDateTime: (t & 0xFFFF_FFFF) as u32, dwHighDateTime: (t >> 32) as u32 };
+    let creation = ft(md.creation_time());
+    let access = ft(md.last_access_time());
+    let write = ft(md.last_write_time());
+    let ok_time = unsafe { SetFileTime(handle, &creation, &access, &write) };
+    unsafe { CloseHandle(handle); }
+    if ok_time == 0 { return Err(format!("恢复目标时间戳失败（{}）：{}", to.display(), std::io::Error::last_os_error())); }
+    if unsafe { SetFileAttributesW(wto.as_ptr(), attrs) } == 0 { return Err(format!("恢复目标属性失败（{}）：{}", to.display(), std::io::Error::last_os_error())); }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn restore_metadata_values(to: &Path, md: &std::fs::Metadata) -> std::result::Result<(), String> {
+    std::fs::set_permissions(to, md.permissions()).map_err(|e| format!("恢复目标权限失败：{e}"))
+}
+
+fn write_file_preserving(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    let md = std::fs::symlink_metadata(path).map_err(|e| format!("读取原文件信息失败：{e}"))?;
+    let tmp = unique_sibling(path, "sdwr");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("写临时文件失败：{e}"))?;
+    if md.permissions().readonly() {
+        let mut perm = md.permissions(); perm.set_readonly(false);
+        let _ = std::fs::set_permissions(path, perm);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("替换原文件失败：{e}"));
+    }
+    restore_metadata_values(path, &md)
+}
+
+fn rewrite_user_data_dir(dir: &Path, source: &str, target: &str, originals: &mut Vec<(PathBuf, Vec<u8>)>) -> std::result::Result<(u32, u32), String> {
+    let sv = path_variants(source);
+    let tv = path_variants(target);
+    let mut changed = 0u32; let mut binary = 0u32;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&cur) else { continue; };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(md) = std::fs::symlink_metadata(&p) else { continue; };
+            if is_reparse_point(&md) { continue; }
+            if md.is_dir() { stack.push(p); continue; }
+            if !md.is_file() || md.len() > 32 * 1024 * 1024 { continue; }
+            let Ok(data) = std::fs::read(&p) else { continue; };
+            let any_ref = sv.iter().any(|v| slice_contains_ci(&data, v.as_bytes()));
+            if !any_ref { continue; }
+            if data.contains(&0) { binary += 1; continue; }
+            let mut next = data.clone();
+            for (a, b) in sv.iter().zip(tv.iter()) {
+                if let Some(nb) = replace_path_bytes_ci(&next, a, b) { next = nb; }
+            }
+            if next == data { continue; }
+            write_file_preserving(&p, &next).map_err(|e| format!("改写用户数据文件失败（{}）：{e}", p.display()))?;
+            originals.push((p.clone(), data));
+            changed += 1;
+        }
+    }
+    Ok((changed, binary))
+}
+
+fn restore_original_file(path: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    if let Ok(md) = std::fs::symlink_metadata(path) {
+        if md.permissions().readonly() {
+            let mut p = md.permissions(); p.set_readonly(false);
+            let _ = std::fs::set_permissions(path, p);
+        }
+    }
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
 fn reg_ref(kind: &str, root: &str, path: &str, name: &str, value: &str) -> Reference {
@@ -860,7 +1083,7 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
             if source.is_empty() || !Path::new(&source).is_dir() { blockers.push("没有可用的安装目录".into()); }
             return Ok(Assessment {
                 program: p.name.clone(), source, target: shown, size: 0, feasibility: Feasibility::Blocked,
-                reasons: Vec::new(), blockers, references: Vec::new(), needs_restart: false, needs_admin: false, target_non_empty: false,
+                reasons: Vec::new(), blockers, references: Vec::new(), needs_restart: false, needs_admin: false, target_non_empty: false, user_data: Vec::new(),
             });
         }
     };
@@ -931,6 +1154,12 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
     }
     let size = dir_total_size(src_path);
     let references = if src_path.is_dir() { collect_references(p, &source) } else { Vec::new() };
+    let user_data = if src_path.is_dir() { discover_user_data(&p.name, &p.publisher, &source) } else { Vec::new() };
+    if !user_data.is_empty() {
+        let total_files: u64 = user_data.iter().map(|u| u.files).sum();
+        let total_refs: u32 = user_data.iter().map(|u| u.path_refs).sum();
+        reasons.push(format!("发现 {} 个用户数据目录（{} 个文件）{}：原地保留并核对；文本配置里的旧安装路径会带备份改写，二进制数据库保留原样（旧路径由目录联结继续可用）", user_data.len(), total_files, if total_refs > 0 { format!("，其中 {} 个文件引用旧安装路径", total_refs) } else { String::new() }));
+    }
     if references.iter().any(|r| r.root.eq_ignore_ascii_case("HKLM")) || references.iter().any(|r| r.kind == "service") {
         needs_admin = true;
     }
@@ -958,6 +1187,7 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
         needs_restart,
         needs_admin,
         target_non_empty,
+        user_data,
     })
 }
 
@@ -1060,6 +1290,29 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
         progress(MigrateProgress::new(step_pct, "改写引用", step_detail));
     }
 
+    // 深度迁移：原地保留用户数据，只改写文本配置中指向旧安装路径的引用；失败时恢复原文
+    let mut user_data_originals: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut user_data_rewritten: u32 = 0;
+    let mut user_data_binary: u32 = 0;
+    if failure.is_none() && !a.user_data.is_empty() {
+        progress(MigrateProgress::new(86, "保留用户数据", format!("核对 {} 个用户数据目录", a.user_data.len())));
+        for (i, u) in a.user_data.iter().enumerate() {
+            let dir = Path::new(&u.path);
+            if !dir.is_dir() { res.log.push(format!("用户数据目录不存在，跳过：{}", u.path)); continue; }
+            match rewrite_user_data_dir(dir, &a.source, &a.target, &mut user_data_originals) {
+                Ok((changed, binary)) => {
+                    user_data_rewritten += changed;
+                    user_data_binary += binary;
+                    res.log.push(format!("用户数据目录已保留并核对：{}（{} 个文件，改写 {} 个文本文件中的旧路径{}）", u.path, u.files, changed, if binary > 0 { format!("，{} 个二进制文件保留原样（旧路径由目录联结继续可用）", binary) } else { String::new() }));
+                }
+                Err(e) => { failure = Some(e); break; }
+            }
+            progress(MigrateProgress::new(87, "保留用户数据", format!("{}/{} · {}", i + 1, a.user_data.len(), u.path)));
+        }
+    }
+    res.user_data_rewritten = user_data_rewritten;
+    res.user_data_binary_refs = user_data_binary;
+
     let mut junction_created = false;
     if failure.is_none() && opts.keep_junction {
         progress(MigrateProgress::new(88, "创建联结", format!("把旧路径留给新目录：{}", a.source)));
@@ -1077,7 +1330,11 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
 
     if let Some(msg) = failure {
         progress(MigrateProgress::new(92, "回滚", "迁移未完成，正在恢复文件与引用"));
-        let errs = rollback_all(&state, &written, junction_created);
+        let mut errs: Vec<String> = Vec::new();
+        for (path, original) in user_data_originals.iter().rev() {
+            if let Err(e) = restore_original_file(path, original) { errs.push(format!("恢复用户数据文件失败（{}）：{e}", path.display())); }
+        }
+        errs.extend(rollback_all(&state, &written, junction_created));
         if errs.is_empty() {
             res.rolled_back = true;
             res.log.push("已自动回滚：文件与引用已恢复原位".into());
@@ -1105,6 +1362,9 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
         }
     }
 
+    if !a.user_data.is_empty() {
+        res.log.push(format!("用户数据核对完成：{} 个目录原地保留，改写 {} 个文本文件中的旧安装路径，{} 个二进制文件保留原样", a.user_data.len(), user_data_rewritten, user_data_binary));
+    }
     progress(MigrateProgress::new(97, "核对结果", "文件内容、时间属性与引用均已核对通过"));
     res.ok = true;
     res.log.push(format!("迁移完成：{} → {}", a.source, a.target));
@@ -1131,7 +1391,7 @@ mod tests {
     fn sample_assessment(src: &Path, dst: &Path, refs: Vec<Reference>) -> Assessment {
         Assessment {
             program: "Fixture".into(), source: util::norm_path(&src.to_string_lossy()), target: util::norm_path(&dst.to_string_lossy()),
-            size: 0, feasibility: Feasibility::Ok, reasons: Vec::new(), blockers: Vec::new(), references: refs, needs_restart: false, needs_admin: false, target_non_empty: false,
+            size: 0, feasibility: Feasibility::Ok, reasons: Vec::new(), blockers: Vec::new(), references: refs, needs_restart: false, needs_admin: false, target_non_empty: false, user_data: Vec::new(),
         }
     }
 
@@ -1357,6 +1617,84 @@ mod tests {
         // 清理只读属性后删除测试目录
         let mut p = sm.permissions(); p.set_readonly(false); let _ = std::fs::set_permissions(&f, p);
         let mut p2 = dm.permissions(); p2.set_readonly(false); let _ = std::fs::set_permissions(dst.join("app.exe"), p2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn user_data_discovery_rewrites_text_refs_and_restores_original_bytes() {
+        let base = temp_root("userdata");
+        let src = base.join("src").join("Fixture");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("app.exe"), b"app").unwrap();
+        let roaming = base.join("roaming");
+        std::fs::create_dir_all(roaming.join("com.fixture.desktop").join("nested")).unwrap();
+        std::fs::create_dir_all(roaming.join("fixture-binary")).unwrap();
+        std::fs::create_dir_all(roaming.join("unrelated")).unwrap();
+        std::fs::create_dir_all(roaming.join("GitHubDesktop")).unwrap();
+        let old_src = util::norm_path(&src.to_string_lossy());
+        let new_dst = base.join("dst").join("Fixture");
+        let cfg_path = roaming.join("com.fixture.desktop").join("config.json");
+        let cfg = format!("{{\"recent\": \"{}\\samples\", \"escaped\": \"{}\"}}", old_src, old_src.replace('\\', "\\\\"));
+        std::fs::write(&cfg_path, cfg.as_bytes()).unwrap();
+        let binary_path = roaming.join("fixture-binary").join("state.db");
+        let mut bin = vec![0u8, 1, 2, 3];
+        bin.extend_from_slice(old_src.as_bytes());
+        bin.push(0);
+        std::fs::write(&binary_path, &bin).unwrap();
+        let bases = vec![("roaming".to_string(), roaming.clone())];
+        let found = discover_user_data_in(&bases, "Fixture", "Fixture Inc", &old_src);
+        let paths: Vec<String> = found.iter().map(|u| u.path.to_lowercase()).collect();
+        assert!(paths.iter().any(|p| p.ends_with("com.fixture.desktop")), "must find reverse-domain user data dir: {:?}", paths);
+        assert!(paths.iter().any(|p| p.ends_with("fixture-binary")), "must find token-matched user data dir: {:?}", paths);
+        assert!(!paths.iter().any(|p| p.ends_with("unrelated")), "unrelated dir must not be included");
+        assert!(!paths.iter().any(|p| p.ends_with("githubdesktop")), "partial token match must not include unrelated apps");
+        let cfg_loc = found.iter().find(|u| u.path.to_lowercase().ends_with("com.fixture.desktop")).unwrap();
+        assert_eq!(cfg_loc.path_refs, 1, "config with old path must be counted");
+        let mut originals: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        let (changed, binary) = rewrite_user_data_dir(Path::new(&cfg_loc.path), &old_src, &util::norm_path(&new_dst.to_string_lossy()), &mut originals).unwrap();
+        assert_eq!(changed, 1);
+        assert_eq!(binary, 0);
+        let new_text = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(!new_text.to_lowercase().contains(&old_src.to_lowercase()), "old path must be rewritten");
+        assert!(new_text.contains(&util::norm_path(&new_dst.to_string_lossy())), "new path must appear: {new_text}");
+        assert_eq!(originals.len(), 1);
+        restore_original_file(&originals[0].0, &originals[0].1).unwrap();
+        assert_eq!(std::fs::read_to_string(&cfg_path).unwrap(), cfg, "original config bytes must be restored");
+        let bin_dir = found.iter().find(|u| u.path.to_lowercase().ends_with("fixture-binary")).unwrap();
+        let mut originals2: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        let (c2, b2) = rewrite_user_data_dir(Path::new(&bin_dir.path), &old_src, &util::norm_path(&new_dst.to_string_lossy()), &mut originals2).unwrap();
+        assert_eq!(c2, 0);
+        assert_eq!(b2, 1, "binary file with old path must be counted as skipped");
+        assert_eq!(std::fs::read(&binary_path).unwrap(), bin, "binary user data must stay untouched");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn execute_rewrites_user_data_text_reference_to_new_target() {
+        let base = temp_root("userdata-exec");
+        let src = base.join("src").join("Fixture");
+        let dst = base.join("dst").join("Fixture");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::write(src.join("app.exe"), b"app").unwrap();
+        let roaming = base.join("roaming");
+        let ud = roaming.join("fixture-app");
+        std::fs::create_dir_all(&ud).unwrap();
+        let old_src = util::norm_path(&src.to_string_lossy());
+        let cfg = ud.join("settings.json");
+        std::fs::write(&cfg, format!("{{\"last_folder\": \"{}\\samples\"}}", old_src).as_bytes()).unwrap();
+        let bases = vec![("roaming".to_string(), roaming.clone())];
+        let found = discover_user_data_in(&bases, "Fixture", "Fixture", &old_src);
+        assert_eq!(found.len(), 1, "user data dir must be discovered: {:?}", found);
+        let mut a = sample_assessment(&src, &dst, Vec::new());
+        a.user_data = found;
+        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false, overwrite: false }, &mut |_| {});
+        assert!(r.ok, "migration should succeed: {:?}", r.error);
+        assert_eq!(r.user_data_rewritten, 1);
+        let new_text = std::fs::read_to_string(&cfg).unwrap();
+        assert!(new_text.contains(&util::norm_path(&dst.to_string_lossy())), "user data config must point at new target: {new_text}");
+        assert!(!new_text.to_lowercase().contains(&old_src.to_lowercase()), "old path must be gone: {new_text}");
+        assert!(dst.join("app.exe").is_file());
         let _ = std::fs::remove_dir_all(&base);
     }
 

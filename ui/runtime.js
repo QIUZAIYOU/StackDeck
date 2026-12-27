@@ -81,13 +81,13 @@
     if (page === "activity") {
       const tl = $(".timeline"); if (tl) tl.innerHTML = skeletonListHtml("正在读取活动记录…", 6);
       const side = $(".split-2 > .stack-sm"); if (side) side.remove();
-      $$(".heading-actions, .toolbar").forEach((e) => { e.remove(); });
+      $$(".heading-actions").forEach((e) => e.remove());
     }
     if (page === "history") {
       const list = $(".split-2 > .panel .panel-body"); if (list) list.innerHTML = skeletonListHtml("正在读取历史记录…", 5);
       const side = $(".split-2 > .stack-sm"); if (side) side.remove();
       const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = "";
-      $$(".heading-actions, .toolbar").forEach((e) => { e.remove(); });
+      $$(".heading-actions").forEach((e) => e.remove());
     }
   }
 
@@ -148,6 +148,12 @@
         e.stopPropagation();
         await controls[act]();
       });
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "k") {
+        const inp = $(".toolbar .search input");
+        if (inp && inp.offsetParent !== null) { e.preventDefault(); inp.focus(); inp.select(); }
+      }
     });
     // 双击顶栏空白处 = 最大化/还原
     const bar = $(".topbar");
@@ -283,6 +289,7 @@
   let webSourcesRefresh = null;
   let sdGithubUpdateCount = 0, sdWebUpdateCount = 0, sdWingetUpdateCount = 0, sdChocolateyUpdateCount = 0, sdScoopUpdateCount = 0;
   let sdPendingUpdateCount = null;
+  let sourceQuery = "";
   let navRefreshSeq = 0;
   const isPendingWebSource = (w) => !!(w && w.status === "ok" && w.update_available && w.download_url);
   function syncUpdateCounts() {
@@ -700,7 +707,13 @@
       chips.innerHTML = defs.map(([k, label, count]) => `<button class="chip${k === filter ? " is-on" : ""}" data-source-filter="${k}" type="button">${label}<span class="count">${count}</span></button>`).join("");
       chips.onclick = (e) => { const b = e.target.closest("[data-source-filter]"); if (!b) return; filter = b.dataset.sourceFilter; $$("[data-source-filter]", chips).forEach((x) => x.classList.toggle("is-on", x === b)); paint(); };
     }
-    const search = $(".toolbar .search input"); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
+    const search = $(".toolbar .search input");
+    if (search) search.oninput = () => {
+      query = search.value.trim().toLowerCase();
+      sourceQuery = query;
+      paint();
+      ["#web-sources-panel", "#winget-sources-panel", "#chocolatey-sources-panel", "#scoop-sources-panel"].forEach((sel) => { const panel = $(sel); if (panel && panel.__sdLoaded && typeof panel.__sdPaint === "function") { Promise.resolve(panel.__sdPaint()).catch(() => {}); } });
+    };
     const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
     paint();
     const guess = $("#guess-sources");
@@ -742,11 +755,11 @@
     const paint = async () => {
       let r; try { r = await invoke("list_winget_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Winget 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const items = r.items || []; lastItems = items;
-      sdWingetSourceCount = items.length; sdWingetUpdateCount = items.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
+      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      sdWingetSourceCount = all.length; sdWingetUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#winget-hint", panel); if (hint && r.winget_available === false) hint.innerHTML = '<strong style="color:var(--danger)">未检测到 winget 命令</strong>：请先在 Microsoft Store 安装「应用安装程序（App Installer）」，或把 winget 加入 PATH。';
       list.innerHTML = '<div class="callout" style="margin:0 0 10px;display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><strong>允许 Winget 灰度/预发布版本</strong><div class="small muted">关闭（默认）：Winget 标注的最新版高于更新日志里的稳定版时，以稳定版为准，不提示也不允许升级。打开：这个页面里此类条目会显示「灰度可用」，并可以在「可更新」页一起升级；选择权交给你。</div></div><button class="switch" type="button" role="switch" id="winget-allow-pre" aria-checked="' + (r.allow_prerelease ? "true" : "false") + '" aria-label="允许 Winget 灰度/预发布版本"></button></div>' + list.innerHTML;
-      if (!items.length) { list.innerHTML = '<p class="small muted">还没有 Winget 更新源。填写 Winget 包 ID（例如 <span class="mono">Git.Git</span>），核对时会调用本机 winget 查询最新版并与已安装程序版本比较。</p>'; return; }
+      if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的 Winget 更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有 Winget 更新源。填写 Winget 包 ID（例如 <span class="mono">Git.Git</span>），核对时会调用本机 winget 查询最新版并与已安装程序版本比较。</p>'; return; }
       list.innerHTML = items.map((w) => {
         const checking = checkingIds.has(w.id);
         const chip = checking ? "核对中…" : w.clamped_by_stable ? "稳定版为准" : (w.over_stable && w.update_available ? "灰度可用" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对"));
@@ -796,10 +809,10 @@
     const paint = async () => {
       let r; try { r = await invoke("list_chocolatey_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Chocolatey 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const items = r.items || []; lastItems = items;
-      sdChocolateySourceCount = items.length; sdChocolateyUpdateCount = items.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
+      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      sdChocolateySourceCount = all.length; sdChocolateyUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#chocolatey-hint", panel); if (hint && r.choco_available === false) { hint.innerHTML = '<strong style="color:var(--danger)">未检测到 choco 命令</strong>：版本查询仍可通过 Chocolatey 社区源完成；执行「用 Chocolatey 升级」前需要先安装 Chocolatey。<button class="link-btn" id="choco-install-link" type="button">打开 Chocolatey 安装说明</button>'; const il = $("#choco-install-link", panel); if (il) il.onclick = () => invoke("open_external_url", { url: "https://chocolatey.org/install" }); }
-      if (!items.length) { list.innerHTML = '<p class="small muted">还没有 Chocolatey 更新源。填写 Chocolatey 包 ID（例如 <span class="mono">git</span>、<span class="mono">7zip</span>），核对时会调用 Chocolatey 社区源查询最新稳定版并与已安装程序版本比较。</p>'; return; }
+      if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的 Chocolatey 更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有 Chocolatey 更新源。填写 Chocolatey 包 ID（例如 <span class="mono">git</span>、<span class="mono">7zip</span>），核对时会调用 Chocolatey 社区源查询最新稳定版并与已安装程序版本比较。</p>'; return; }
       list.innerHTML = items.map((w) => {
         const checking = checkingIds.has(w.id);
         const chip = checking ? "核对中…" : w.clamped_by_stable ? "稳定版为准" : (w.over_stable && w.update_available ? "灰度可用" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对"));
@@ -847,10 +860,10 @@
     const paint = async () => {
       let r; try { r = await invoke("list_scoop_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Scoop 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const items = r.items || []; lastItems = items;
-      sdScoopSourceCount = items.length; sdScoopUpdateCount = items.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
+      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      sdScoopSourceCount = all.length; sdScoopUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#scoop-hint", panel); if (hint && r.scoop_available === false) { hint.innerHTML = '<strong style="color:var(--danger)">未检测到 scoop 命令</strong>：版本查询仍可通过 Scoop 官方 manifest 完成；执行「用 Scoop 升级」前需要先安装 Scoop。<button class="link-btn" id="scoop-install-link" type="button">打开 Scoop 安装说明</button>'; const il = $("#scoop-install-link", panel); if (il) il.onclick = () => invoke("open_external_url", { url: "https://scoop.sh" }); }
-      if (!items.length) { list.innerHTML = '<p class="small muted">还没有 Scoop 更新源。填写 Scoop 应用名（例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">vscode</span>），核对时会读取 Scoop 官方 manifest 的最新版并与已安装程序版本比较。</p>'; return; }
+      if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的 Scoop 更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有 Scoop 更新源。填写 Scoop 应用名（例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">vscode</span>），核对时会读取 Scoop 官方 manifest 的最新版并与已安装程序版本比较。</p>'; return; }
       list.innerHTML = items.map((w) => {
         const checking = checkingIds.has(w.id);
         const chip = checking ? "核对中…" : w.clamped_by_stable ? "稳定版为准" : (w.over_stable && w.update_available ? "灰度可用" : w.status === "ok" ? (w.update_available ? "有更新" : (w.local_version ? "已是最新" : "已获取版本")) : (w.status === "error" ? "核对失败" : "未核对"));
@@ -959,10 +972,11 @@
       webSourcesRefresh = paint;
       let r; try { r = await invoke("list_web_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const items = r.items || [];
-      lastItems = items;
-      sdWebSourceCount = items.length; sdWebUpdateCount = items.filter(isPendingWebSource).length; syncSourceCounts(); syncUpdateCounts();
-      if (!items.length) { list.innerHTML = '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
+      const all = r.items || [];
+      const items = all.filter((s) => !sourceQuery || (String(s.name || "") + " " + String(s.program || "") + " " + String(s.url || "") + " " + String(s.bound_program_id || "")).toLowerCase().includes(sourceQuery));
+      lastItems = all;
+      sdWebSourceCount = all.length; sdWebUpdateCount = all.filter(isPendingWebSource).length; syncSourceCounts(); syncUpdateCounts();
+      if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的网页更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }
       list.innerHTML = items.map((s) => '<div class="gh-card" style="margin-top:8px"><div class="gh-top"><span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div style="flex:1;min-width:0"><div class="gh-repo">' + esc(s.name || s.program || "网页更新源") + (s.fixed_link ? '<span class="tag tag-warn" style="margin-left:6px">固定版本直链</span>' : '') + '</div><div class="gh-sub mono" style="overflow-wrap:anywhere">' + esc(s.url) + '</div>' + (s.bound_program_id ? '<div class="small" style="margin-top:3px;color:var(--signal-ink)">已绑定本机程序：' + esc(s.program) + ' ' + esc(s.local_version || "") + '</div>' : '') + '</div><span class="status-chip">' + esc(checkingIds.has(s.id) ? "核对中…" : s.status === "ok" ? (!s.local_version ? (s.download_ready ? "已下载待安装" : "已获取版本") : (s.update_available ? "有更新" : "已是最新")) : (s.status === "error" ? "核对失败" : "未核对")) + '</span></div><div class="gh-body"><span class="mono">本地 ' + esc(s.local_version || "未识别") + ' → ' + esc(s.latest_version || "?") + '</span><span class="gh-flag"><button class="btn btn-sm btn-quiet" data-web-check="' + esc(s.id) + '" type="button">核对</button><button class="btn btn-sm btn-signal" data-web-install="' + esc(s.id) + '" ' + (!s.download_url ? "disabled " : "") + 'type="button">下载并追踪安装</button>' + '<a class="btn btn-sm" href="' + esc(s.url) + '" target="_blank" rel="noreferrer">打开页面</a><button class="btn btn-sm btn-quiet" data-web-bind="' + esc(s.id) + '" type="button">' + (s.bound_program_id ? "更换绑定" : "绑定程序") + '</button><button class="btn btn-sm btn-quiet" data-web-edit="' + esc(s.id) + '" type="button">编辑</button><button class="btn btn-sm btn-quiet" data-web-remove="' + esc(s.id) + '" type="button">移除</button></span></div>' + (s.reason ? '<div class="small muted" style="overflow-wrap:anywhere;margin-top:4px">' + esc(s.reason) + '</div>' : "") + '<div class="up-progress" data-web-progress="' + esc(s.id) + '" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>').join("");
       $$("[data-web-check]", list).forEach((b) => { b.onclick = async () => { b.disabled = true; try { toast("正在核对网页更新源…"); const out = await invoke("check_web_sources"); toast(out && out.ok ? ("已核对 " + out.checked + " 个网页源") : ((out && out.error) || "核对失败"), !(out && out.ok)); await paint(); } finally { b.disabled = false; } }; });
       const setWebBar = (id, p) => { const box = $("[data-web-progress=\"" + id + "\"]", list); if (!box) return; box.hidden = false; const fill = $(".up-progress-fill", box); const txt = $(".up-progress-text", box); const phase = (p && p.phase) || "downloading"; const total = Number((p && p.total) || 0); const dl = Number((p && p.downloaded) || 0); box.classList.remove("is-indeterminate"); if (phase === "done") { fill.style.width = "100%"; txt.textContent = "下载完成，正在追踪安装…"; } else if (phase === "verifying") { fill.style.width = "100%"; txt.textContent = "已下载，正在核对 SHA-256…"; } else if (p && p.percent != null) { const pct = Math.max(0, Math.min(100, Number(p.percent))); fill.style.width = pct + "%"; txt.textContent = pct + "%" + (total > 0 ? " · " + human(dl) + " / " + human(total) : " · " + human(dl)); } else { box.classList.add("is-indeterminate"); fill.style.width = "35%"; txt.textContent = dl > 0 ? ("已下载 " + human(dl) + (total > 0 ? " / " + human(total) : "")) : "正在连接下载源…"; } };
@@ -1014,28 +1028,69 @@
     const list = $(".split-2 > .panel .panel-body");
     let hist = [];
     try { const r = await invoke("list_history_detailed"); if (r && r.ok) hist = r.items || []; } catch (_) { hist = []; }
-    if (list) {
-      list.innerHTML = hist.map((h) => '<div class="soft"><span class="soft-icon"><svg class="icon"><use href="icons.svg#ic-history"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(h.title) + '</span><span class="tag tag-' + (h.result === "ok" ? "ok" : "warn") + '">' + (h.result === "ok" ? "已完成" : "有提示") + '</span></div><div class="soft-sub"><span>' + esc(h.program) + '</span><span class="dot"></span><span>' + timeText(h.created) + '</span></div><div class="small muted" style="margin-top:5px;overflow-wrap:anywhere">' + esc(h.detail || "") + '</div></div><div class="soft-side">' + (h.rollback_state === "available" && h.undo ? '<button class="btn btn-sm" data-rollback="' + esc(h.id) + '" type="button">' + (h.action === "upgrade" ? "回滚到旧版" : "恢复文件") + '</button>' : '<span class="small muted">' + (h.rollback_state === "rolled_back" ? "已回滚" : "已记录") + '</span>') + '</div></div>').join("") || emptyHtml("还没有历史记录", "卸载、迁移、升级、捕获和清理真正执行之后，记录会出现在这里。");
-      $$("[data-rollback]", list).forEach((b) => { b.onclick = async () => { if (!await sdConfirm("执行这次回滚？清理记录会恢复移入隔离区的文件；升级记录会在验签后运行仓库里保留的旧版本安装包。")) return; b.disabled = true; try { const out = await invoke("rollback_operation", { historyId: b.dataset.rollback }); toast(out.message || out.error || (out.ok ? "已恢复" : "部分恢复"), !out.ok); if (out.ok) await pageHistory(); else b.disabled = false; } catch (e) { toast(String(e), true); b.disabled = false; } }; });
-    }
-    setTopMeta(`共 ${hist.length} 条历史记录`);
-    const note = $(".split-2 > .panel .panel-head .small"); if (note) note.textContent = `共 ${hist.length} 条`;
-    const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = hist.length ? `<span class="small muted">共 ${hist.length} 条，已全部列出</span>` : "";
+    let filter = "all", query = "", desc = true;
+    const chipsEl = $(".toolbar .chips");
+    const search = $(".toolbar .search input");
+    const canRollback = (h) => !!(h.undo && h.rollback_state === "available");
+    const stateOf = (h) => h.rollback_state === "rolled_back" ? "rolled" : (canRollback(h) ? "can" : "cannot");
+    const rowHtml = (h) => '<div class="soft"><span class="soft-icon"><svg class="icon"><use href="icons.svg#ic-history"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(h.title) + '</span><span class="tag tag-' + (h.result === "ok" ? "ok" : "warn") + '">' + (h.result === "ok" ? "已完成" : "有提示") + '</span></div><div class="soft-sub"><span>' + esc(h.program) + '</span><span class="dot"></span><span>' + timeText(h.created) + '</span></div><div class="small muted" style="margin-top:5px;overflow-wrap:anywhere">' + esc(h.detail || "") + '</div></div><div class="soft-side">' + (canRollback(h) ? '<button class="btn btn-sm" data-rollback="' + esc(h.id) + '" type="button">' + (h.action === "upgrade" ? "回滚到旧版" : "恢复文件") + '</button>' : '<span class="small muted">' + (h.rollback_state === "rolled_back" ? "已回滚" : "已记录") + '</span>') + '</div></div>';
+    const paintChips = () => {
+      if (!chipsEl) return;
+      const defs = [["all", "全部", hist.length], ["can", "可回滚", hist.filter(canRollback).length], ["rolled", "已回滚", hist.filter((h) => stateOf(h) === "rolled").length], ["cannot", "不可回滚", hist.filter((h) => stateOf(h) === "cannot").length]];
+      chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-hist-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join("");
+    };
+    const render = () => {
+      const vis = hist.filter((h) => {
+        if (filter !== "all" && stateOf(h) !== filter) return false;
+        if (!query) return true;
+        return (String(h.title || "") + " " + String(h.program || "") + " " + String(h.action || "") + " " + String(h.detail || "") + " " + String(h.result || "")).toLowerCase().includes(query);
+      }).slice().sort((a, b) => desc ? (Number(b.created) || 0) - (Number(a.created) || 0) : (Number(a.created) || 0) - (Number(b.created) || 0));
+      if (list) {
+        list.innerHTML = vis.map(rowHtml).join("") || emptyHtml(hist.length ? "没有匹配的历史记录" : "还没有历史记录", hist.length ? "换个筛选条件或清空搜索。" : "卸载、迁移、升级、捕获和清理真正执行之后，记录会出现在这里。");
+        $$("[data-rollback]", list).forEach((b) => { b.onclick = async () => { if (!await sdConfirm("执行这次回滚？清理记录会恢复移入隔离区的文件；升级记录会在验签后运行仓库里保留的旧版本安装包。")) return; b.disabled = true; try { const out = await invoke("rollback_operation", { historyId: b.dataset.rollback }); toast(out.message || out.error || (out.ok ? "已恢复" : "部分恢复"), !out.ok); if (out.ok) await pageHistory(); else b.disabled = false; } catch (e) { toast(String(e), true); b.disabled = false; } }; });
+      }
+      const note = $(".split-2 > .panel .panel-head .small"); if (note) note.textContent = "共 " + hist.length + " 条 · 显示 " + vis.length + " 条";
+      const foot = $(".split-2 > .panel .panel-foot"); if (foot) foot.innerHTML = hist.length ? '<span class="small muted">共 ' + hist.length + ' 条，当前显示 ' + vis.length + ' 条</span>' : "";
+    };
+    paintChips();
+    render();
+    setTopMeta("共 " + hist.length + " 条历史记录");
+    if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); render(); };
+    if (chipsEl) chipsEl.onclick = (e) => { const b = e.target.closest("[data-hist-chip]"); if (!b) return; filter = b.dataset.histChip; paintChips(); render(); };
+    const sortBtn = $(".toolbar-right .icon-btn"); if (sortBtn) sortBtn.onclick = () => { desc = !desc; render(); };
   }
-
 
   async function pageActivity() {
     const body = $(".timeline");
     let hist = [];
     try { const r = await invoke("list_history"); if (r && r.ok) hist = r.items || []; } catch (_) { hist = []; }
-    if (body) {
-      body.innerHTML = hist.map((h) => `<div class="tl-item ${h.result === "ok" ? "is-ok" : h.result === "error" ? "is-danger" : "is-warn"}">
-        <span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-${h.result === "ok" ? "check" : h.result === "error" ? "x" : "alert"}"></use></svg></span>
-        <div class="tl-head"><span class="tl-title">${esc(h.title)}</span><span class="tl-time">${timeText(h.created)}</span></div>
-        <p class="tl-desc">${esc(h.detail || "")}</p></div>`).join("") || emptyHtml("还没有活动记录", "卸载、迁移或回滚完成后，这里会留下真实记录。");
-    }
-    setTopMeta(`共 ${hist.length} 条活动记录`);
-    const note = $(".split-2 .card-head .card-note"); if (note) note.textContent = hist.length ? `${hist.length} 条` : "暂无记录";
+    let filter = "all", query = "", desc = true;
+    const chipsEl = $(".toolbar .chips");
+    const search = $(".toolbar .search input");
+    const kindOf = (h) => { const a = String(h.action || "").toLowerCase(); if (/uninstall|remove|cleanup/.test(a)) return "uninstall"; if (/upgrade|update|download|install/.test(a)) return "upgrade"; if (/capture|trace|record/.test(a)) return "capture"; return "other"; };
+    const paintChips = () => {
+      if (!chipsEl) return;
+      const defs = [["all", "全部", hist.length], ["upgrade", "升级", hist.filter((h) => kindOf(h) === "upgrade").length], ["uninstall", "卸载", hist.filter((h) => kindOf(h) === "uninstall").length], ["capture", "录制", hist.filter((h) => kindOf(h) === "capture").length], ["fail", "失败", hist.filter((h) => h.result !== "ok").length]];
+      chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-act-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join("");
+    };
+    const render = () => {
+      const vis = hist.filter((h) => {
+        if (filter === "fail") { if (h.result === "ok") return false; }
+        else if (filter !== "all" && kindOf(h) !== filter) return false;
+        if (!query) return true;
+        return (String(h.title || "") + " " + String(h.detail || "") + " " + String(h.program || "") + " " + String(h.action || "") + " " + String(h.result || "")).toLowerCase().includes(query);
+      }).slice().sort((a, b) => desc ? (Number(b.created) || 0) - (Number(a.created) || 0) : (Number(a.created) || 0) - (Number(b.created) || 0));
+      if (body) {
+        body.innerHTML = vis.map((h) => '<div class="tl-item ' + (h.result === "ok" ? "is-ok" : h.result === "error" ? "is-danger" : "is-warn") + '"><span class="tl-dot"><svg class="icon"><use href="icons.svg#ic-' + (h.result === "ok" ? "check" : h.result === "error" ? "x" : "alert") + '"></use></svg></span><div class="tl-head"><span class="tl-title">' + esc(h.title) + '</span><span class="tl-time">' + timeText(h.created) + '</span></div><p class="tl-desc">' + esc(h.detail || "") + '</p></div>').join("") || emptyHtml(hist.length ? "没有匹配的活动记录" : "还没有活动记录", hist.length ? "换个筛选条件或清空搜索。" : "卸载、迁移或回滚完成后，这里会留下真实记录。");
+      }
+      const note = $(".split-2 .card-head .card-note"); if (note) note.textContent = hist.length ? (vis.length + " / " + hist.length + " 条") : "暂无记录";
+    };
+    paintChips();
+    render();
+    setTopMeta("共 " + hist.length + " 条活动记录");
+    if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); render(); };
+    if (chipsEl) chipsEl.onclick = (e) => { const b = e.target.closest("[data-act-chip]"); if (!b) return; filter = b.dataset.actChip; paintChips(); render(); };
+    const sortBtn = $(".toolbar-right .icon-btn"); if (sortBtn) sortBtn.onclick = () => { desc = !desc; render(); };
   }
 
   function updateRegion(view, prefs, info) {
@@ -2034,6 +2089,7 @@
     if (center) {
       setStats(root, [String(items.length), String(items.length), "开启", "—"], ["本地仓库中待安装的包", "断网也能装，哈希可核对", "装完自动比对，写入追踪记录", "捕获记录见右侧卡片"]);
       let selectedFile = items[0] ? items[0].file : null;
+      let instQuery = "";
       const headingActions = $(".page-heading .heading-actions", root);
       if (headingActions) {
         headingActions.innerHTML = '<button class="btn" type="button" id="install-import"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选本地安装包</span></button><button class="btn" type="button" id="install-capture"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>捕获安装</span></button>';
@@ -2044,23 +2100,26 @@
       const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
       if (left) {
         const panel = $(".panel", left);
-        if (panel) panel.innerHTML = '<div class="panel-head"><h2>待安装的包</h2><span class="small muted">共 ' + items.length + ' 个 · 点击一行选中</span></div><div class="panel-body" id="install-package-body" style="max-height:none"></div><div class="panel-foot"><span class="small muted">带追踪安装：拍快照 → 安装 → 比对并写入追踪记录</span><a class="link-btn" href="installers.html">去仓库挑<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a></div>';
+        if (panel) panel.innerHTML = '<div class="panel-head"><h2>待安装的包</h2><span class="small muted">共 ' + items.length + ' 个 · 点击一行选中</span></div><div class="panel-body" style="max-height:none;padding-bottom:0"><div class="search" style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:8px;padding:0 10px;background:var(--surface)"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg><input id="install-search" type="search" placeholder="按名称、版本或文件名搜索安装包" aria-label="搜索安装包" style="border:0;outline:0;background:transparent;flex:1;min-width:0;padding:8px 0;color:var(--ink)"></div></div><div class="panel-body" id="install-package-body" style="max-height:none"></div><div class="panel-foot"><span class="small muted">带追踪安装：拍快照 → 安装 → 比对并写入追踪记录</span><a class="link-btn" href="installers.html">去仓库挑<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a></div>';
       }
       const paintCenter = () => {
         const body = $("#install-package-body", root);
+        const vis = items.filter((it) => !instQuery || (String(it.program || "") + " " + String(it.version || "") + " " + String(it.file || "")).toLowerCase().includes(instQuery));
+        if (!vis.some((x) => x.file === selectedFile)) selectedFile = vis[0] ? vis[0].file : null;
         if (body) {
-          body.innerHTML = items.map((it) => '<div class="detect-row' + (it.file === selectedFile ? " is-active" : "") + '" data-repo-item="' + esc(it.file) + '"><span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(it.program) + ' <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">' + esc(it.version || "未识别") + '</span></div><div class="detect-path">' + esc(it.file) + ' · ' + human(it.size) + ' · 已入库</div><div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 ' + esc(it.sha256 || "") + '</div></div><div class="detect-side"><span class="version-chip">' + esc(it.version || "—") + '</span><button class="btn btn-sm btn-signal" data-reinstall="' + esc(it.file) + '" type="button">带追踪安装</button></div></div>').join("") || emptyHtml("仓库还是空的", "点右上角「选本地安装包」把真实存在的安装文件复制进仓库。");
+          body.innerHTML = vis.map((it) => '<div class="detect-row' + (it.file === selectedFile ? " is-active" : "") + '" data-repo-item="' + esc(it.file) + '"><span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(it.program) + ' <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">' + esc(it.version || "未识别") + '</span></div><div class="detect-path">' + esc(it.file) + ' · ' + human(it.size) + ' · 已入库</div><div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 ' + esc(it.sha256 || "") + '</div></div><div class="detect-side"><span class="version-chip">' + esc(it.version || "—") + '</span><button class="btn btn-sm btn-signal" data-reinstall="' + esc(it.file) + '" type="button">带追踪安装</button></div></div>').join("") || (items.length ? emptyHtml("没有匹配的安装包", "换个关键词或清空搜索。") : emptyHtml("仓库还是空的", "点右上角「选本地安装包」把真实存在的安装文件复制进仓库。"));
           $$("[data-reinstall]", body).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); selectedFile = b.dataset.reinstall; paintCenter(); reinstall(b.dataset.reinstall); }; });
           body.onclick = (e) => { const row = e.target.closest("[data-repo-item]"); if (!row || e.target.closest("button")) return; selectedFile = row.dataset.repoItem; paintCenter(); };
         }
         if (right) {
-          const it = items.find((x) => x.file === selectedFile) || items[0];
+          const it = vis.find((x) => x.file === selectedFile) || vis[0] || null;
           right.innerHTML = '<section class="card" id="install-plan-card"><div class="card-head"><h2>这次怎么装</h2><span class="card-note">' + esc(it ? it.program : "未选择安装包") + '</span></div><div class="card-body">' + (it ? '<dl class="kv"><dt>安装包</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.file) + '</dd><dt>版本</dt><dd>' + esc(it.version || "未识别") + '</dd><dt>大小</dt><dd>' + human(it.size) + '</dd><dt>SHA-256</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.sha256 || "") + '</dd><dt>安装方式</dt><dd>带追踪安装：安装前后各拍快照并比对，失败按记录回滚</dd></dl><div class="inline mt-2"><button class="btn btn-signal" id="install-selected-go" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪安装选中包</span></button></div>' : '<p class="small muted">先在左侧选中一个待安装的包。</p>') + '</div></section>'
             + '<section class="card" id="install-capture-card"><div class="card-head"><h2>捕获安装</h2><span class="card-note">顶部「捕获安装」按钮可快速打开</span></div><div class="card-body"><div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\\\Downloads\\\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:8px"></div></div></section>'
             + '<section class="card"><div class="card-head"><h2>安装时要做的事</h2><span class="card-note">每一项都写日志</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div></div></section>';
           const go = $("#install-selected-go", right); if (go && it) go.onclick = () => reinstall(it.file);
         }
       };
+      const instSearch = $("#install-search", root); if (instSearch) instSearch.oninput = () => { instQuery = instSearch.value.trim().toLowerCase(); paintCenter(); };
       paintCenter();
       await bindCapturePanel(root);
       return;
@@ -2167,7 +2226,7 @@
     let filter = "app", query = "", asc = true;
     const chipsEl = $(".toolbar .chips", root);
     const paintChips = () => { if (!chipsEl) return; chipsEl.innerHTML = cats.map(([k, l]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-mig-chip="' + k + '" type="button">' + l + '<span class="count">' + progs.filter((p) => inCategory(p, k)).length + '</span></button>').join(""); };
-    const visibleProgs = () => progs.filter((p) => { if (!inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
+    const visibleProgs = () => progs.filter((p) => { if (!query && !inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
     const safeName = (p) => String(p.name || "app").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "").trim() || "app";
     const defaultTarget = (p) => String(targetRoot).replace(/[\\/]+$/g, "") + "\\" + safeName(p);
     const targetOf = (p) => targets.get(p.id) || defaultTarget(p);
@@ -2209,13 +2268,17 @@
       const done = p ? results.get(p.id) : null;
       const a = done && done.assessment;
       const blocked = a ? (a.blockers || []) : [];
-      const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」或修改目录后点「应用」自动评估" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.target_non_empty ? " · 目标目录非空（迁移时会弹窗确认是否覆盖）" : "") + (a.needs_restart ? " · 需要重启" : "") + (a.needs_admin ? " · 需要管理员" : "");
+      const status = !p ? "先选中一个程序" : !a ? "尚未评估，点左侧「看计划」或点「选择目录并应用」自动评估" : blocked.length ? "不可迁移：" + blocked.join("；") : "可以迁移" + (a.target_non_empty ? " · 目标目录非空（迁移时会弹窗确认是否覆盖）" : "") + (a.needs_restart ? " · 需要重启" : "") + (a.needs_admin ? " · 需要管理员" : "");
+      const ud = (a && Array.isArray(a.user_data)) ? a.user_data : [];
+      const userDataSummary = ud.length
+        ? ud.map((u) => u.path + "（" + u.files + " 个文件 · " + human(u.bytes) + (u.path_refs ? " · " + u.path_refs + " 个文件引用旧路径" : "") + "）").join("；") + "。用户数据原地保留；迁移时文本配置里的旧安装路径会改写并记录备份，失败自动恢复。"
+        : (a ? "未发现独立的用户数据目录（若程序把数据放在安装目录内，会随安装目录一起迁移）" : "—");
       const refSummary = a && a.references && a.references.length
         ? Object.entries(a.references.reduce((m, r) => { m[r.kind] = (m[r.kind] || 0) + 1; return m; }, {})).map(([k, n]) => (refLabel[k] || k) + " " + n).join(" · ")
         : (a ? "未发现需要改写的路径引用（只搬文件）" : "—");
-      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline" style="display:flex;gap:6px;align-items:center"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : "") + '" aria-label="迁移目标目录" placeholder="例如 D:\\Apps\\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择文件夹…</button><button class="btn btn-sm" id="mig-apply-target" type="button" style="flex:none">应用</button></div><div class="small muted" style="margin-top:6px">选择父目录后点「应用」会自动在末尾追加程序名并去重；目标目录不存在会自动创建，并立即重新评估。</div></dd><dt>将改写的引用</dt><dd>' + esc(refSummary) + '</dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、MSI、目标目录和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>完整保留目录结构、空目录、文件时间与属性，逐文件核对大小与 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径保留目录联结指向新路径<span class="hint">兼容把路径写死的组件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时会弹窗确认覆盖；原目标先整体备份，迁移失败自动恢复<span class="hint">不会未经确认直接覆盖或删除已有文件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div></div></section>';
+      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline" style="display:flex;gap:6px;align-items:center"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : "") + '" aria-label="迁移目标目录" placeholder="例如 D:\\Apps\\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择目录并应用</button></div><div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：会自动在末尾追加程序名并去重，目标目录不存在会自动创建并立即重新评估；也可以直接改上面的路径后按回车。</div></dd><dt>将改写的引用</dt><dd>' + esc(refSummary) + '</dd><dt>用户数据</dt><dd>' + esc(userDataSummary) + '</dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、MSI、目标目录和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>完整保留目录结构、空目录、文件时间与属性，逐文件核对大小与 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径保留目录联结指向新路径<span class="hint">兼容把路径写死的组件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时会弹窗确认覆盖；原目标先整体备份，迁移失败自动恢复<span class="hint">不会未经确认直接覆盖或删除已有文件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div></div></section>';
       const inp = $("#mig-target", right);
-      const apply = $("#mig-apply-target", right);
+      const apply = null;
       const pick = $("#mig-pick-target", right);
       let applyingTarget = false;
       const applyTarget = async (fromClick) => {
@@ -2242,17 +2305,17 @@
       };
       if (apply) apply.onclick = () => applyTarget(true);
       if (pick) pick.onclick = async () => {
-        if (busy) return;
+        if (busy || applyingTarget) return;
         try {
           const picked = await invoke("pick_migration_folder", { current: inp ? inp.value.trim() : "" });
-          if (picked && inp) { inp.value = picked; inp.focus(); toast("已选择父目录，点「应用」自动追加程序名「" + p.name + "」并评估"); }
+          if (picked && inp) { inp.value = picked; await applyTarget(false); }
         } catch (e) { toast("无法打开文件夹选择窗口：" + String(e), true); }
       };
-      if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (apply) apply.click(); } };
+      if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); applyTarget(true); } };
     };
     const renderRows = () => {
       const vis = visibleProgs();
-      const countEl = $("#mig-count", root); if (countEl) countEl.textContent = "共 " + progs.length + " 个程序 · 当前显示 " + vis.length + " 个";
+      const countEl = $("#mig-count", root); if (countEl) countEl.textContent = "共 " + progs.length + " 个程序 · 当前显示 " + vis.length + " 个" + (query ? " · 搜索覆盖全部分类" : "");
       if (body) body.innerHTML = vis.map((p) => {
         const done = results.get(p.id); const a = done && done.assessment; const blocked = a ? (a.blockers || []) : [];
         return '<div class="detect-row' + (p.id === selectedId ? " is-active" : "") + '" data-mig-row="' + esc(p.id) + '" data-mig-name="' + esc(p.name) + '"><span class="detect-ico ' + (a && !blocked.length ? "is-signal" : "") + '" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span><div class="detect-main"><div class="detect-name">' + esc(p.name) + ' <span class="mono small">' + esc(p.version || "") + '</span>' + (a ? (blocked.length ? ' <span class="tag tag-danger">不可迁移</span>' : '<span class="tag tag-ok">可迁移</span>' + (a.needs_restart ? '<span class="tag tag-warn">需重启</span>' : '')) : '') + '</div><div class="detect-path">' + esc(p.install_location || "") + '</div><div class="small muted" data-mig-result>' + (a ? (blocked.length ? "不能迁移：" + esc(blocked.join("；")) : "可以迁移 · 目标 " + esc(done.target) + (a.reasons && a.reasons.length ? " · " + esc(a.reasons.join("；")) : "")) : "点击「看计划」评估") + '</div></div><div class="detect-side"><button class="btn btn-sm" data-mig-assess="' + esc(p.id) + '" type="button">看计划</button><button class="btn btn-sm ' + (a && !blocked.length && p.id === selectedId ? "btn-signal" : "") + '" data-mig-run="' + esc(p.id) + '" ' + (!(a && !blocked.length) ? "disabled " : "") + 'type="button">' + (p.id === selectedId ? "迁移选中" : "迁移") + '</button></div></div>';
