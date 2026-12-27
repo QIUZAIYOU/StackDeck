@@ -20,7 +20,7 @@
           <div>
             <p class="eyebrow">换个地方放</p>
             <h1>无损迁移</h1>
-            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。先评估能不能搬：服务、驱动、COM、MSI 任何一项会坏，就直说不给搬。</p>
+            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。选择父目录后点「应用」会自动追加程序名并去重、创建目录并立即评估；目标目录非空时弹窗确认覆盖，迁移完整保留目录内容与引用，失败自动回滚。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新评估全部</span></button>
@@ -160,7 +160,7 @@
 
             <div class="callout">
               <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
-              <div>搬完后会<strong>试启动一次目标程序</strong>（可关掉）。起不来就自动把文件和注册表退回原位，不会留一个半残的安装。</div>
+              <div>选好父目录后点「应用」会自动追加程序名并去重，目录不存在时自动创建并立即评估。目标目录非空时会弹窗确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，逐文件核对 SHA-256 与引用，失败自动回滚到原位。</div>
             </div>
           </div>
 
@@ -179,7 +179,9 @@
                     <div class="inline">
                       <input class="input code-field" type="text" value="D:\Apps\Git" aria-label="迁移目标目录" style="flex:1;min-width:0">
                       <button class="btn btn-sm" type="button">选</button>
+                      <button class="btn btn-sm" type="button">应用</button>
                     </div>
+                    <div class="small muted" style="margin-top:6px">选择父目录后点「应用」会自动追加程序名并去重；目录不存在会自动创建并立即重新评估。</div>
                   </dd>
                   <dt>要改的引用</dt>
                   <dd class="mono">APP Paths、PATH 2 条、.lnk 4 个</dd>
@@ -202,7 +204,7 @@
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有装内核驱动</span></div>
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不是 MSI 安装</span></div>
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标盘空间够<span class="hint">D:\Apps 所在卷剩 412 GB，需要 348 MB</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录不存在同名程序</span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录可自动创建或为空；非空时会弹窗确认覆盖<span class="hint">原目标先整体备份，迁移失败自动恢复</span></span></div>
               </div>
             </section>
 
@@ -212,9 +214,9 @@
                 <span class="card-note">默认值就是最稳的做法</span>
               </div>
               <div class="card-body">
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希 → 删源」<span class="hint">同卷才用原子改名</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希与元数据 → 换位 → 清理源备份」<span class="hint">完整保留空目录、文件时间与属性；同卷才用原子改名</span></span></div>
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径<span class="hint">兼容那些把路径写死的组件，卸载时一起清掉</span></span></div>
-                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后自动试启动</span></div>
+                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后核对文件树与引用完整</span></div>
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div>
               </div>
             </section>

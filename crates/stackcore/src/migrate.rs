@@ -26,6 +26,9 @@ pub struct Assessment {
     pub references: Vec<Reference>,
     pub needs_restart: bool,
     pub needs_admin: bool,
+    /// 目标目录已存在且不为空（迁移前需要用户确认覆盖）
+    #[serde(default)]
+    pub target_non_empty: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -72,10 +75,13 @@ pub struct MigrateResult {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct MigrateOptions {
     pub keep_junction: bool,
+    /// 目标目录已存在且非空时是否允许覆盖（必须由前端弹窗确认后传入）
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 impl Default for MigrateOptions {
-    fn default() -> Self { Self { keep_junction: true } }
+    fn default() -> Self { Self { keep_junction: true, overwrite: false } }
 }
 
 /// 迁移目标根目录：C 盘当前用户的软件目录下的 StackDeckMoved
@@ -286,6 +292,12 @@ pub fn collect_references(p: &Program, source: &str) -> Vec<Reference> {
             }
         }
     }
+    // 系统/用户 PATH 环境变量（CLI 程序搬走后仍能从命令行启动）
+    for (root, env_path) in [("HKLM", r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"), ("HKCU", "Environment")] {
+        if let Some(v) = registry::get_str(root, env_path, "Path") {
+            if contains_path(&v, source) { push(reg_ref("env", root, env_path, "Path", &v)); }
+        }
+    }
     // 快捷方式（开始菜单、桌面、公共桌面、启动目录）
     for dir in shortcut_dirs() {
         for f in walk_lnk(Path::new(&dir)) {
@@ -460,16 +472,18 @@ fn scan_dir(root: &Path, dir: &Path, scan: &mut TreeScan) -> std::result::Result
     Ok(())
 }
 
-fn ensure_dst_available(dst: &Path) -> std::result::Result<bool, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DstKind { Missing, EmptyDir, NonEmptyDir }
+
+fn inspect_dst(dst: &Path) -> std::result::Result<DstKind, String> {
     match std::fs::symlink_metadata(dst) {
         Ok(md) => {
             if is_reparse_point(&md) { return Err("目标路径是符号链接或目录联结，不能作为安装目录".into()); }
             if !md.is_dir() { return Err("目标路径已存在且不是目录".into()); }
             let mut rd = std::fs::read_dir(dst).map_err(|e| format!("无法检查目标目录：{e}"))?;
-            if rd.next().is_some() { return Err("目标目录已存在且不是空的，请换一个空目录或新目录".into()); }
-            Ok(true)
+            Ok(if rd.next().is_some() { DstKind::NonEmptyDir } else { DstKind::EmptyDir })
         }
-        Err(_) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // 最近的已存在祖先必须是目录，避免把目标建在一个普通文件下面
             let mut cur = dst.parent();
             while let Some(p) = cur {
@@ -479,9 +493,64 @@ fn ensure_dst_available(dst: &Path) -> std::result::Result<bool, String> {
                     Err(_) => cur = p.parent(),
                 }
             }
-            Ok(false)
+            Ok(DstKind::Missing)
         }
+        Err(e) => Err(format!("无法检查目标目录：{e}")),
     }
+}
+
+/// 规范化迁移目标目录：在用户选择的父目录后自动追加程序名；末尾已有同名段时先去重再追加一次。
+/// 例如 Nomo + D:\rust → D:\rust\Nomo；D:\RUST\Nomo\Nomo → D:\RUST\Nomo。目录不存在时自动创建。
+pub fn normalize_target_path(program_name: &str, raw: &str) -> std::result::Result<(String, bool, String), String> {
+    let folder = sanitize_folder_name(program_name);
+    let cleaned = util::norm_path(raw.trim().trim_matches('"'));
+    let b = cleaned.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return Err("请选择或填写以盘符开头的绝对目录，例如 D:\\rust".into());
+    }
+    let drive = &cleaned[..2];
+    let rest = cleaned[3..].trim_matches('\\');
+    let mut parts: Vec<String> = Vec::new();
+    for part in rest.split('\\').filter(|s| !s.is_empty()) {
+        if part == "." || part == ".." { return Err("目标目录包含无效的路径片段".into()); }
+        if part.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c.is_control()) {
+            return Err("目标目录包含 Windows 不允许的字符".into());
+        }
+        parts.push(part.to_string());
+    }
+    // 去重：连续/末尾出现同名程序目录时折叠为单个
+    while parts.last().map(|s| s.eq_ignore_ascii_case(&folder)).unwrap_or(false) { parts.pop(); }
+    parts.push(folder.clone());
+    let target = valid_target_path(&format!("{}\\{}", drive, parts.join("\\")))?;
+    let p = Path::new(&target);
+    let created = match std::fs::symlink_metadata(p) {
+        Ok(md) => {
+            if is_reparse_point(&md) { return Err("目标路径是符号链接或目录联结，不能作为安装目录".into()); }
+            if !md.is_dir() { return Err("目标路径已存在且不是目录".into()); }
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // 最近的已存在祖先必须是目录，避免把目标建在一个普通文件下面
+            let mut cur = p.parent();
+            while let Some(a) = cur {
+                match std::fs::symlink_metadata(a) {
+                    Ok(md) if md.is_dir() => break,
+                    Ok(_) => return Err(format!("目标路径的上级不是目录：{}", a.display())),
+                    Err(_) => cur = a.parent(),
+                }
+            }
+            std::fs::create_dir_all(p).map_err(|e| format!("自动创建目标目录失败（{}）：{e}", p.display()))?;
+            true
+        }
+        Err(e) => return Err(format!("无法检查目标目录：{e}")),
+    };
+    Ok((target, created, folder))
+}
+
+fn sanitize_folder_name(name: &str) -> String {
+    let cleaned: String = name.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c }).collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).trim();
+    if trimmed.is_empty() { "app".into() } else { trimmed.to_string() }
 }
 
 fn unique_sibling(path: &Path, tag: &str) -> PathBuf {
@@ -492,6 +561,46 @@ fn unique_sibling(path: &Path, tag: &str) -> PathBuf {
         if !cand.exists() { return cand; }
     }
     parent.join(format!("{}.stackdeck-{}-{}", name, tag, util::now_unix()))
+}
+
+/// 保留文件/目录的 Windows 时间与属性（创建时间、访问时间、修改时间，以及只读/隐藏/系统/存档等），
+/// 跨卷复制后让目标目录与原安装目录保持一致。
+#[cfg(windows)]
+fn preserve_metadata(from: &Path, to: &Path) -> std::result::Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, SetFileAttributesW, SetFileTime};
+    let md = std::fs::symlink_metadata(from).map_err(|e| format!("读取源文件元数据失败（{}）：{e}", from.display()))?;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let wto = wide(to);
+    let attrs = md.file_attributes();
+    // FILE_WRITE_ATTRIBUTES = 0x100；共享读写删除；OPEN_EXISTING = 3；FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+    let handle = unsafe {
+        CreateFileW(wto.as_ptr(), 0x100, 0x7, std::ptr::null(), 3, 0x02000000, std::ptr::null_mut())
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(format!("打开目标路径以恢复时间失败（{}）：{}", to.display(), std::io::Error::last_os_error()));
+    }
+    let ft = |t: u64| FILETIME { dwLowDateTime: (t & 0xFFFF_FFFF) as u32, dwHighDateTime: (t >> 32) as u32 };
+    let creation = ft(md.creation_time());
+    let access = ft(md.last_access_time());
+    let write = ft(md.last_write_time());
+    let ok_time = unsafe { SetFileTime(handle, &creation, &access, &write) };
+    unsafe { CloseHandle(handle); }
+    if ok_time == 0 {
+        return Err(format!("恢复目标时间戳失败（{}）：{}", to.display(), std::io::Error::last_os_error()));
+    }
+    if unsafe { SetFileAttributesW(wto.as_ptr(), attrs) } == 0 {
+        return Err(format!("恢复目标属性失败（{}）：{}", to.display(), std::io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn preserve_metadata(from: &Path, to: &Path) -> std::result::Result<(), String> {
+    let md = std::fs::symlink_metadata(from).map_err(|e| format!("读取源文件元数据失败：{e}"))?;
+    std::fs::set_permissions(to, md.permissions()).map_err(|e| format!("恢复目标权限失败：{e}"))
 }
 
 fn copy_verify(src: &Path, dst: &Path, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<(u64, TreeScan), String> {
@@ -517,11 +626,17 @@ fn copy_verify(src: &Path, dst: &Path, progress: &mut dyn FnMut(MigrateProgress)
         if h1 != h2 {
             return Err(format!("复制后哈希校验失败：{}", rel.display()));
         }
+        preserve_metadata(&from, &to)?;
         done_bytes += *size;
         let pct = 12 + ((done_bytes.min(total_bytes) * 58) / total_bytes) as u32;
         progress(MigrateProgress::new(pct, "复制文件", format!("{}/{} 个文件 · {} · 已校验 SHA-256", idx + 1, total_files, util::human_size(done_bytes))));
     }
-    progress(MigrateProgress::new(70, "校验文件", format!("{} 个文件全部通过大小与 SHA-256 校验", total_files)));
+    // 目录元数据在子文件全部写完后按“从深到浅”恢复，避免创建子项时刷新目录修改时间
+    let mut dirs = scan.dirs.clone();
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in &dirs { preserve_metadata(&src.join(d), &dst.join(d))?; }
+    preserve_metadata(src, dst)?;
+    progress(MigrateProgress::new(70, "校验文件", format!("{} 个文件全部通过大小、SHA-256 校验，时间与属性已保留", total_files)));
     Ok((total_files, scan))
 }
 
@@ -535,58 +650,82 @@ struct MoveState {
     mode: MoveMode,
     backup: Option<PathBuf>,
     existing_empty_dst: bool,
+    /// 目标原本非空时整体改名备份，成功后再清理；失败/回滚时恢复
+    dst_backup: Option<PathBuf>,
     moved_files: u64,
 }
 
 fn forward_move(src: &Path, dst: &Path, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<MoveState, String> {
-    forward_move_with_mode(src, dst, same_drive(src, dst), progress)
+    forward_move_with_mode(src, dst, same_drive(src, dst), false, progress)
 }
 
-fn forward_move_with_mode(src: &Path, dst: &Path, same_vol: bool, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<MoveState, String> {
-    let existing_empty_dst = ensure_dst_available(dst)?;
+fn restore_dst_after_failure(dst: &Path, existing_empty_dst: bool, dst_backup: &Option<PathBuf>) {
+    if let Some(backup) = dst_backup {
+        if dst.exists() { let _ = std::fs::remove_dir_all(dst); }
+        if backup.exists() { let _ = std::fs::rename(backup, dst); }
+    } else if existing_empty_dst && !dst.exists() {
+        let _ = std::fs::create_dir_all(dst);
+    }
+}
+
+fn forward_move_with_mode(src: &Path, dst: &Path, same_vol: bool, allow_overwrite: bool, progress: &mut dyn FnMut(MigrateProgress)) -> std::result::Result<MoveState, String> {
+    let dst_kind = inspect_dst(dst)?;
+    if dst_kind == DstKind::NonEmptyDir && !allow_overwrite {
+        return Err("目标目录已存在且不是空的（需要用户确认覆盖）".into());
+    }
+    let existing_empty_dst = dst_kind == DstKind::EmptyDir;
     let scan = scan_tree(src)?;
     let moved_files = scan.files.len() as u64;
+    // 非空目标先整体原子改名备份，绝不直接删除；后续任何一步失败都能恢复
+    let mut dst_backup: Option<PathBuf> = None;
+    if dst_kind == DstKind::NonEmptyDir {
+        progress(MigrateProgress::new(8, "备份目标", "目标目录非空，先把原目标目录整体改名备份"));
+        let backup = unique_sibling(dst, "dstold");
+        if let Err(e) = std::fs::rename(dst, &backup) { return Err(format!("备份原目标目录失败：{e}")); }
+        dst_backup = Some(backup);
+    }
     if same_vol {
         progress(MigrateProgress::new(30, "移动文件", "同卷，使用原子重命名"));
         if existing_empty_dst {
-            std::fs::remove_dir(dst).map_err(|e| format!("无法替换空的目标目录：{e}"))?;
+            if let Err(e) = std::fs::remove_dir(dst) { restore_dst_after_failure(dst, existing_empty_dst, &dst_backup); return Err(format!("无法替换空的目标目录：{e}")); }
         }
         if let Err(e) = std::fs::rename(src, dst) {
-            if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+            restore_dst_after_failure(dst, existing_empty_dst, &dst_backup);
             return Err(format!("同卷改名失败：{e}"));
         }
         progress(MigrateProgress::new(70, "校验文件", format!("{} 个文件已原子移动到新目录", moved_files)));
-        return Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::SameVolume, backup: None, existing_empty_dst, moved_files });
+        return Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::SameVolume, backup: None, existing_empty_dst, dst_backup, moved_files });
     }
     // 跨卷：复制到目标同卷的临时目录，逐文件校验后再换位
-    progress(MigrateProgress::new(12, "复制文件", "跨卷，先复制到临时目录并逐文件校验哈希"));
-    if let Some(par) = dst.parent() { std::fs::create_dir_all(par).map_err(|e| format!("创建目标父目录失败：{e}"))?; }
+    progress(MigrateProgress::new(12, "复制文件", "跨卷，先复制到临时目录并逐文件校验哈希与元数据"));
+    if let Some(par) = dst.parent() { if let Err(e) = std::fs::create_dir_all(par) { restore_dst_after_failure(dst, existing_empty_dst, &dst_backup); return Err(format!("创建目标父目录失败：{e}")); } }
     let staging = unique_sibling(dst, "tmp");
     let copy_result = copy_verify(src, &staging, progress);
     let (files, _) = match copy_result {
         Ok(v) => v,
-        Err(e) => { let _ = std::fs::remove_dir_all(&staging); return Err(e); }
+        Err(e) => { let _ = std::fs::remove_dir_all(&staging); restore_dst_after_failure(dst, existing_empty_dst, &dst_backup); return Err(e); }
     };
     if existing_empty_dst {
         if let Err(e) = std::fs::remove_dir(dst) {
             let _ = std::fs::remove_dir_all(&staging);
+            restore_dst_after_failure(dst, existing_empty_dst, &dst_backup);
             return Err(format!("无法替换空的目标目录：{e}"));
         }
     }
     if let Err(e) = std::fs::rename(&staging, dst) {
         let _ = std::fs::remove_dir_all(&staging);
-        if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+        restore_dst_after_failure(dst, existing_empty_dst, &dst_backup);
         return Err(format!("临时目录换位到目标失败：{e}"));
     }
     // 源目录先改名备份（同卷原子），全部完成后再清理；这样验证期间源文件不会被提前删除
     let backup = unique_sibling(src, "old");
     if let Err(e) = std::fs::rename(src, &backup) {
         let _ = std::fs::remove_dir_all(dst);
-        if existing_empty_dst { let _ = std::fs::create_dir_all(dst); }
+        restore_dst_after_failure(dst, existing_empty_dst, &dst_backup);
         return Err(format!("保留源目录备份失败：{e}"));
     }
     progress(MigrateProgress::new(72, "移动文件", format!("{} 个文件已就位，源目录已改名备份", files)));
-    Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::CrossVolume, backup: Some(backup), existing_empty_dst, moved_files: files })
+    Ok(MoveState { src: src.to_path_buf(), dst: dst.to_path_buf(), mode: MoveMode::CrossVolume, backup: Some(backup), existing_empty_dst, dst_backup, moved_files: files })
 }
 
 fn rollback_move(state: &MoveState) -> Vec<String> {
@@ -599,7 +738,6 @@ fn rollback_move(state: &MoveState) -> Vec<String> {
             } else {
                 errs.push(format!("回滚时新目录已不存在：{}", state.dst.display()));
             }
-            if state.existing_empty_dst && !state.dst.exists() { let _ = std::fs::create_dir(&state.dst); }
         }
         MoveMode::CrossVolume => {
             if let Some(backup) = &state.backup {
@@ -615,8 +753,20 @@ fn rollback_move(state: &MoveState) -> Vec<String> {
             if state.dst.exists() {
                 if let Err(e) = std::fs::remove_dir_all(&state.dst) { errs.push(format!("清理目标副本失败（{}）：{e}", state.dst.display())); }
             }
-            if state.existing_empty_dst && !state.dst.exists() { let _ = std::fs::create_dir(&state.dst); }
         }
+    }
+    // 恢复被覆盖的原目标目录（或原本存在的空目录）
+    if let Some(dst_backup) = &state.dst_backup {
+        if state.dst.exists() {
+            if let Err(e) = std::fs::remove_dir_all(&state.dst) { errs.push(format!("清理新目标目录失败（{}）：{e}", state.dst.display())); }
+        }
+        if dst_backup.exists() {
+            if let Err(e) = std::fs::rename(dst_backup, &state.dst) { errs.push(format!("恢复原目标目录失败（{}）：{e}", dst_backup.display())); }
+        } else {
+            errs.push(format!("原目标目录备份不存在：{}", dst_backup.display()));
+        }
+    } else if state.existing_empty_dst && !state.dst.exists() {
+        let _ = std::fs::create_dir_all(&state.dst);
     }
     errs
 }
@@ -666,7 +816,7 @@ fn restore_refs(written: &[Reference], source_dir: &str, target_dir: &str) -> Ve
     let mut errs = Vec::new();
     for r in written.iter().rev() {
         match r.kind.as_str() {
-            "uninstall" | "app_paths" | "service" | "run" => {
+            "uninstall" | "app_paths" | "service" | "run" | "env" => {
                 if let Err(e) = registry::set_str(&r.root, &r.path, &r.name, &r.value) {
                     errs.push(format!("恢复注册表值失败（{}）：{e}", r.location));
                 }
@@ -710,7 +860,7 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
             if source.is_empty() || !Path::new(&source).is_dir() { blockers.push("没有可用的安装目录".into()); }
             return Ok(Assessment {
                 program: p.name.clone(), source, target: shown, size: 0, feasibility: Feasibility::Blocked,
-                reasons: Vec::new(), blockers, references: Vec::new(), needs_restart: false, needs_admin: false,
+                reasons: Vec::new(), blockers, references: Vec::new(), needs_restart: false, needs_admin: false, target_non_empty: false,
             });
         }
     };
@@ -746,8 +896,16 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
     if util::path_starts_with(&target, &source) || util::path_starts_with(&source, &target) {
         blockers.push("目标目录与现有目录重叠".into());
     }
-    // 4) 目标目录必须不存在、或是空目录；绝不覆盖已有内容
-    if let Err(e) = ensure_dst_available(tgt_path) { blockers.push(e); }
+    // 4) 目标目录可以不存在、为空目录，或已存在且非空（非空时迁移前由前端弹窗确认覆盖；原目标内容会先备份，失败自动恢复）
+    let mut target_non_empty = false;
+    match inspect_dst(tgt_path) {
+        Ok(DstKind::NonEmptyDir) => {
+            target_non_empty = true;
+            reasons.push("目标目录已存在且不为空；迁移时会弹窗确认是否覆盖，原目标内容会先整体备份，失败自动恢复".into());
+        }
+        Ok(_) => {}
+        Err(e) => blockers.push(e),
+    }
     // 5) MSI 安装
     let us = p.uninstall_string.to_lowercase();
     if us.contains("msiexec") || p.provenance == Some(Provenance::Msi) {
@@ -799,6 +957,7 @@ pub fn assess(program_name: &str, target_root: &str) -> std::result::Result<Asse
         references,
         needs_restart,
         needs_admin,
+        target_non_empty,
     })
 }
 
@@ -825,12 +984,16 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
         res.error = Some("源目录不存在或不是目录".into());
         return res;
     }
-    if let Err(e) = ensure_dst_available(&dst) {
-        res.error = Some(e);
+    let dst_kind = match inspect_dst(&dst) {
+        Ok(k) => k,
+        Err(e) => { res.error = Some(e); return res; }
+    };
+    if dst_kind == DstKind::NonEmptyDir && !opts.overwrite {
+        res.error = Some("目标目录已存在且不是空的；需要用户确认覆盖后才能迁移".into());
         return res;
     }
 
-    let state = match forward_move(&src, &dst, progress) {
+    let state = match forward_move_with_mode(&src, &dst, same_drive(&src, &dst), opts.overwrite, progress) {
         Ok(s) => s,
         Err(e) => {
             res.error = Some(format!("搬文件失败：{e}；源目录未改动"));
@@ -853,7 +1016,7 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
         let step_pct = 74 + (((idx + 1) as u32 * 11) / total_refs as u32).min(85);
         let step_detail = format!("{}/{} · {}", idx + 1, a.references.len(), r.kind);
         match r.kind.as_str() {
-            "uninstall" | "app_paths" | "service" | "run" => {
+            "uninstall" | "app_paths" | "service" | "run" | "env" => {
                 if r.root.is_empty() || r.path.is_empty() {
                     failure = Some(format!("引用缺少注册表位置：{}", r.location));
                     break;
@@ -934,8 +1097,15 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
             Err(e) => res.log.push(format!("源目录备份清理失败（可稍后手动删除 {}）：{e}", backup.display())),
         }
     }
+    // 覆盖迁移成功后，再清理原目标目录备份
+    if let Some(dst_backup) = &state.dst_backup {
+        match std::fs::remove_dir_all(dst_backup) {
+            Ok(()) => res.log.push("已清理被覆盖的原目标目录备份".into()),
+            Err(e) => res.log.push(format!("原目标目录备份清理失败（可稍后手动删除 {}）：{e}", dst_backup.display())),
+        }
+    }
 
-    progress(MigrateProgress::new(97, "核对结果", "文件哈希与引用均已核对通过"));
+    progress(MigrateProgress::new(97, "核对结果", "文件内容、时间属性与引用均已核对通过"));
     res.ok = true;
     res.log.push(format!("迁移完成：{} → {}", a.source, a.target));
     res
@@ -961,7 +1131,7 @@ mod tests {
     fn sample_assessment(src: &Path, dst: &Path, refs: Vec<Reference>) -> Assessment {
         Assessment {
             program: "Fixture".into(), source: util::norm_path(&src.to_string_lossy()), target: util::norm_path(&dst.to_string_lossy()),
-            size: 0, feasibility: Feasibility::Ok, reasons: Vec::new(), blockers: Vec::new(), references: refs, needs_restart: false, needs_admin: false,
+            size: 0, feasibility: Feasibility::Ok, reasons: Vec::new(), blockers: Vec::new(), references: refs, needs_restart: false, needs_admin: false, target_non_empty: false,
         }
     }
 
@@ -993,7 +1163,7 @@ mod tests {
         std::fs::write(dst.join("keep.txt"), b"user-data").unwrap();
 
         let a = sample_assessment(&src, &dst, Vec::new());
-        let r = execute(&a, &MigrateOptions { keep_junction: false });
+        let r = execute(&a, &MigrateOptions { keep_junction: false, overwrite: false });
         assert!(!r.ok);
         assert!(r.error.unwrap_or_default().contains("不是空的"), "must explain non-empty destination");
         assert_eq!(std::fs::read(dst.join("keep.txt")).unwrap(), b"user-data");
@@ -1016,7 +1186,7 @@ mod tests {
             root: "NO_SUCH_ROOT".into(), path: r"Software\X".into(), name: "DisplayIcon".into(),
         }];
         let a = sample_assessment(&src, &dst, refs);
-        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false }, &mut |_| {});
+        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false, overwrite: false }, &mut |_| {});
         assert!(!r.ok, "invalid registry root must fail the migration");
         assert!(r.rolled_back, "files must roll back: {:?}", r.error);
         assert!(!dst.exists(), "new directory must be gone after rollback");
@@ -1033,7 +1203,7 @@ mod tests {
         std::fs::create_dir_all(src.join("empty")).unwrap();
         std::fs::write(src.join("app.exe"), b"app-bytes").unwrap();
         let a = sample_assessment(&src, &dst, Vec::new());
-        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false }, &mut |_| {});
+        let r = execute_with_progress(&a, &MigrateOptions { keep_junction: false, overwrite: false }, &mut |_| {});
         assert!(r.ok, "migration should succeed: {:?}", r.error);
         assert!(!src.exists());
         assert_eq!(std::fs::read(dst.join("app.exe")).unwrap(), b"app-bytes");
@@ -1066,7 +1236,7 @@ mod tests {
         std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("app.exe"), b"app-bytes").unwrap();
         std::fs::write(src.join("sub").join("data.bin"), b"data-bytes").unwrap();
-        let state = forward_move_with_mode(&src, &dst, false, &mut |_| {}).unwrap();
+        let state = forward_move_with_mode(&src, &dst, false, false, &mut |_| {}).unwrap();
         assert_eq!(state.mode, MoveMode::CrossVolume);
         // 复制校验完成后目标就位，源目录被改名备份而不是直接删除
         assert!(!src.exists(), "source path should be vacated");
@@ -1097,4 +1267,97 @@ mod tests {
         assert!(dst.join("keep.txt").is_file(), "removing junction must not delete target contents");
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn normalize_target_appends_program_name_dedupes_and_creates() {
+        let base = temp_root("normalize");
+        let parent = base.join("RUST");
+        let (t1, created1, folder) = normalize_target_path("Nomo", &parent.to_string_lossy()).unwrap();
+        assert_eq!(folder, "Nomo");
+        assert_eq!(t1, util::norm_path(&parent.join("Nomo").to_string_lossy()));
+        assert!(created1);
+        assert!(Path::new(&t1).is_dir(), "target directory must be auto-created");
+        let nested = parent.join("Nomo").join("Nomo");
+        let (t2, created2, _) = normalize_target_path("Nomo", &nested.to_string_lossy()).unwrap();
+        assert_eq!(t2, t1, "repeated trailing program names must collapse");
+        assert!(!created2);
+        let (t3, _, _) = normalize_target_path("Nomo", &t1).unwrap();
+        assert_eq!(t3, t1);
+        std::fs::write(base.join("File.txt"), b"x").unwrap();
+        let bad = normalize_target_path("Nomo", &base.join("File.txt").to_string_lossy()).unwrap_err();
+        assert!(bad.contains("不是目录"), "file target must be rejected: {bad}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn non_empty_destination_overwrites_when_confirmed_and_restores_on_failure() {
+        let base = temp_root("overwrite");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("app.exe"), b"new-app").unwrap();
+        std::fs::write(src.join("sub").join("lib.dll"), b"new-lib").unwrap();
+        std::fs::create_dir_all(dst.join("old")).unwrap();
+        std::fs::write(dst.join("keep.txt"), b"old-data").unwrap();
+        std::fs::write(dst.join("old").join("legacy.bin"), b"legacy").unwrap();
+        let a = sample_assessment(&src, &dst, Vec::new());
+        let r = execute(&a, &MigrateOptions { keep_junction: false, overwrite: true });
+        assert!(r.ok, "overwrite migration should succeed: {:?}", r.error);
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(dst.join("app.exe")).unwrap(), b"new-app");
+        assert_eq!(std::fs::read(dst.join("sub").join("lib.dll")).unwrap(), b"new-lib");
+        assert!(!dst.join("keep.txt").exists(), "old target files must be replaced");
+        assert!(!dst.join("old").exists());
+
+        // 失败场景：覆盖搬迁后改写引用失败，原源目录和被覆盖的原目标目录都要恢复
+        let src2 = base.join("src2");
+        let dst2 = base.join("dst2");
+        std::fs::create_dir_all(src2.join("sub")).unwrap();
+        std::fs::write(src2.join("app.exe"), b"new-app-2").unwrap();
+        std::fs::write(src2.join("sub").join("data.bin"), b"data-2").unwrap();
+        std::fs::create_dir_all(&dst2).unwrap();
+        std::fs::write(dst2.join("original.txt"), b"must-survive").unwrap();
+        let bad_value = format!("{}\\app.exe", util::norm_path(&src2.to_string_lossy()));
+        let refs = vec![Reference {
+            kind: "uninstall".into(), location: r"NO_SUCH_ROOT\Software\X\DisplayIcon".into(), value: bad_value,
+            root: "NO_SUCH_ROOT".into(), path: r"Software\X".into(), name: "DisplayIcon".into(),
+        }];
+        let a2 = sample_assessment(&src2, &dst2, refs);
+        let r2 = execute(&a2, &MigrateOptions { keep_junction: false, overwrite: true });
+        assert!(!r2.ok);
+        assert!(r2.rolled_back, "files and references must roll back: {:?}", r2.error);
+        assert_eq!(std::fs::read(src2.join("app.exe")).unwrap(), b"new-app-2");
+        assert_eq!(std::fs::read(src2.join("sub").join("data.bin")).unwrap(), b"data-2");
+        assert_eq!(std::fs::read(dst2.join("original.txt")).unwrap(), b"must-survive", "previous target contents must be restored");
+        assert!(!dst2.join("app.exe").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cross_volume_copy_preserves_readonly_and_modified_time() {
+        let base = temp_root("meta");
+        let src = base.join("src");
+        let dst = base.join("copy");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        let f = src.join("app.exe");
+        std::fs::write(&f, b"meta-app").unwrap();
+        let src_time = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let fh = std::fs::File::options().write(true).open(&f).unwrap();
+        fh.set_times(std::fs::FileTimes::new().set_modified(src_time)).unwrap();
+        drop(fh);
+        let mut perms = std::fs::metadata(&f).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&f, perms).unwrap();
+        copy_verify(&src, &dst, &mut |_| {}).unwrap();
+        let sm = std::fs::metadata(&f).unwrap();
+        let dm = std::fs::metadata(dst.join("app.exe")).unwrap();
+        assert!(dm.permissions().readonly(), "readonly attribute must be preserved");
+        let diff = dm.modified().unwrap().duration_since(sm.modified().unwrap()).unwrap_or_default().as_secs();
+        assert!(diff <= 2, "modified time should be preserved within 2s, diff={diff}");
+        assert!(dst.join("sub").is_dir());
+        // 清理只读属性后删除测试目录
+        let mut p = sm.permissions(); p.set_readonly(false); let _ = std::fs::set_permissions(&f, p);
+        let mut p2 = dm.permissions(); p2.set_readonly(false); let _ = std::fs::set_permissions(dst.join("app.exe"), p2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
 }
