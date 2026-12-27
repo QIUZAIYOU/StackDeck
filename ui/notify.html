@@ -36,6 +36,7 @@ body{border:1px solid rgba(120,200,255,.28);border-radius:0}
     if (timer) clearTimeout(timer);
     const secs = Number(p.duration || 0);
     if (secs > 0) timer = setTimeout(close, secs * 1000);
+    if (T && p.gen) { const readyGen = Number(p.gen); requestAnimationFrame(function(){ requestAnimationFrame(function(){ T.invoke("notify_ready", { gen: readyGen }).catch(function(){}); }); }); }
   }
   document.getElementById("close").addEventListener("click", (e) => { e.stopPropagation(); close(); });
   document.getElementById("card").addEventListener("click", open);

@@ -1430,6 +1430,9 @@ fn clear_finished_tasks() -> Value { tasks::clear_finished() }
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
 
+#[tauri::command]
+fn notify_ready(gen: u64) -> Value { notify::mark_ready(gen); json!({"ok": true}) }
+
 // 注意：通知相关命令必须是 async。同步 Tauri 命令运行在主线程，
 // 在其中调用窗口的 show()/set_position()/close() 会等待主线程事件循环，造成自锁、按钮一直置灰。
 #[tauri::command]
@@ -1674,7 +1677,7 @@ pub fn run() {
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
-            notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
+            notify_get_payload, notify_ready, notify_close, notify_open_updates, notify_updates_if_needed,
             list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources,
             list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources,
             list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url,

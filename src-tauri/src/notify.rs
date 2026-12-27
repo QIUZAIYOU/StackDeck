@@ -31,24 +31,81 @@ fn position_window(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<(), St
     Ok(())
 }
 
+static GEN_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static READY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DISPLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn mark_ready(gen: u64) {
+    READY_GEN.store(gen, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn wait_removed(app: &AppHandle) {
+    for _ in 0..50 {
+        if app.get_webview_window("update-notify").is_none() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+fn wait_ready(gen: u64) -> bool {
+    for _ in 0..80 {
+        if READY_GEN.load(std::sync::atomic::Ordering::SeqCst) == gen { return true; }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    false
+}
+
 pub fn show(app: &AppHandle, title: &str, body: &str, count: usize, gh: usize, web: usize, wg: usize, ch: usize, sk: usize, duration: u64) -> Result<Value, String> {
-    let payload = json!({"title": title, "body": body, "count": count, "github": gh, "web": web, "winget": wg, "choco": ch, "scoop": sk, "duration": duration});
-    if let Ok(mut g) = payload_cell().lock() { *g = payload.clone(); }
-    // 每次提醒都重建窗口，确保页面重新加载并读取最新 payload，避免复用隐藏窗口时事件丢失。
+    // 先清理旧窗口并等待 WebView 标签真正释放，避免 destroy 尚未完成就重建导致 “already exists”。
     if let Some(win) = app.get_webview_window("update-notify") { let _ = win.destroy(); }
-    let win = WebviewWindowBuilder::new(app, "update-notify", WebviewUrl::App("notify.html".into()))
-        .title("StackDeck 更新提醒")
-        .inner_size(372.0, 118.0)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .visible(false)
-        .build().map_err(|e| format!("创建提醒窗口失败：{e}"))?;
-    position_window(app, &win)?;
-    win.show().map_err(|e| format!("显示提醒窗口失败：{e}"))?;
-    Ok(json!({"ok": true}))
+    wait_removed(app);
+    if let Some(win) = app.get_webview_window("update-notify") { let _ = win.close(); wait_removed(app); }
+    if app.get_webview_window("update-notify").is_some() { return Err("旧提醒窗口尚未关闭，请稍后重试".into()); }
+
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        let gen = GEN_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let payload = json!({"title": title, "body": body, "count": count, "github": gh, "web": web, "winget": wg, "choco": ch, "scoop": sk, "duration": duration, "gen": gen});
+        if let Ok(mut g) = payload_cell().lock() { *g = payload; }
+        READY_GEN.store(0, std::sync::atomic::Ordering::SeqCst);
+        let win = match WebviewWindowBuilder::new(app, "update-notify", WebviewUrl::App("notify.html".into()))
+            .title("StackDeck 更新提醒")
+            .inner_size(372.0, 118.0)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            .visible(false)
+            .build()
+        {
+            Ok(w) => w,
+            Err(e) => { last_err = format!("创建提醒窗口失败：{e}"); wait_removed(app); continue; }
+        };
+        let _ = position_window(app, &win);
+        // 等提醒页完成首次渲染并回报 notify_ready 后再显示窗口，避免 WebView2 白屏被直接展示给用户。
+        if wait_ready(gen) {
+            DISPLAY_GEN.store(gen, std::sync::atomic::Ordering::SeqCst);
+            win.show().map_err(|e| format!("显示提醒窗口失败：{e}"))?;
+            if duration > 0 {
+                let app_guard = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(duration + 3));
+                    // 页面未就绪时兜底清理空白窗口；正常页面由 notify.html 的计时器负责关闭，悬停暂停不受影响。
+                    if DISPLAY_GEN.load(std::sync::atomic::Ordering::SeqCst) == gen && READY_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+                        if let Some(w) = app_guard.get_webview_window("update-notify") { let _ = w.destroy(); }
+                        stackcore::diagnostics::warn("notify", "提醒页面未就绪，已清理空白提醒窗口");
+                    }
+                });
+            }
+            if attempt > 0 { stackcore::diagnostics::info("notify", "提醒窗口首次加载超时，重试后已正常显示"); }
+            return Ok(json!({"ok": true, "attempt": attempt + 1}));
+        }
+        last_err = "提醒页面加载超时（WebView2 未就绪）".into();
+        stackcore::diagnostics::warn("notify", &format!("提醒页面第 {} 次加载未就绪，准备重试", attempt + 1));
+        let _ = win.destroy();
+        wait_removed(app);
+    }
+    Err(last_err)
 }
 
 fn norm_key(s: &str) -> String { s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect() }
