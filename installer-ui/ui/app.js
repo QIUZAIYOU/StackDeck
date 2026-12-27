@@ -21,7 +21,7 @@
     state = await T.invoke("probe");
     $("#rail-version").textContent = state.version;
     $("#done-version").textContent = state.version;
-    $("#path").value = state.target || "D:\\QIAN\\StackDeck";
+    $("#path").value = state.target || "";
     bindWelcome();
   }
   async function start() {

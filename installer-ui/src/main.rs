@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const DEFAULT_TARGET: &str = r"D:\QIAN\StackDeck";
 const PAYLOAD: &[u8] = include_bytes!("../assets/payload.exe");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -25,6 +24,16 @@ struct ProgressView { percent: u32, stage: String, title: String, caption: Strin
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool }
+
+fn default_target() -> String {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("StackDeck").to_string_lossy().to_string();
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        return PathBuf::from(profile).join(r"AppData\Local\StackDeck").to_string_lossy().to_string();
+    }
+    PathBuf::from(r"C:\StackDeck").to_string_lossy().to_string()
+}
 
 fn installed() -> Option<(String, String)> {
     let root = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
@@ -49,7 +58,7 @@ fn probe() -> SetupState {
     let mode = match old.as_ref().map(|x| x.0.as_str()) {
         None => "install", Some(v) if parts(v) < parts(VERSION) => "update", Some(v) if parts(v) == parts(VERSION) => "repair", _ => "downgrade"
     };
-    let target = old.as_ref().map(|x| x.1.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_TARGET.to_string());
+    let target = old.as_ref().map(|x| x.1.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target);
     SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst) }
 }
 
@@ -66,7 +75,7 @@ fn start_install(target: String, auto_launch: bool) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) { return Err("安装正在进行中。".into()); }
     let target = target.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
     if target.len() < 4 || !target.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
-        BUSY.store(false, Ordering::SeqCst); return Err("请填写带盘符的完整安装目录，例如 D:\\QIAN\\StackDeck。".into());
+        BUSY.store(false, Ordering::SeqCst); return Err("请填写带盘符的完整安装目录，例如 C:\\StackDeck。".into());
     }
     if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) {
         BUSY.store(false, Ordering::SeqCst); return Err("这台电脑上的版本比安装程序更新，不能通过它降级。".into());
@@ -149,7 +158,7 @@ fn reset_gate() { BUSY.store(false, Ordering::SeqCst); PROGRESS.lock().unwrap_or
 fn main() {
     // 本机脚本更新走 --silent；不改变应用内更新默认弹出的自定义安装界面。
     if std::env::args().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S")) {
-        let target = installed().map(|(_, location)| location).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_TARGET.to_string());
+        let target = installed().map(|(_, location)| location).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target);
         if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) { std::process::exit(2); }
         match run_engine(&target) {
             Ok(()) => std::process::exit(0),
