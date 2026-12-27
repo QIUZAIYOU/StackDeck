@@ -5,6 +5,7 @@ use tauri::{Emitter, Manager};
 
 pub mod tray;
 pub mod notify;
+pub mod tasks;
 pub mod updater;
 
 /// 关闭窗口时的行为：true = 退回托盘，false = 直接退出
@@ -196,16 +197,16 @@ async fn check_web_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -> V
 
 #[tauri::command]
 async fn install_web_update(id: String) -> Value {
-    match tokio::task::spawn_blocking(move || stackcore::web_updates::install_downloaded(&id)).await {
-        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("安装任务失败: {e}")}),
-    }
+    let name = store::load().web_sources.iter().find(|s| s.id == id).map(|s| s.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("安装 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || stackcore::web_updates::install_downloaded(&id)).await
 }
 
 #[tauri::command]
 async fn download_web_update(id: String) -> Value {
-    match tokio::task::spawn_blocking(move || { let db = store::load(); let src = db.web_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到网页更新源")?; stackcore::web_updates::download(&src) }).await {
-        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("下载任务失败: {e}")}),
-    }
+    let name = store::load().web_sources.iter().find(|s| s.id == id).map(|s| s.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("下载 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || { let db = store::load(); let src = db.web_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到网页更新源")?; stackcore::web_updates::download(&src) }).await
 }
 
 #[tauri::command]
@@ -851,27 +852,9 @@ async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -
 
 #[tauri::command]
 async fn upgrade_winget_source(id: String) -> Value {
-    let joined = tokio::task::spawn_blocking(move || {
-        let db = store::load();
-        let Some(src) = db.winget_sources.iter().find(|w| w.id == id).cloned() else { return Ok::<Value, String>(json!({"ok": false, "error": "找不到这个 Winget 更新源"})); };
-        let out = match stackcore::winget::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
-        inventory::invalidate_cache();
-        let programs = inventory::list_programs().unwrap_or_default();
-        let local = winget_local_for(&src.program, &programs).unwrap_or_default();
-        let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
-        let mut db2 = store::load();
-        if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) {
-            if !local.is_empty() { slot.local_version = local.clone(); }
-            if !latest.is_empty() { slot.latest_version = latest.clone(); }
-            slot.status = "ok".into(); slot.checked_at = util::now_unix();
-            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Winget 升级 · 源上 {}", latest) }
-                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Winget 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
-        }
-        let _ = store::save(&db2);
-        Ok(json!({"ok": true, "message": "Winget 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
-    }).await;
-    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Winget 升级任务失败: {e}")}) }
+    let name = store::load().winget_sources.iter().find(|w| w.id == id).map(|w| w.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("升级 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || Ok(upgrade_winget_now(&id))).await
 }
 
 fn choco_norm_name(s: &str) -> String { winget_norm(&s.replace("++", "plusplus").replace('+', "plus")) }
@@ -1005,27 +988,9 @@ async fn check_chocolatey_sources(ids: Option<Vec<String>>, app: tauri::AppHandl
 
 #[tauri::command]
 async fn upgrade_chocolatey_source(id: String) -> Value {
-    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let db = store::load();
-        let Some(src) = db.chocolatey_sources.iter().find(|c| c.id == id).cloned() else { return Ok(json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"})); };
-        let out = match stackcore::chocolatey::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
-        inventory::invalidate_cache();
-        let programs = inventory::list_programs().unwrap_or_default();
-        let local = choco_local_for(&src.program, &programs).unwrap_or_default();
-        let latest = stackcore::chocolatey::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
-        let mut db2 = store::load();
-        if let Some(slot) = db2.chocolatey_sources.iter_mut().find(|c| c.id == id) {
-            if !local.is_empty() { slot.local_version = local.clone(); }
-            if !latest.is_empty() { slot.latest_version = latest.clone(); }
-            slot.status = "ok".into(); slot.checked_at = util::now_unix();
-            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Chocolatey 升级 · 源上 {}", latest) }
-                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Chocolatey 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
-        }
-        let _ = store::save(&db2);
-        Ok(json!({"ok": true, "message": "Chocolatey 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
-    }).await;
-    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Chocolatey 升级任务失败: {e}")}) }
+    let name = store::load().chocolatey_sources.iter().find(|c| c.id == id).map(|c| c.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("升级 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || Ok(upgrade_chocolatey_now(&id))).await
 }
 
 /// 自动匹配 Chocolatey 包：优先用本机 choco list 读已安装包；没装 choco 时，对已安装程序按名称生成候选包 ID，并发查询社区源确认。
@@ -1211,27 +1176,9 @@ async fn check_scoop_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) ->
 
 #[tauri::command]
 async fn upgrade_scoop_source(id: String) -> Value {
-    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let db = store::load();
-        let Some(src) = db.scoop_sources.iter().find(|s| s.id == id).cloned() else { return Ok(json!({"ok": false, "error": "找不到这个 Scoop 更新源"})); };
-        let out = match stackcore::scoop::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return Ok(json!({"ok": false, "error": e})) };
-        inventory::invalidate_cache();
-        let programs = inventory::list_programs().unwrap_or_default();
-        let local = choco_local_for(&src.program, &programs).unwrap_or_default();
-        let latest = stackcore::scoop::check(&src.package_id).map(|(v, _)| v).unwrap_or_else(|_| src.latest_version.clone());
-        let mut db2 = store::load();
-        if let Some(slot) = db2.scoop_sources.iter_mut().find(|s| s.id == id) {
-            if !local.is_empty() { slot.local_version = local.clone(); }
-            if !latest.is_empty() { slot.latest_version = latest.clone(); }
-            slot.status = "ok".into(); slot.checked_at = util::now_unix();
-            slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Scoop 升级 · 源上 {}", latest) }
-                else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Scoop 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
-                else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
-        }
-        let _ = store::save(&db2);
-        Ok(json!({"ok": true, "message": "Scoop 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()}))
-    }).await;
-    match joined { Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("Scoop 升级任务失败: {e}")}) }
+    let name = store::load().scoop_sources.iter().find(|s| s.id == id).map(|s| s.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("升级 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || Ok(upgrade_scoop_now(&id))).await
 }
 
 fn auto_bind_scoop_now() -> Result<Value, String> {
@@ -1323,6 +1270,162 @@ fn open_external_url(url: String) -> Value {
     if !(u.starts_with("https://") || u.starts_with("http://")) { return json!({"ok": false, "error": "只支持 http/https 链接"}); }
     json!({"ok": stackcore::util::open_url(u)})
 }
+
+async fn tracked_task<F>(kind: &str, title: &str, id: String, name: String, f: F) -> Value
+where F: FnOnce() -> Result<Value, String> + Send + 'static {
+    let task_id = tasks::create(kind, title, &[(id, name)]);
+    tasks::step_start(&task_id, 0);
+    tasks::set_detail(&task_id, title);
+    let joined = tokio::task::spawn_blocking(f).await;
+    let val = match joined {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(e) => json!({"ok": false, "error": format!("后台任务失败: {e}")}),
+    };
+    let ok = val.get("ok").and_then(Value::as_bool) != Some(false);
+    let detail = val.get("message").and_then(Value::as_str).or_else(|| val.get("error").and_then(Value::as_str)).unwrap_or(if ok { "完成" } else { "失败" }).to_string();
+    tasks::step_done(&task_id, 0, ok, &detail);
+    tasks::finish(&task_id);
+    val
+}
+
+fn upgrade_winget_now(id: &str) -> Value {
+    let db = store::load();
+    let Some(src) = db.winget_sources.iter().find(|w| w.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Winget 更新源"}); };
+    let out = match stackcore::winget::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    inventory::invalidate_cache();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let local = winget_local_for(&src.program, &programs).unwrap_or_default();
+    let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+    let mut db2 = store::load();
+    if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) {
+        if !local.is_empty() { slot.local_version = local.clone(); }
+        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        slot.status = "ok".into(); slot.checked_at = util::now_unix();
+        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Winget 升级 · 源上 {}", latest) }
+            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Winget 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+    }
+    let _ = store::save(&db2);
+    json!({"ok": true, "message": "Winget 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+}
+
+fn upgrade_chocolatey_now(id: &str) -> Value {
+    let db = store::load();
+    let Some(src) = db.chocolatey_sources.iter().find(|c| c.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Chocolatey 更新源"}); };
+    let out = match stackcore::chocolatey::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    inventory::invalidate_cache();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+    let latest = stackcore::chocolatey::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+    let mut db2 = store::load();
+    if let Some(slot) = db2.chocolatey_sources.iter_mut().find(|c| c.id == id) {
+        if !local.is_empty() { slot.local_version = local.clone(); }
+        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        slot.status = "ok".into(); slot.checked_at = util::now_unix();
+        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Chocolatey 升级 · 源上 {}", latest) }
+            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Chocolatey 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+    }
+    let _ = store::save(&db2);
+    json!({"ok": true, "message": "Chocolatey 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+}
+
+fn upgrade_scoop_now(id: &str) -> Value {
+    let db = store::load();
+    let Some(src) = db.scoop_sources.iter().find(|s| s.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Scoop 更新源"}); };
+    let out = match stackcore::scoop::upgrade(&src.package_id) { Ok(o) => o, Err(e) => return json!({"ok": false, "error": e}) };
+    inventory::invalidate_cache();
+    let programs = inventory::list_programs().unwrap_or_default();
+    let local = choco_local_for(&src.program, &programs).unwrap_or_default();
+    let latest = stackcore::scoop::check(&src.package_id).map(|(v, _)| v).unwrap_or_else(|_| src.latest_version.clone());
+    let mut db2 = store::load();
+    if let Some(slot) = db2.scoop_sources.iter_mut().find(|s| s.id == id) {
+        if !local.is_empty() { slot.local_version = local.clone(); }
+        if !latest.is_empty() { slot.latest_version = latest.clone(); }
+        slot.status = "ok".into(); slot.checked_at = util::now_unix();
+        slot.reason = if slot.local_version.trim().is_empty() { format!("已执行 Scoop 升级 · 源上 {}", latest) }
+            else if updates::compare_version(&latest, &slot.local_version) == std::cmp::Ordering::Greater { format!("Scoop 已执行，但本机登记仍为本地 {} ，源上 {}", slot.local_version, latest) }
+            else { format!("已是最新：本地 {} ，源上 {}", slot.local_version, latest) };
+    }
+    let _ = store::save(&db2);
+    json!({"ok": true, "message": "Scoop 升级完成", "output": out.chars().rev().take(500).collect::<String>().chars().rev().collect::<String>()})
+}
+
+fn value_ok(v: &Value) -> Result<String, String> {
+    if v.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(v.get("error").and_then(Value::as_str).unwrap_or("操作失败").to_string());
+    }
+    Ok(v.get("message").and_then(Value::as_str).unwrap_or("升级完成").to_string())
+}
+
+fn execute_update_item(item: &Value) -> Result<String, String> {
+    let kind = item.get("kind").and_then(Value::as_str).unwrap_or("");
+    let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+    if id.is_empty() { return Err("更新项缺少 id".into()); }
+    match kind {
+        "scoop" => value_ok(&upgrade_scoop_now(id)),
+        "choco" => value_ok(&upgrade_chocolatey_now(id)),
+        "winget" => value_ok(&upgrade_winget_now(id)),
+        "web" => {
+            let db = store::load();
+            let src = db.web_sources.iter().find(|w| w.id == id).cloned().ok_or("找不到网页更新源")?;
+            if !src.download_ready {
+                let dl = stackcore::web_updates::download(&src)?;
+                value_ok(&dl)?;
+            }
+            let up = stackcore::web_updates::install_downloaded(id)?;
+            let mut msg = value_ok(&up)?;
+            if up.get("restart").and_then(Value::as_bool) == Some(true) { msg.push_str("（需重启）"); }
+            Ok(msg)
+        }
+        _ => {
+            let dl = stackcore::features::download_update(id)?;
+            value_ok(&dl)?;
+            let up = stackcore::features::run_upgrade(id, true)?;
+            let mut msg = value_ok(&up)?;
+            if up.get("restart").and_then(Value::as_bool) == Some(true) { msg.push_str("（需重启）"); }
+            Ok(msg)
+        }
+    }
+}
+
+/// 启动一次后台更新任务（单个或批量）。任务在独立线程中按顺序执行，页面刷新/切换不影响。
+#[tauri::command]
+fn start_update_batch(items: Vec<Value>) -> Value {
+    if items.is_empty() { return json!({"ok": false, "error": "没有要更新的程序"}); }
+    let entries: Vec<(String, String)> = items.iter().map(|it| {
+        let id = it.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = it.get("program").and_then(Value::as_str).or_else(|| it.get("name").and_then(Value::as_str)).unwrap_or("程序").to_string();
+        (id, name)
+    }).collect();
+    let title = if entries.len() == 1 { format!("更新 {}", entries[0].1) } else { format!("更新 {} 个程序", entries.len()) };
+    let task_id = tasks::create("update", &title, &entries);
+    let tid = task_id.clone();
+    std::thread::spawn(move || {
+        let n = items.len();
+        for (i, item) in items.iter().enumerate() {
+            let name = item.get("program").and_then(Value::as_str).unwrap_or("程序");
+            tasks::step_start(&tid, i);
+            tasks::set_detail(&tid, &format!("正在更新 {}（{}/{}）", name, i + 1, n));
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_update_item(item))).unwrap_or_else(|_| Err("更新任务异常中止".into()));
+            match res {
+                Ok(msg) => tasks::step_done(&tid, i, true, &msg),
+                Err(e) => tasks::step_done(&tid, i, false, &e),
+            }
+        }
+        inventory::invalidate_cache();
+        tasks::finish(&tid);
+        stackcore::diagnostics::info("tasks", &format!("后台更新任务 {} 结束", tid));
+    });
+    json!({"ok": true, "task_id": task_id})
+}
+
+#[tauri::command]
+fn list_tasks() -> Value { tasks::list() }
+
+#[tauri::command]
+fn clear_finished_tasks() -> Value { tasks::clear_finished() }
 
 #[tauri::command]
 fn notify_get_payload() -> Value { notify::get_payload() }
@@ -1451,16 +1554,16 @@ fn download_progress(id: String) -> Value { stackcore::features::download_progre
 
 #[tauri::command]
 async fn download_update(id: String) -> Value {
-    match tokio::task::spawn_blocking(move || stackcore::features::download_update(&id)).await {
-        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("下载任务失败: {e}")}),
-    }
+    let name = store::load().sources.iter().find(|s| s.id == id).map(|s| s.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("下载 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || stackcore::features::download_update(&id)).await
 }
 
 #[tauri::command]
 async fn run_upgrade(id: String, allow_unsigned: Option<bool>) -> Value {
-    match tokio::task::spawn_blocking(move || stackcore::features::run_upgrade(&id, allow_unsigned.unwrap_or(false))).await {
-        Ok(Ok(v)) => v, Ok(Err(e)) => json!({"ok": false, "error": e}), Err(e) => json!({"ok": false, "error": format!("升级任务失败: {e}")}),
-    }
+    let name = store::load().sources.iter().find(|s| s.id == id).map(|s| s.program.clone()).unwrap_or_else(|| id.clone());
+    let title = format!("安装 {}", name);
+    tracked_task("update", &title, id.clone(), name.clone(), move || stackcore::features::run_upgrade(&id, allow_unsigned.unwrap_or(false))).await
 }
 
 #[tauri::command]
@@ -1574,7 +1677,8 @@ pub fn run() {
             notify_get_payload, notify_close, notify_open_updates, notify_updates_if_needed,
             list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources,
             list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources,
-            list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url
+            list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url,
+            start_update_batch, list_tasks, clear_finished_tasks
         ])
         .setup(|app| {
             use tauri::Manager;

@@ -92,6 +92,38 @@
   }
 
   /* 自绘标题栏：按钮、最大化图标切换、管理员标识 */
+  function setupTaskCenter() {
+    if (window.__sdTaskCenter || window.__sdTaskCenterReady) return;
+    const btn = $("[data-task-toggle]"); if (!btn) return;
+    window.__sdTaskCenterReady = true;
+    const pop = document.createElement("section"); pop.className = "task-pop"; pop.id = "task-pop"; pop.hidden = true; pop.setAttribute("aria-label", "当前任务");
+    pop.innerHTML = '<div class="task-pop-head"><div><strong>当前任务</strong><span class="small muted" data-task-summary></span></div><button class="link-btn" type="button" data-task-clear>清理已完成</button></div><div class="task-pop-list" data-task-list></div>';
+    document.body.appendChild(pop);
+    const listEl = $("[data-task-list]", pop), sumEl = $("[data-task-summary]", pop);
+    let open = false, timer = null, running = 0, tasks = [];
+    const label = (st, progress) => st === "running" ? ("进行中 " + Number(progress || 0) + "%") : st === "done" ? "已完成" : st === "partial" ? "部分完成" : "失败";
+    const render = (out) => {
+      tasks = out.tasks || []; running = Number(out.running || 0);
+      const badge = $("[data-task-badge]", btn);
+      if (badge) { badge.hidden = running <= 0; badge.textContent = running > 0 ? String(running) : ""; }
+      btn.classList.toggle("is-busy", running > 0);
+      if (!open) return;
+      sumEl.textContent = running + " 个进行中 · " + Math.max(0, tasks.length - running) + " 个已结束";
+      listEl.innerHTML = tasks.length ? tasks.slice(0, 12).map((t) => '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span></div><div class="task-item-detail">' + esc(t.detail || "") + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + (Array.isArray(t.steps) && t.steps.length ? '<div class="task-steps">' + t.steps.map((st) => '<div class="task-step is-' + esc(st.status) + '"><span class="task-step-dot"></span><div class="task-step-main"><strong>' + esc(st.name || st.id) + '</strong>' + (st.detail ? ' · ' + esc(st.detail) : '') + '</div></div>').join("") + '</div>' : '') + '</article>').join("") : '<div class="task-empty">没有正在进行的任务。批量更新和单个更新会在后台运行，切换页面不会中断。</div>';
+    };
+    const poll = async () => {
+      try { const out = await invoke("list_tasks"); if (out && out.ok) render(out); } catch (_) {}
+      schedule();
+    };
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, open ? 700 : (running > 0 ? 900 : 2800)); };
+    btn.onclick = (e) => { e.stopPropagation(); open = !open; pop.hidden = !open; btn.classList.toggle("is-open", open); if (open) poll(); else schedule(); };
+    pop.addEventListener("click", (e) => { if (e.target.closest("[data-task-clear]")) { invoke("clear_finished_tasks").then(poll).catch(() => {}); } });
+    document.addEventListener("click", (e) => { if (open && !pop.contains(e.target) && !btn.contains(e.target)) { open = false; pop.hidden = true; btn.classList.remove("is-open"); schedule(); } });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) { open = false; pop.hidden = true; btn.classList.remove("is-open"); schedule(); } });
+    window.__sdTaskCenter = { poll, open: () => { open = true; pop.hidden = false; btn.classList.add("is-open"); poll(); } };
+    poll();
+  }
+
   function wireChrome() {
     const controls = {
       minimize: () => invoke("win_minimize"),
@@ -1499,6 +1531,7 @@
     let filterMode = "all";
     let query = "";
     let busy = false;
+    let activeTask = null;
     let summary = "";
     let lastResults = [];
     let selectedDetail = null;
@@ -1578,6 +1611,10 @@
     const renderCallout = () => {
       if (!callout) return;
       callout.style.display = "";
+      if (activeTask && activeTask.status === "running") {
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。</div>';
+        return;
+      }
       if (summary) {
         callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg><div><strong>' + esc(summary) + '</strong>' + (lastResults.length ? ' <button class="link-btn" type="button" data-up-show-result>查看结果</button>' : '') + '</div>';
       } else {
@@ -1634,7 +1671,7 @@
             + '<label class="up-check-wrap" title="加入一键更新"><input type="checkbox" data-up-check="' + esc(s.id) + '" ' + (selected.has(s.id) ? "checked " : "") + ((busy || s.done) ? "disabled " : "") + 'aria-label="选择 ' + esc(s.program) + '"><span class="up-order">#' + idx + '</span></label>'
             + '<span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-' + icon + '"></use></svg></span>'
             + '<div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(s.program) + '</span>' + sourceTag(s) + (s.prerelease ? '<span class="tag tag-warn">预发布</span>' : '<span class="tag tag-ok">稳定版</span>') + (s.done ? '<span class="tag tag-ok">已更新</span>' : '') + '</div>'
-            + '<div class="soft-sub"><span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.__scoop ? "由 Scoop 升级" : s.__choco ? "由 Chocolatey 升级" : s.__winget ? "由 Winget 升级" : (s.download_ready ? "安装包已就绪" : "尚未下载")) + '</span></div>'
+            + '<div class="soft-sub">' + ((s.__scoop || s.__choco || s.__winget) ? ('<span>' + esc(s.repo) + '</span><span class="dot"></span><span>由 ' + (s.__scoop ? "Scoop" : s.__choco ? "Chocolatey" : "Winget") + ' 升级</span>') : ('<span>' + esc(s.repo) + '</span><span class="dot"></span><span>' + esc(s.asset || "未匹配") + '</span><span class="dot"></span><span>' + (s.download_ready ? "安装包已就绪" : "尚未下载") + '</span>')) + '</div>'
             + '<div class="small muted" data-up-state>' + esc(states.get(s.id) || "") + '</div>'
             + '<div class="up-progress" data-up-progress hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div></div>'
             + '<div class="soft-side"><span class="version-chip is-update">' + esc(s.local_version || "?") + ' → ' + esc(s.latest_version) + '</span><span class="tag ' + (s.done ? "tag-ok" : selected.has(s.id) ? "tag-ok" : "tag-muted") + '">' + (s.done ? "已完成" : selected.has(s.id) ? "已选中" : "未选中") + '</span></div>'
@@ -1777,44 +1814,61 @@
         return;
       }
       if (btn.hasAttribute("data-up-one")) {
-        await withBusy(async () => {
-          const okText = s.__scoop ? ("用 Scoop 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 scoop update " + (s.package_id || "") + "，本机需已安装 Scoop。") : s.__choco ? ("用 Chocolatey 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 choco upgrade " + (s.package_id || "") + " -y，可能需要管理员权限；本机需已安装 Chocolatey。") : s.__winget ? ("用 Winget 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 winget upgrade --id " + (s.package_id || "") + " --exact --silent，可能需要管理员权限或应用自身确认。") : s.__web ?  ("下载并追踪安装 " + s.program + " " + s.latest_version + "？\n会下载安装包（已下载则直接使用），静默安装并记录安装前后的系统变化。") : ("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？");
-          if (!(await sdConfirm(okText, { title: s.__scoop ? "用 Scoop 升级" : s.__choco ? "用 Chocolatey 升级" : s.__winget ? "用 Winget 升级" : s.__web ? "下载并追踪安装" : "一键更新" }))) return;
-          summary = ""; lastResults = []; paint();
-          const res = await runPipeline(s);
-          lastResults = [{ program: s.program, ok: res.ok, message: res.ok ? ("已更新：" + res.msg) : res.msg }]; summary = res.ok ? "更新完成：成功 1 个" : "更新失败：失败 1 个"; paint();
-          if (res.ok) toast("已更新 " + s.program); else toast(s.program + " 更新失败：" + res.msg, true);
-          showResultDialog(lastResults, "更新结果");
-        });
+        const okText = s.__scoop ? ("用 Scoop 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 scoop update " + (s.package_id || "") + "，本机需已安装 Scoop。") : s.__choco ? ("用 Chocolatey 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 choco upgrade " + (s.package_id || "") + " -y，可能需要管理员权限；本机需已安装 Chocolatey。") : s.__winget ? ("用 Winget 升级 " + s.program + " 到 " + s.latest_version + "？\n会调用 winget upgrade --id " + (s.package_id || "") + " --exact --silent，可能需要管理员权限或应用自身确认。") : s.__web ?  ("下载并追踪安装 " + s.program + " " + s.latest_version + "？\n会下载安装包（已下载则直接使用），静默安装并记录安装前后的系统变化。") : ("一键更新 " + s.program + "：下载 → 验证 SHA-256 → 静默安装，继续吗？");
+        await startBackendUpdate([s], okText, s.__scoop ? "用 Scoop 升级" : s.__choco ? "用 Chocolatey 升级" : s.__winget ? "用 Winget 升级" : s.__web ? "下载并追踪安装" : "一键更新", "开始更新");
       }
     });
     root.addEventListener("change", (e) => {
       const cb = e.target.closest("[data-up-check]"); if (cb) { if (busy || !cb.dataset.upCheck) return; if (cb.checked) selected.add(cb.dataset.upCheck); else selected.delete(cb.dataset.upCheck); paint(); return; }
       const sortSel = e.target.closest("#up-sort"); if (sortSel) { if (busy) { sortSel.value = sortMode; return; } sortMode = sortSel.value; try { localStorage.setItem(SORT_KEY, sortMode); } catch (_) { /* 忽略存储异常 */ } if (sortMode === "manual") persistManual(ordered.map((s) => s.id)); paint(); }
     });
+    const taskItemsFor = (targets) => targets.map((s) => ({ id: s.id, program: s.program, kind: s.__scoop ? "scoop" : s.__choco ? "choco" : s.__winget ? "winget" : s.__web ? "web" : "github" }));
+    let activeTaskId = null, taskTimer = null;
+    const stopTaskWatch = () => { if (taskTimer) { clearInterval(taskTimer); taskTimer = null; } };
+    const applyTaskToRows = (task) => {
+      for (const st of task.steps || []) {
+        if (st.status === "running") setState(st.id, st.detail && st.detail !== "进行中…" ? st.detail : "正在处理…");
+        else if (st.status === "ok") setState(st.id, "已更新：" + (st.detail || "升级完成"));
+        else if (st.status === "error") setState(st.id, "失败：" + shortMsg(st.detail || "升级失败"));
+      }
+    };
+    const watchTask = (taskId) => {
+      stopTaskWatch(); activeTaskId = taskId;
+      const tick = async () => {
+        let out; try { out = await invoke("list_tasks"); } catch (_) { return; }
+        const task = out && out.ok && (out.tasks || []).find((t) => t.id === taskId); if (!task) return;
+        activeTask = task; applyTaskToRows(task);
+        if (task.status === "running") { busy = true; setTopMeta("后台更新中：" + String(task.progress || 0) + "%"); paint(); return; }
+        busy = false; activeTask = null; stopTaskWatch();
+        const results = (task.steps || []).map((st) => { const it = readyItems.find((x) => x.id === st.id); return { program: (it && it.program) || st.name || st.id, ok: st.status === "ok", message: st.detail || "" }; });
+        for (const st of task.steps || []) { if (st.status === "ok") { const ix = readyItems.findIndex((x) => x.id === st.id); if (ix >= 0) { const rid = readyItems[ix].id; readyItems[ix].done = true; readyItems.splice(ix, 1); selected.delete(rid); if (selectedDetail === rid) selectedDetail = null; } } }
+        const okCount = results.filter((x) => x.ok).length, failCount = results.length - okCount;
+        summary = "后台更新完成：成功 " + okCount + " 个，失败 " + failCount + " 个"; lastResults = results; paint();
+        toast(failCount ? ("后台更新完成：成功 " + okCount + "，失败 " + failCount) : ("后台更新完成：已成功更新 " + okCount + " 个"), failCount > 0);
+        showResultDialog(results, "更新结果"); if (window.__sdTaskCenter && window.__sdTaskCenter.poll) window.__sdTaskCenter.poll();
+      };
+      tick(); taskTimer = setInterval(tick, 750);
+    };
+    const startBackendUpdate = async (targets, confirmText, confirmTitle, okText) => {
+      if (busy) return;
+      if (!(await sdConfirm(confirmText, { title: confirmTitle, okText: okText }))) return;
+      busy = true; summary = ""; lastResults = []; activeTask = null; paint();
+      try {
+        const out = await invoke("start_update_batch", { items: taskItemsFor(targets) });
+        if (!out || !out.ok) { busy = false; toast((out && out.error) || "启动后台任务失败", true); paint(); return; }
+        toast("已转入后台任务，切换页面不会中断"); watchTask(out.task_id);
+      } catch (e) { busy = false; toast(String(e), true); paint(); }
+    };
     const runSelected = async () => {
       if (busy) return;
       const targets = ordered.filter((s) => selected.has(s.id) && !s.done);
       if (!targets.length) { toast("没有选中待更新的程序", true); return; }
       const lines = targets.map((s, i) => (i + 1) + ". " + s.program + "  " + (s.local_version || "?") + " → " + s.latest_version).join("\n");
-      if (!(await sdConfirm("按当前列表顺序一键更新 " + targets.length + " 个程序？\n\n" + lines + "\n\n将依次下载、验证 SHA-256 并静默安装；单个失败不会中断后面的项目。", { title: "一键更新", okText: "开始更新" }))) return;
-      busy = true; summary = ""; lastResults = []; paint();
-      const results = [];
-      for (let i = 0; i < targets.length; i++) {
-        const s = targets[i];
-        if (callout) { callout.style.display = ""; callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>正在按顺序更新：第 ' + (i + 1) + ' / ' + targets.length + ' 个 · ' + esc(s.program) + '</strong> 下载并校验后安装，单个失败不会中断后续。</div>'; }
-        let res; try { res = await runPipeline(s); } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "batch-update", s.program + "：" + msg); res = { ok: false, msg }; }
-        results.push({ program: s.program, ok: res.ok, message: res.ok ? (res.msg || "升级完成") : res.msg });
-      }
-      busy = false;
-      const okCount = results.filter((x) => x.ok).length; const failCount = results.length - okCount;
-      lastResults = results; summary = "按顺序安装完成：成功 " + okCount + " 个，失败 " + failCount + " 个";
-      paint();
-      toast(failCount ? ("批量更新完成：成功 " + okCount + "，失败 " + failCount) : ("批量更新完成：已成功更新 " + okCount + " 个"), failCount > 0);
-      showResultDialog(results, "更新结果");
+      await startBackendUpdate(targets, "按当前列表顺序一键更新 " + targets.length + " 个程序？\n\n" + lines + "\n\n将依次执行更新，单个失败不会中断后面的项目。任务会转到后台运行，切换页面可在标题栏任务图标查看进度。", "一键更新", "开始更新");
     };
     const runBtn = $("#up-run-selected", root); if (runBtn) runBtn.onclick = runSelected;
     paint();
+    invoke("list_tasks").then((out) => { if (!out || !out.ok) return; const run = (out.tasks || []).find((t) => t.kind === "update" && t.status === "running" && (t.steps || []).some((st) => readyItems.some((s) => s.id === st.id))); if (run) { busy = true; watchTask(run.id); } }).catch(() => {});
   }
 
   async function renderUninstall() {
@@ -2141,6 +2195,7 @@
   (async function boot() {
     wireChrome();
     markAdmin();
+    setupTaskCenter();
     try {
       try {
         const ls = await invoke("get_settings");
