@@ -26,13 +26,22 @@ struct ProgressView { percent: u32, stage: String, title: String, caption: Strin
 struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool }
 
 fn default_target() -> String {
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local).join("StackDeck").to_string_lossy().to_string();
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r"AppData\Local")));
+    match local {
+        Some(dir) => dir.join("Programs").join("StackDeck").to_string_lossy().to_string(),
+        None => r"C:\Program Files\StackDeck".to_string(),
     }
-    if let Some(profile) = std::env::var_os("USERPROFILE") {
-        return PathBuf::from(profile).join(r"AppData\Local\StackDeck").to_string_lossy().to_string();
-    }
-    PathBuf::from(r"C:\StackDeck").to_string_lossy().to_string()
+}
+
+// 旧版安装器把开发机路径写死成默认值；升级时不再把它当推荐目录，其他自定义目录仍沿用。
+fn ui_target(old: &Option<(String, String)>) -> String {
+    const LEGACY_TARGET: &str = r"D:\QIAN\StackDeck";
+    old.as_ref()
+        .map(|x| x.1.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(LEGACY_TARGET))
+        .unwrap_or_else(default_target)
 }
 
 fn installed() -> Option<(String, String)> {
@@ -58,7 +67,7 @@ fn probe() -> SetupState {
     let mode = match old.as_ref().map(|x| x.0.as_str()) {
         None => "install", Some(v) if parts(v) < parts(VERSION) => "update", Some(v) if parts(v) == parts(VERSION) => "repair", _ => "downgrade"
     };
-    let target = old.as_ref().map(|x| x.1.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target);
+    let target = ui_target(&old);
     SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst) }
 }
 
@@ -69,6 +78,20 @@ fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &s
 
 #[tauri::command]
 fn poll_progress() -> Option<ProgressView> { PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+#[tauri::command]
+async fn pick_folder(current: Option<String>) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择 StackDeck 安装目录");
+    if let Some(dir) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(dir.trim_matches('"'));
+        if p.is_dir() {
+            dialog = dialog.set_directory(p);
+        } else if let Some(parent) = p.parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(parent);
+        }
+    }
+    dialog.pick_folder().await.map(|h| h.path().to_string_lossy().to_string())
+}
 
 #[tauri::command]
 fn start_install(target: String, auto_launch: bool) -> Result<(), String> {
@@ -169,7 +192,7 @@ fn main() {
         }
     }
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![probe, start_install, poll_progress, launch_app, close_setup, reset_gate])
+        .invoke_handler(tauri::generate_handler![probe, start_install, poll_progress, pick_folder, launch_app, close_setup, reset_gate])
         .setup(|app| {
             if let Some(win) = app.get_webview_window("setup") { let _ = win.show(); let _ = win.set_focus(); }
             Ok(())

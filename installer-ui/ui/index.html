@@ -21,6 +21,7 @@
     .finish-list { margin-top: 12px; }
     .mode-note { margin-top: 8px; }
     .field[readonly] { background: var(--surface-2); color: var(--muted); }
+    .field-browse { flex: none; min-height: 32px; height: 32px; padding: 0 12px; }
   </style>
 </head>
 <body>
@@ -36,8 +37,9 @@
       <p class="inst-eyebrow">安装程序</p>
       <h1 class="inst-title" id="welcome-title">先把 StackDeck 装到这台电脑上。</h1>
       <p class="inst-lede" id="welcome-lede">装好之后它会扫描已安装的程序、找可用的更新源，并在你装东西时拍快照。</p>
-      <div class="field-row" style="margin-top:18px">
+      <div class="field-row" style="margin-top:18px;align-items:flex-end">
         <div style="flex:1;min-width:0"><label class="field-label" for="path">安装位置</label><input class="field" id="path" type="text" placeholder="例如 C:\StackDeck" aria-label="安装位置" spellcheck="false" autocomplete="off"></div>
+        <button class="inst-secondary field-browse" id="browse" type="button">选择文件夹…</button>
       </div>
       <p class="opt-hint" style="margin-top:6px">程序和界面在这里，数据保存在安装目录的 data 下。覆盖安装不会清掉原有记录。</p>
       <label class="opt" style="margin-top:12px"><input id="auto-launch" type="checkbox" checked><span>安装完成后启动 StackDeck</span></label>
@@ -105,6 +107,12 @@
       show("progress"); poll();
     } catch (e) { $("#go").disabled = false; $("#error-message").textContent = String(e); show("error"); }
   }
+  $("#browse").onclick = async () => {
+    try {
+      const picked = await T.invoke("pick_folder", { current: $("#path").value.trim() });
+      if (picked) $("#path").value = picked;
+    } catch (e) { $("#error-message").textContent = "无法打开文件夹选择窗口：" + String(e); show("error"); }
+  };
   function paintSteps(stage, percent) {
     const order = ["prepare", "replace", "register", "verify"];
     const current = stage === "done" ? order.length : Math.max(0, order.indexOf(stage));

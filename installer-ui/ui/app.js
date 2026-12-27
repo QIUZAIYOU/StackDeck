@@ -32,6 +32,12 @@
       show("progress"); poll();
     } catch (e) { $("#go").disabled = false; $("#error-message").textContent = String(e); show("error"); }
   }
+  $("#browse").onclick = async () => {
+    try {
+      const picked = await T.invoke("pick_folder", { current: $("#path").value.trim() });
+      if (picked) $("#path").value = picked;
+    } catch (e) { $("#error-message").textContent = "无法打开文件夹选择窗口：" + String(e); show("error"); }
+  };
   function paintSteps(stage, percent) {
     const order = ["prepare", "replace", "register", "verify"];
     const current = stage === "done" ? order.length : Math.max(0, order.indexOf(stage));
