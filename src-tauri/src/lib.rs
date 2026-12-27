@@ -762,22 +762,27 @@ fn list_winget_sources() -> Value {
     let mut db = store::load();
     let programs = inventory::list_programs().unwrap_or_default();
     let mut changed = false;
+    // 只有在本地版本为空时才用程序名匹配兜底；已安装版本以 winget list 的包 ID 对账结果为准。
     for w in db.winget_sources.iter_mut() {
-        if let Some(v) = winget_local_for(&w.program, &programs) { if w.local_version != v { w.local_version = v; changed = true; } }
+        if w.local_version.trim().is_empty() { if let Some(v) = winget_local_for(&w.program, &programs) { w.local_version = v; changed = true; } }
     }
-    if changed { let _ = store::save(&db); }
-    // 修复旧版本遗留：升级后程序名带版本号变化，导致此前只按程序名刷新时残留“本机登记仍为本地旧版本”的记录；按 winget list 的包 ID 对账一次。
-    if db.winget_sources.iter().any(|w| w.reason.contains("本机登记仍为本地")) {
+    // 历史数据/外部升级对账：旧记录 reason 带“来自 winget list”或“本机登记仍为本地”时，按包 ID 从 winget list 回写真实版本与最新程序名（Python 等版本格式与注册表 DisplayVersion 不同，不能用注册表值覆盖）。
+    let needs_reconcile = db.winget_sources.iter().any(|w| w.status == "ok" && (w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list")));
+    if needs_reconcile {
         if let Ok(rows) = stackcore::winget::list_installed() {
-            let map: std::collections::HashMap<String, String> = rows.into_iter().map(|r| (r.id.to_lowercase(), r.version)).collect();
+            let map: std::collections::HashMap<String, (String, String)> = rows.into_iter().map(|r| (r.id.to_lowercase(), (r.name, r.version))).collect();
             let mut fixed = false;
             for w in db.winget_sources.iter_mut() {
-                if !w.reason.contains("本机登记仍为本地") { continue; }
-                if let Some(ver) = map.get(&w.package_id.to_lowercase()) {
-                    if !ver.trim().is_empty() { w.local_version = ver.trim().to_string(); }
+                if w.status != "ok" { continue; }
+                let Some((name, ver)) = map.get(&w.package_id.to_lowercase()) else { continue; };
+                let mut touched = false;
+                if !ver.trim().is_empty() && w.local_version != ver.trim() { w.local_version = ver.trim().to_string(); touched = true; }
+                if !name.trim().is_empty() && w.program != name.trim() && (w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list")) { w.program = name.trim().to_string(); touched = true; }
+                let explicit_failure = w.reason.starts_with("升级失败") || w.reason.starts_with("升级未完成") || w.reason.starts_with("升级后无法确认");
+                if (touched || w.reason.contains("本机登记仍为本地")) && !explicit_failure {
                     w.reason = if updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", w.local_version, w.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", w.local_version, w.latest_version) };
-                    w.checked_at = util::now_unix(); fixed = true;
                 }
+                if touched { w.checked_at = util::now_unix(); fixed = true; }
             }
             if fixed { changed = true; }
         }
@@ -843,9 +848,15 @@ async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -
     let joined = tokio::task::spawn_blocking(move || {
         let db = store::load();
         let targets: Vec<store::WingetSource> = db.winget_sources.iter().filter(|w| ids.as_ref().map(|list| list.iter().any(|id| id == &w.id)).unwrap_or(true)).cloned().collect();
+        // 核对时同步从 winget list 刷新真实已安装版本（包 ID 为准），避免程序名带版本号变化导致本地版本对不上。
+        let installed_map: std::collections::HashMap<String, (String, String)> = stackcore::winget::list_installed().unwrap_or_default().into_iter().map(|r| (r.id.to_lowercase(), (r.name, r.version))).collect();
         let checked: Vec<store::WingetSource> = std::thread::scope(|scope| {
-            let handles: Vec<_> = targets.into_iter().map(|mut w| scope.spawn(move || {
+            let handles: Vec<_> = targets.into_iter().map(|mut w| { let imap = &installed_map; scope.spawn(move || {
                 w.checked_at = util::now_unix();
+                if let Some((name, ver)) = imap.get(&w.package_id.to_lowercase()) {
+                    if !ver.trim().is_empty() { w.local_version = ver.trim().to_string(); }
+                    if !name.trim().is_empty() { w.program = name.trim().to_string(); }
+                }
                 match stackcore::winget::check_version(&w.package_id) {
                     Ok(latest) => {
                         w.status = "ok".into();
@@ -857,7 +868,7 @@ async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -
                     Err(e) => { w.status = "error".into(); w.reason = e; }
                 }
                 w
-            })).collect();
+            }) }).collect();
             handles.into_iter().filter_map(|h| h.join().ok()).collect()
         });
         let mut db = store::load(); let mut n = 0;
