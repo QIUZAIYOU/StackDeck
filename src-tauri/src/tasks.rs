@@ -94,6 +94,11 @@ pub fn fail(id: &str, detail: &str) {
     }
 }
 
+/// 是否有正在进行的更新/安装类任务：升级过程中不要再插播「发现 N 个更新」提醒。
+pub fn has_running_update() -> bool {
+    match store().lock() { Ok(g) => g.iter().any(|t| t.status == "running" && t.kind == "update"), Err(_) => false }
+}
+
 pub fn list() -> Value {
     let g = match store().lock() { Ok(g) => g, Err(_) => return json!({"ok": false, "error": "任务列表锁失效"}) };
     let mut tasks: Vec<&Task> = g.iter().collect();

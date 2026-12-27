@@ -743,23 +743,22 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let old_version = src.local_version.clone();
     let previous_asset = store::index_repo().into_iter().find(|it| !it.version.trim().is_empty() && it.version.trim_start_matches('v').eq_ignore_ascii_case(old_version.trim_start_matches('v')) && (it.program.eq_ignore_ascii_case(&src.program) || it.file == src.asset)).map(|it| it.file).unwrap_or_default();
     let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
-    let mut cmd = if ext == "msi" { let mut c = util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c }
-        else if ext == "exe" { let mut c = util::quiet_command(&path); c.arg("/S"); c }
-        else if ext == "zip" { return Err("这个资产是便携压缩包（zip），不是可静默安装的 exe/msi，无法自动安装。请解压后手动覆盖或到发布页下载安装版。".into()); }
-        else { return Err("这个资产不是受支持的静默安装包格式。".into()); };
+    if ext == "zip" { return Err("这个资产是便携压缩包（zip），不是可静默安装的 exe/msi，无法自动安装。请解压后手动覆盖或到发布页下载安装版。".into()); }
+    if !matches!(ext.as_str(), "msi" | "exe") { return Err("这个资产不是受支持的安装包格式。".into()); }
+    // 安装器类型按文件头判断：NSIS / Inno / MSI / InstallShield 静默安装；识别不了的 EXE 显示安装器窗口由用户确认。
+    let _install_kind = crate::installer::sniff(&path);
     let before_snap = crate::snapshot::capture(7);
     let started = util::now_unix();
     let trace_id = format!("tr-{}", started);
     let installer_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let status_out = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
-    let code = status_out.code().unwrap_or(-1);
+    let (_silent, code, installer_note) = crate::installer::run(&path, true)?;
     crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
-    let success = status_out.success() || wait_restart;
+    let success = code == 0 || wait_restart;
     // 更新与捕获安装共用同一套快照比对：升级完成后自动写入追踪记录，计入「已追踪」。
     let after_snap = crate::snapshot::capture(7);
     let events = crate::trace::diff(&before_snap, &after_snap);
-    let trace_note = if wait_restart { "升级安装包正常退出，等待重启".to_string() } else if success { "升级安装包正常退出".to_string() } else { format!("升级安装包退出码 {code}") };
+    let trace_note = if wait_restart { format!("升级安装包正常退出，等待重启（{installer_note}）") } else if success { format!("升级安装包正常退出（{installer_note}）") } else { format!("升级安装包退出码 {code}（{installer_note}）") };
     let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: if signed { win_detail.clone() } else { String::new() }, version: src.latest_version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: trace_note.clone() };
     let _ = crate::trace::save(&rec);
     db.captures.push(store::CaptureEntry { id: trace_id.clone(), created: started, installer: rec.installer.clone(), program: src.program.clone(), event_count: events.len(), net_bytes: rec.net_bytes, done: success });

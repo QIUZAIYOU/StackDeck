@@ -17,3 +17,4 @@ pub mod web_updates;
 pub mod winget;
 pub mod chocolatey;
 pub mod scoop;
+pub mod installer;

@@ -528,7 +528,6 @@ pub fn download(src: &WebSource) -> Result<serde_json::Value, String> {
 
 /// 对已下载的网页源安装包执行静默安装，并自动做安装前后快照追踪，成功后更新本地版本。
 pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
-    use std::process::Command;
     let db = store::load();
     let src = db.web_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到网页更新源")?;
     if src.asset.trim().is_empty() { return Err("还没有下载安装包，请先点「下载安装包」".into()); }
@@ -536,8 +535,11 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     if !path.is_file() { return Err("本地仓库里找不到下载好的安装包，请重新下载".into()); }
     let sha = crate::util::sha256_file(&path).map_err(|e| format!("无法计算安装包 SHA-256：{e}"))?;
     if !src.asset_sha256.trim().is_empty() && !src.asset_sha256.eq_ignore_ascii_case(&sha) { return Err("安装包 SHA-256 与下载时记录不一致，已拒绝安装".into()); }
-    let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
-    let mut cmd = if ext == "msi" { let mut c = crate::util::quiet_command("msiexec"); c.arg("/i").arg(&path).args(["/qn", "/norestart"]); c } else if ext == "exe" { let mut c = crate::util::quiet_command(&path); c.arg("/S"); c } else { return Err("这个安装包不是受支持的 exe/msi 静默安装格式。".into()); };
+    // 按文件头识别安装器类型：MSI / NSIS / Inno / InstallShield 静默安装；识别不了的类型改为显示安装器窗口，交给用户确认。
+    let kind = crate::installer::sniff(&path);
+    if !matches!(kind, crate::installer::Kind::Msi | crate::installer::Kind::Nsis | crate::installer::Kind::Inno | crate::installer::Kind::InstallShield | crate::installer::Kind::Unknown) {
+        return Err("这个安装包不是受支持的安装格式。".into());
+    }
     if let Ok(programs) = crate::inventory::list_programs() {
         let target = base_program_name(if src.program.trim().is_empty() { &src.name } else { &src.program });
         if let Some(inst) = programs.iter().find(|p| !target.is_empty() && base_program_name(&p.name) == target) {
@@ -549,11 +551,10 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     let started = crate::util::now_unix();
     let trace_id = format!("tr-{}", started);
     let installer_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let status = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
-    let code = status.code().unwrap_or(-1);
+    let (_silent, code, installer_note) = crate::installer::run(&path, true)?;
     crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
-    let success = status.success() || wait_restart;
+    let success = code == 0 || wait_restart;
     let after = crate::snapshot::capture(7);
     let events = crate::trace::diff(&before, &after);
     let allowed: String = src.latest_version.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
@@ -575,7 +576,7 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     let actual_program = matched.map(|p| p.name.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| if src.program.trim().is_empty() { src.name.clone() } else { src.program.clone() });
     let actual_version = matched.map(|p| p.version.trim().trim_start_matches(['v', 'V']).to_string()).filter(|v| !v.is_empty()).unwrap_or_else(|| parsed_version.clone());
     let matched_name = matched.map(|p| p.name.clone()).unwrap_or_default();
-    let note = if wait_restart { "网页源安装包正常退出，等待重启".to_string() } else if success { "网页源安装包正常退出".to_string() } else { format!("网页源安装包退出码 {code}") };
+    let note = if wait_restart { format!("网页源安装包正常退出，等待重启（{installer_note}）") } else if success { format!("网页源安装包正常退出（{installer_note}）") } else { format!("网页源安装包退出码 {code}（{installer_note}）") };
     let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: crate::util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: String::new(), version: actual_version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: note.clone() };
     let _ = crate::trace::save(&rec);
     let mut db = store::load();

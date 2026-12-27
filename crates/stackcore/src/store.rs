@@ -100,6 +100,8 @@ pub struct WingetSource {
     #[serde(default)] pub status: String,
     #[serde(default)] pub reason: String,
     #[serde(default)] pub checked_at: u64,
+    /// 升级提示：空 = 可静默升级；uninstall_first = 需先卸载再安装；interactive = 需交互式安装
+    #[serde(default)] pub upgrade_mode: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -197,6 +199,9 @@ pub struct Settings {
     /// 上一次已提醒的更新签名，用于同一批更新只提醒一次
     #[serde(default)]
     pub notify_last_signature: String,
+    /// Winget 源是否允许安装高于更新日志稳定版的灰度/预发布最新版（默认关闭，只升稳定版）
+    #[serde(default)]
+    pub winget_allow_prerelease: bool,
     /// 是否已用已安装程序自动绑定过 Winget 源（首次启动自动执行一次）
     #[serde(default)]
     pub winget_autobind_done: bool,
@@ -259,6 +264,7 @@ impl Default for Settings {
             notify_position: "top-right".into(),
             notify_duration_secs: 10,
             notify_last_signature: String::new(),
+            winget_allow_prerelease: false,
             winget_autobind_done: false,
             chocolatey_autobind_done: false,
             scoop_autobind_done: false,

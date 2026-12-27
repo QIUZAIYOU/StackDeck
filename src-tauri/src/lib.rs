@@ -644,6 +644,7 @@ fn set_general_setting(key: String, value: Value) -> Value {
         "desktop_notify" => match as_bool(&value) { Some(v) => { db.settings.desktop_notify = v; if v { db.settings.notify_last_signature.clear(); } }, None => return json!({"ok":false,"error":"需要布尔值"}) },
         "notify_position" => match value.as_str() { Some(v @ ("top-right" | "top-left" | "bottom-right" | "bottom-left" | "top-center" | "bottom-center")) => db.settings.notify_position = v.into(), _ => return json!({"ok":false,"error":"通知位置无效"}) },
         "notify_duration_secs" => match value.as_u64() { Some(v @ (0 | 5 | 10 | 15 | 30 | 60)) => db.settings.notify_duration_secs = v, _ => return json!({"ok":false,"error":"通知停留时间无效"}) },
+        "winget_allow_prerelease" => match as_bool(&value) { Some(v) => db.settings.winget_allow_prerelease = v, None => return json!({"ok":false,"error":"需要布尔值"}) },
         _ => return json!({"ok":false,"error":format!("未知或暂未接通的设置项：{key}")}),
     }
     match store::save(&db) { Ok(()) => json!({"ok":true,"settings":db.settings}), Err(e) => json!({"ok":false,"error":e}) }
@@ -716,7 +717,7 @@ fn auto_bind_winget_now() -> Result<Value, String> {
         let reason = if row.available.is_some() { format!("本地 {} ，源上 {}（来自 winget list）", local_version, latest_version) } else { format!("已是最新：本地 {} ，源上 {}（来自 winget list）", local_version, latest_version) };
         let mut id = format!("winget-{}", util::slug(&format!("{}-{}", row.id, pname)));
         if db.winget_sources.iter().any(|w| w.id == id) { id = format!("{}-{}", id, db.winget_sources.len() + 1); }
-        db.winget_sources.push(store::WingetSource { id: id.clone(), package_id: row.id.clone(), program: pname, local_version, latest_version, status: "ok".into(), reason, checked_at: util::now_unix() });
+        db.winget_sources.push(store::WingetSource { id: id.clone(), package_id: row.id.clone(), program: pname, local_version, latest_version, status: "ok".into(), reason, checked_at: util::now_unix(), upgrade_mode: String::new() });
         added_ids.push(id);
     }
     db.settings.winget_autobind_done = true;
@@ -770,7 +771,12 @@ fn list_winget_sources() -> Value {
     let needs_reconcile = db.winget_sources.iter().any(|w| w.status == "ok" && (w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list")));
     if needs_reconcile {
         if let Ok(rows) = stackcore::winget::list_installed() {
-            let map: std::collections::HashMap<String, (String, String)> = rows.into_iter().map(|r| (r.id.to_lowercase(), (r.name, r.version))).collect();
+            let mut map: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+            for r in rows {
+                let key = r.id.to_lowercase();
+                let better = match map.get(&key) { None => true, Some((_, v)) => updates::compare_version(&r.version, v) == std::cmp::Ordering::Greater };
+                if better { map.insert(key, (r.name, r.version)); }
+            }
             let mut fixed = false;
             for w in db.winget_sources.iter_mut() {
                 if w.status != "ok" { continue; }
@@ -791,23 +797,32 @@ fn list_winget_sources() -> Value {
     }
     if changed { let _ = store::save(&db); }
     let caps = winget_stable_caps(&db.web_sources);
+    // 灰度/预发布开关：默认以更新日志稳定版为准；打开后允许提示并安装 Winget 给出的更高版本（灰度/预发布）。
+    let allow_pre = db.settings.winget_allow_prerelease;
     let items: Vec<Value> = db.winget_sources.iter().map(|w| {
         let cap = winget_stable_cap(&caps, &w.program);
-        // 稳定版约束：Winget 标注的最新版高于更新日志里的稳定版（通常是灰度/预发布）时不提示更新，也不允许用 Winget 升级到该版本。
-        let clamped = cap.as_ref().map(|c| !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, c) == std::cmp::Ordering::Greater).unwrap_or(false);
+        // 稳定版约束：Winget 标注的最新版高于更新日志里的稳定版（通常是灰度/预发布）时默认不提示更新、不允许升级；用户可开开关放行。
+        let over_stable = cap.as_ref().map(|c| !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, c) == std::cmp::Ordering::Greater).unwrap_or(false);
+        let clamped = over_stable && !allow_pre;
         let available = w.status == "ok" && !clamped && !w.local_version.trim().is_empty() && !w.latest_version.trim().is_empty() && updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater;
+        let mode = if w.upgrade_mode.trim().is_empty() { "silent".to_string() } else { w.upgrade_mode.clone() };
         let mut v = serde_json::to_value(w).unwrap_or(Value::Null);
         if let Some(o) = v.as_object_mut() {
             o.insert("update_available".into(), json!(available));
             o.insert("clamped_by_stable".into(), json!(clamped));
+            o.insert("over_stable".into(), json!(over_stable));
             o.insert("stable_cap".into(), json!(cap.clone().unwrap_or_default()));
+            o.insert("allow_prerelease".into(), json!(allow_pre));
+            o.insert("upgrade_mode".into(), json!(mode));
             if clamped {
-                o.insert("reason".into(), json!(format!("Winget 标注最新版 {} 高于更新日志稳定版 {}（可能为灰度或预发布），暂不提示更新；以稳定版 {} 为准", w.latest_version, cap.clone().unwrap_or_default(), cap.clone().unwrap_or_default())));
+                o.insert("reason".into(), json!(format!("Winget 标注最新版 {} 高于更新日志稳定版 {}（可能为灰度或预发布），默认以稳定版 {} 为准；可在「更新与发现」打开「允许 Winget 灰度/预发布版本」后提示", w.latest_version, cap.clone().unwrap_or_default(), cap.clone().unwrap_or_default())));
+            } else if over_stable {
+                o.insert("reason".into(), json!(format!("已允许灰度/预发布：Winget 标注最新版 {} 高于更新日志稳定版 {}，按你的选择提示更新", w.latest_version, cap.clone().unwrap_or_default())));
             }
         }
         v
     }).collect();
-    json!({"ok": true, "items": items, "winget_available": stackcore::winget::available()})
+    json!({"ok": true, "items": items, "winget_available": stackcore::winget::available(), "allow_prerelease": allow_pre})
 }
 
 #[tauri::command]
@@ -820,7 +835,7 @@ fn add_winget_source(package_id: String, program: Option<String>) -> Value {
     let prog = program.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| winget_guess_program(&pid, &programs));
     let local_version = winget_local_for(&prog, &programs).unwrap_or_default();
     let id = format!("winget-{}", util::slug(&format!("{}-{}", pid, prog)));
-    let src = store::WingetSource { id: id.clone(), package_id: pid, program: prog, local_version, latest_version: String::new(), status: "unchecked".into(), reason: "等待核对".into(), checked_at: 0 };
+    let src = store::WingetSource { id: id.clone(), package_id: pid, program: prog, local_version, latest_version: String::new(), status: "unchecked".into(), reason: "等待核对".into(), checked_at: 0, upgrade_mode: String::new() };
     db.winget_sources.push(src);
     match store::save(&db) { Ok(()) => json!({"ok": true, "id": id}), Err(e) => json!({"ok": false, "error": e}) }
 }
@@ -851,7 +866,8 @@ async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -
         let db = store::load();
         let targets: Vec<store::WingetSource> = db.winget_sources.iter().filter(|w| ids.as_ref().map(|list| list.iter().any(|id| id == &w.id)).unwrap_or(true)).cloned().collect();
         // 核对时同步从 winget list 刷新真实已安装版本（包 ID 为准），避免程序名带版本号变化导致本地版本对不上。
-        let installed_map: std::collections::HashMap<String, (String, String)> = stackcore::winget::list_installed().unwrap_or_default().into_iter().map(|r| (r.id.to_lowercase(), (r.name, r.version))).collect();
+        // 同一包 ID 多行时取最高版本（旧版本残留登记不能盖过真实已安装版本）。
+        let installed_map = winget_best_installed();
         let checked: Vec<store::WingetSource> = std::thread::scope(|scope| {
             let handles: Vec<_> = targets.into_iter().map(|mut w| { let imap = &installed_map; scope.spawn(move || {
                 w.checked_at = util::now_unix();
@@ -881,10 +897,11 @@ async fn check_winget_sources(ids: Option<Vec<String>>, app: tauri::AppHandle) -
 }
 
 #[tauri::command]
-async fn upgrade_winget_source(id: String) -> Value {
+async fn upgrade_winget_source(id: String, mode: Option<String>) -> Value {
     let name = store::load().winget_sources.iter().find(|w| w.id == id).map(|w| w.program.clone()).unwrap_or_else(|| id.clone());
     let title = format!("升级 {}", name);
-    tracked_task("update", &title, id.clone(), name.clone(), move || Ok(upgrade_winget_now(&id))).await
+    let m = mode.unwrap_or_default();
+    tracked_task("update", &title, id.clone(), name.clone(), move || Ok(upgrade_winget_mode(&id, &m))).await
 }
 
 fn choco_norm_name(s: &str) -> String { winget_norm(&s.replace("++", "plusplus").replace('+', "plus")) }
@@ -1303,7 +1320,7 @@ fn open_external_url(url: String) -> Value {
 
 async fn tracked_task<F>(kind: &str, title: &str, id: String, name: String, f: F) -> Value
 where F: FnOnce() -> Result<Value, String> + Send + 'static {
-    let task_id = tasks::create(kind, title, &[(id, name)]);
+    let task_id = tasks::create(kind, title, &[(id, name.clone())]);
     tasks::step_start(&task_id, 0);
     tasks::set_detail(&task_id, title);
     let joined = tokio::task::spawn_blocking(f).await;
@@ -1316,20 +1333,89 @@ where F: FnOnce() -> Result<Value, String> + Send + 'static {
     let detail = val.get("message").and_then(Value::as_str).or_else(|| val.get("error").and_then(Value::as_str)).unwrap_or(if ok { "完成" } else { "失败" }).to_string();
     tasks::step_done(&task_id, 0, ok, &detail);
     tasks::finish(&task_id);
+    // 单个升级/安装完成也弹一次结果提醒（下载任务不弹），文案说清是哪个软件更新成功/失败。
+    if title.starts_with("升级 ") || title.starts_with("安装 ") {
+        if let Some(app) = notify::app() {
+            let ok_names: Vec<String> = if ok { vec![name.clone()] } else { Vec::new() };
+            let fail_names: Vec<String> = if ok { Vec::new() } else { vec![name.clone()] };
+            let _ = notify::notify_update_result(app, &ok_names, &fail_names);
+        }
+    }
     val
 }
 
 fn winget_installed_from_list(package_id: &str) -> Option<String> {
     let rows = stackcore::winget::list_installed().ok()?;
-    rows.into_iter().find(|r| r.id.eq_ignore_ascii_case(package_id)).map(|r| r.version).filter(|v| !v.trim().is_empty())
+    // 同一个包 ID 可能同时出现旧版和新版两行（例如 Python 3.13.12 的残留登记与 3.13.17），
+    // 必须按版本号取最高的一行，不能依赖 winget 输出顺序。
+    stackcore::winget::best_row(&rows, package_id).map(|r| r.version).filter(|v| !v.trim().is_empty())
+}
+
+/// winget list 按包 ID 汇总：同一 ID 多行取最高版本，避免旧版本残留登记盖过真实新版。
+fn winget_best_installed() -> std::collections::HashMap<String, (String, String)> {
+    let mut map: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+    for r in stackcore::winget::list_installed().unwrap_or_default() {
+        let key = r.id.to_lowercase();
+        let better = match map.get(&key) {
+            None => true,
+            Some((_, v)) => updates::compare_version(&r.version, v) == std::cmp::Ordering::Greater,
+        };
+        if better { map.insert(key, (r.name, r.version)); }
+    }
+    map
+}
+
+/// 升级提示：清单要求先卸载再安装（安装技术不同）或需要交互式安装时，返回需要用户确认的方式。
+fn winget_plan(package_id: &str) -> Value {
+    match stackcore::winget::package_info(package_id) {
+        Ok(info) => {
+            let (mode, reason) = if stackcore::winget::is_portable(&info) {
+                ("interactive".to_string(), "清单是便携/压缩包类型，无法静默安装，需要安装器窗口手动确认".to_string())
+            } else if stackcore::winget::needs_interactive(&info) {
+                ("interactive".to_string(), "发布者在清单里要求交互式安装（需要安装器窗口，装完可能要求重启）".to_string())
+            } else if stackcore::winget::is_msix(&info) {
+                ("uninstall_first".to_string(), "新版安装包类型与当前安装方式不同，Winget 不能原地升级，需要先卸载旧版再安装".to_string())
+            } else { ("silent".to_string(), String::new()) };
+            json!({"ok": true, "package_id": package_id, "mode": mode, "reason": reason, "installer_type": info.installer_type, "notes": info.notes})
+        }
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+#[tauri::command]
+fn winget_upgrade_plan(package_id: String) -> Value {
+    let plan = winget_plan(&package_id);
+    // 查询到的升级方式写回对应源，下次打开更新源页面就能看到「先卸载再安装 / 交互式安装」提示。
+    if let Some(mode) = plan.get("mode").and_then(Value::as_str).map(|s| s.to_string()) {
+        let mut db = store::load();
+        let mut changed = false;
+        for w in db.winget_sources.iter_mut() {
+            if w.package_id.eq_ignore_ascii_case(package_id.trim()) && w.upgrade_mode != mode { w.upgrade_mode = mode.clone(); changed = true; }
+        }
+        if changed { let _ = store::save(&db); }
+    }
+    plan
 }
 
 fn short_error(e: &str) -> String { e.chars().rev().take(360).collect::<String>().chars().rev().collect::<String>() }
 
-fn upgrade_winget_now(id: &str) -> Value {
+fn upgrade_winget_now(id: &str) -> Value { upgrade_winget_mode(id, "") }
+
+/// mode 为空=按静默升级处理；"uninstall_first"=先卸载旧版再安装（安装技术不同，例如 MSIX 替换 EXE/MSI）；
+/// "interactive"=由 winget 弹出安装器窗口完成（清单要求交互式安装）。
+fn upgrade_winget_mode(id: &str, mode: &str) -> Value {
     let db = store::load();
     let Some(src) = db.winget_sources.iter().find(|w| w.id == id).cloned() else { return json!({"ok": false, "error": "找不到这个 Winget 更新源"}); };
-    let out = match stackcore::winget::upgrade(&src.package_id) {
+    let out = match mode {
+        "uninstall_first" => (|| -> Result<String, String> {
+            let u = stackcore::winget::uninstall(&src.package_id).map_err(|e| format!("先卸载旧版失败：{}", short_error(&e)))?;
+            let i = stackcore::winget::install(&src.package_id, false).map_err(|e| format!("卸载后安装新版失败：{}", short_error(&e)))?;
+            Ok(format!("{u}\n{i}"))
+        })(),
+        "interactive" => stackcore::winget::install(&src.package_id, true).map_err(|e| format!("交互式安装失败：{}", short_error(&e))),
+        _ => stackcore::winget::upgrade(&src.package_id),
+    };
+    let out = match out {
         Ok(o) => o,
         Err(e) => {
             let msg = format!("升级失败：{}", short_error(&e));
@@ -1455,7 +1541,10 @@ fn execute_update_item(item: &Value) -> Result<String, String> {
     match kind {
         "scoop" => value_ok(&upgrade_scoop_now(id)),
         "choco" => value_ok(&upgrade_chocolatey_now(id)),
-        "winget" => value_ok(&upgrade_winget_now(id)),
+        "winget" => {
+            let mode = item.get("mode").and_then(Value::as_str).unwrap_or("");
+            value_ok(&upgrade_winget_mode(id, mode))
+        }
         "web" => {
             let db = store::load();
             let src = db.web_sources.iter().find(|w| w.id == id).cloned().ok_or("找不到网页更新源")?;
@@ -1493,19 +1582,23 @@ fn start_update_batch(items: Vec<Value>) -> Value {
     let tid = task_id.clone();
     std::thread::spawn(move || {
         let n = items.len();
+        let mut ok_names: Vec<String> = Vec::new();
+        let mut fail_names: Vec<String> = Vec::new();
         for (i, item) in items.iter().enumerate() {
-            let name = item.get("program").and_then(Value::as_str).unwrap_or("程序");
+            let name = item.get("program").and_then(Value::as_str).unwrap_or("程序").to_string();
             tasks::step_start(&tid, i);
             tasks::set_detail(&tid, &format!("正在更新 {}（{}/{}）", name, i + 1, n));
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_update_item(item))).unwrap_or_else(|_| Err("更新任务异常中止".into()));
             match res {
-                Ok(msg) => { tasks::step_done(&tid, i, true, &msg); stackcore::diagnostics::info("tasks", &format!("{} 更新完成：{}", name, msg)); }
-                Err(e) => { tasks::step_done(&tid, i, false, &e); stackcore::diagnostics::warn("tasks", &format!("{} 更新失败：{}", name, e)); }
+                Ok(msg) => { tasks::step_done(&tid, i, true, &msg); stackcore::diagnostics::info("tasks", &format!("{} 更新完成：{}", name, msg)); ok_names.push(name); }
+                Err(e) => { tasks::step_done(&tid, i, false, &e); stackcore::diagnostics::warn("tasks", &format!("{} 更新失败：{}", name, e)); fail_names.push(name); }
             }
         }
         inventory::invalidate_cache();
         tasks::finish(&tid);
         stackcore::diagnostics::info("tasks", &format!("后台更新任务 {} 结束", tid));
+        // 批量/单个后台更新结束后弹一次「哪几个软件更新成功/失败」的结果提醒，替代重复的“发现 N 个更新”。
+        if let Some(app) = notify::app() { let _ = notify::notify_update_result(app, &ok_names, &fail_names); }
     });
     json!({"ok": true, "task_id": task_id})
 }
@@ -1767,7 +1860,7 @@ pub fn run() {
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
             notify_get_payload, notify_ready, notify_close, notify_open_updates, notify_updates_if_needed,
-            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, auto_bind_winget_sources,
+            list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, winget_upgrade_plan, auto_bind_winget_sources,
             list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources,
             list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url,
             start_update_batch, list_tasks, clear_finished_tasks
@@ -1775,6 +1868,7 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             app.manage(updater::UpdateRuntime::new(&app.package_info().version.to_string()));
+            notify::set_app(app.handle());
             let boot_handle = app.handle().clone();
             // 串行执行三个包管理器的首次自动绑定，避免并发读写数据库互相覆盖
             std::thread::spawn(move || {

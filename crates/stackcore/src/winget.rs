@@ -88,9 +88,123 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
     }
 }
 
+/// 包清单里的关键信息：安装程序类型与安装说明，用来判断是否必须先卸载旧版或需要交互式安装。
+#[derive(Clone, Debug, Default)]
+pub struct PackageInfo { pub installer_type: String, pub notes: String }
+
+fn field_after(raw: &str, keys: &[&str]) -> Option<String> {
+    for line in raw.lines() {
+        let l = line.trim();
+        for k in keys {
+            if let Some(pos) = l.find(k) {
+                let rest = l[pos + k.len()..].trim_start_matches([':', '：']).trim();
+                if !rest.is_empty() { return Some(rest.to_string()); }
+            }
+        }
+    }
+    None
+}
+
+/// 读取包清单：安装程序类型（msix / msi / exe / inno / nsis / burn / portable …）与安装说明文字。
+pub fn package_info(package_id: &str) -> Result<PackageInfo, String> {
+    let id = package_id.trim();
+    if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
+    let out = run_winget(&["show", "--id", id, "--exact", "--source", "winget", "--accept-source-agreements", "--disable-interactivity"], 40)?;
+    let text = strip_ansi(&out);
+    let installer_type = field_after(&text, &["安装程序类型", "Installer Type"]).unwrap_or_default().to_lowercase();
+    let mut notes = String::new();
+    let mut in_notes = false;
+    for line in text.lines() {
+        let t = line.trim();
+        let lower = t.to_lowercase();
+        if t.starts_with("安装说明") || lower.starts_with("installer notes") { in_notes = true; continue; }
+        if in_notes {
+            if t.starts_with("标记") || lower.starts_with("tags") || t.starts_with("安装：") || lower.starts_with("installer:") { break; }
+            notes.push_str(t); notes.push('\n');
+        }
+    }
+    Ok(PackageInfo { installer_type, notes })
+}
+
+/// 清单的安装说明是否要求交互式安装（例如微信输入法明确要求 winget install --interactive --force）。
+pub fn needs_interactive(info: &PackageInfo) -> bool {
+    let n = info.notes.to_lowercase();
+    n.contains("--interactive") || n.contains(" -i ") || n.contains("-i --force") || n.contains("interactive")
+}
+
+/// 清单安装程序类型是否为 MSIX（与 EXE/MSI 安装的旧版不能原地升级，需要先卸载再安装）。
+pub fn is_msix(info: &PackageInfo) -> bool { info.installer_type.starts_with("msix") || info.installer_type == "appx" }
+
+/// 清单安装程序类型是否为便携包（无法静默安装到系统）。
+pub fn is_portable(info: &PackageInfo) -> bool { info.installer_type == "portable" || info.installer_type == "zip" }
+
+/// 交互式安装：不捕获标准输出/错误（避免安装器长时间运行时管道写满卡住），让安装器自己的窗口正常显示。
+fn run_winget_windowed(args: &[&str], timeout_secs: u64) -> Result<String, String> {
+    let mut cmd = crate::util::quiet_command("winget");
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动 winget：{e}"))?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => {
+                if st.success() { return Ok("winget 交互式安装已完成".into()); }
+                return Err(format!("winget 退出码 {:?}", st.code()));
+            }
+            None => {
+                if start.elapsed() > Duration::from_secs(timeout_secs) { let _ = child.kill(); let _ = child.wait(); return Err(format!("winget 执行超时（{timeout_secs} 秒）")); }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}
+
+/// 直接安装（可作为卸载旧版后的补装，也用于清单要求交互式的包）。
+pub fn install(package_id: &str, interactive: bool) -> Result<String, String> {
+    let id = package_id.trim();
+    if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
+    if interactive {
+        // 清单要求交互式：winget install --interactive --force，安装器窗口自己弹出，等用户完成。
+        return run_winget_windowed(&["install", "--id", id, "--exact", "--source", "winget", "--interactive", "--force", "--accept-package-agreements", "--accept-source-agreements"], 1800);
+    }
+    run_winget(&["install", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 900)
+}
+
+/// 卸载已安装包（供“先卸载再安装”流程使用）。
+/// 少数登记（例如 EXE 安装的 PowerShell 与 MSIX 清单同名）用 --exact 找不到已安装包，逐级退回再试。
+pub fn uninstall(package_id: &str) -> Result<String, String> {
+    let id = package_id.trim();
+    if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
+    let attempts: [Vec<&str>; 3] = [
+        vec!["uninstall", "--id", id, "--exact", "--silent", "--accept-source-agreements", "--disable-interactivity"],
+        vec!["uninstall", "--id", id, "--silent", "--accept-source-agreements", "--disable-interactivity"],
+        vec!["uninstall", "--query", id, "--silent", "--accept-source-agreements", "--disable-interactivity"],
+    ];
+    let mut last = String::new();
+    for args in attempts {
+        match run_winget(&args, 300) {
+            Ok(o) => return Ok(o),
+            Err(e) => {
+                let l = e.to_lowercase();
+                let not_found = l.contains("找不到") || l.contains("no installed package") || l.contains("no applicable") || l.contains("未找到");
+                last = e;
+                if !not_found { break; }
+            }
+        }
+    }
+    Err(last)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledRow { pub name: String, pub id: String, pub version: String, pub available: Option<String> }
+
+/// 同一个包 ID 在 `winget list` 里可能出现多行（例如 Python 3.13.12 与 3.13.17 并存时），
+/// 必须按版本号取最高的一行，不能依赖 winget 输出的行顺序。
+pub fn best_row(rows: &[InstalledRow], package_id: &str) -> Option<InstalledRow> {
+    rows.iter()
+        .filter(|r| r.id.eq_ignore_ascii_case(package_id) && !r.version.trim().is_empty())
+        .max_by(|a, b| crate::updates::compare_version(&a.version, &b.version))
+        .cloned()
+}
 
 fn is_version_token(t: &str) -> bool {
     t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) && t.chars().any(|c| c.is_ascii_digit())
@@ -143,9 +257,39 @@ mod tests {
         let out = "名称      ID      版本      可用     源\n-----------------------------------------------\nGit       Git.Git  2.56.1.2          winget\nDBeaver 26.1.0 (current user)  DBeaver.DBeaver.Community  26.1.0  26.3.1  winget\nAdobe Photoshop 2025  ARP\\Machine\\X86\\PHSP_26_7  26.7.0  \nego (lite)  CitroLabs.EgoLite  0.6.5.39  0.6.6.28  winget\nNode.js  OpenJS.NodeJS.LTS  22.1.0  winget\n";
         let rows = parse_installed(out);
         assert_eq!(rows.len(), 4);
+        let _ = &rows;
         assert_eq!((rows[0].name.as_str(), rows[0].id.as_str(), rows[0].version.as_str(), rows[0].available.as_deref()), ("Git", "Git.Git", "2.56.1.2", None));
         assert_eq!((rows[1].name.as_str(), rows[1].id.as_str(), rows[1].version.as_str(), rows[1].available.as_deref()), ("DBeaver 26.1.0 (current user)", "DBeaver.DBeaver.Community", "26.1.0", Some("26.3.1")));
         assert_eq!((rows[2].name.as_str(), rows[2].id.as_str()), ("ego (lite)", "CitroLabs.EgoLite"));
         assert_eq!((rows[3].name.as_str(), rows[3].id.as_str()), ("Node.js", "OpenJS.NodeJS.LTS"));
+    }
+
+    #[test]
+    fn best_row_picks_highest_version_for_same_package_id() {
+        let rows = vec![
+            InstalledRow { name: "Python 3.13.12 (64-bit)".into(), id: "Python.Python.3.13".into(), version: "3.13.12".into(), available: None },
+            InstalledRow { name: "Python 3.13.17 (64-bit)".into(), id: "Python.Python.3.13".into(), version: "3.13.17".into(), available: None },
+        ];
+        let best = best_row(&rows, "python.python.3.13").expect("row");
+        assert_eq!(best.version, "3.13.17");
+        assert_eq!(best.name, "Python 3.13.17 (64-bit)");
+        assert!(best_row(&rows, "Git.Git").is_none());
+    }
+
+    #[test]
+    fn package_info_detects_interactive_notes_and_installer_type() {
+        let text = "安装说明：\n  请尽量使用输入法自带的更新功能。如果必须使用 WinGet 来更新,请运行:\n      winget install Tencent.WeType --interactive --force\n标记：\n  中文\n安装：\n  安装程序类型： exe\n";
+        let mut info = PackageInfo { installer_type: String::new(), notes: String::new() };
+        let mut in_notes = false;
+        for line in text.lines() {
+            let t = line.trim();
+            if t.starts_with("安装说明") { in_notes = true; continue; }
+            if in_notes { if t.starts_with("标记") || t.starts_with("安装：") { break; } info.notes.push_str(t); info.notes.push('\n'); }
+        }
+        info.installer_type = field_after(text, &["安装程序类型"]).unwrap_or_default().to_lowercase();
+        assert!(needs_interactive(&info));
+        assert!(!is_msix(&info));
+        let msix = PackageInfo { installer_type: "msix".into(), notes: String::new() };
+        assert!(is_msix(&msix));
     }
 }

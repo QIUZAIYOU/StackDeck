@@ -171,8 +171,11 @@ fn pending_updates() -> (Vec<String>, usize, usize, usize, usize, usize) {
     }
     for g in &db.winget_sources {
         if g.status != "ok" { continue; }
-        // 稳定版约束：Winget 最新版高于带版本来源页的网页源稳定版时，忽略这条 Winget 更新。
-        if let Some(cap) = cap_for(&caps, &g.program) { if stackcore::updates::compare_version(&g.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
+        // 稳定版约束：Winget 最新版高于带版本来源页的网页源稳定版时，默认忽略这条 Winget 更新；
+        // 用户打开「允许 Winget 灰度/预发布版本」后放行。
+        if !db.settings.winget_allow_prerelease {
+            if let Some(cap) = cap_for(&caps, &g.program) { if stackcore::updates::compare_version(&g.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
+        }
         add("winget", &g.program, &g.local_version, &g.latest_version);
     }
     for c in &db.chocolatey_sources {
@@ -199,6 +202,8 @@ pub fn check_and_notify(app: &AppHandle, force: bool) -> Value {
     let db = stackcore::store::load();
     let enabled = db.settings.desktop_notify;
     if !enabled && !force { return json!({"ok": true, "skipped": "disabled"}); }
+    // 正在更新/安装时不要插播「发现 N 个更新」，等更新结果提醒自己说清楚。
+    if !force && crate::tasks::has_running_update() { return json!({"ok": true, "skipped": "updating"}); }
     let (items, gh, web, wg, ch, sk) = pending_updates();
     let count = items.len();
     let duration = db.settings.notify_duration_secs;
@@ -221,6 +226,57 @@ pub fn check_and_notify(app: &AppHandle, force: bool) -> Value {
             let mut db2 = stackcore::store::load(); db2.settings.notify_last_signature = sig; let _ = stackcore::store::save(&db2);
             stackcore::diagnostics::info("notify", &format!("桌面更新提醒已显示：{} 个更新（GitHub {} / 网页 {} / Winget {} / Chocolatey {} / Scoop {}）", count, gh, web, wg, ch, sk));
             json!({"ok": true, "shown": true, "count": count, "result": v})
+        }
+        Err(e) => { stackcore::diagnostics::warn("notify", &e); json!({"ok": false, "error": e}) }
+    }
+}
+
+/// 全局应用句柄：后台升级流程不额外传参也能弹「更新结果」提醒。
+static APP: OnceLock<AppHandle> = OnceLock::new();
+pub fn set_app(app: &AppHandle) { let _ = APP.set(app.clone()); }
+pub fn app() -> Option<&'static AppHandle> { APP.get() }
+
+/// 列表文案：最多列出 3 个程序名，超过时补「等 N 个」。
+fn short_list(names: &[String]) -> String {
+    let shown: Vec<String> = names.iter().take(3).cloned().collect();
+    if names.len() > shown.len() { format!("{} 等 {} 个", shown.join("、"), names.len()) } else { shown.join("、") }
+}
+
+/// 更新结果提醒文案：成功后说清是哪几个软件更新成功，不再重复“发现 N 个更新”。
+pub fn result_copy(ok: &[String], fail: &[String]) -> (String, String) {
+    let ok_names: Vec<String> = ok.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let fail_names: Vec<String> = fail.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    if !ok_names.is_empty() && !fail_names.is_empty() {
+        (format!("更新完成：{} 个成功，{} 个失败", ok_names.len(), fail_names.len()),
+         format!("已更新：{}；失败：{}", short_list(&ok_names), short_list(&fail_names)))
+    } else if !ok_names.is_empty() {
+        (format!("{} 个软件更新成功", ok_names.len()), format!("已更新：{}", short_list(&ok_names)))
+    } else {
+        (format!("{} 个软件更新失败", fail_names.len()), format!("失败：{}（详情见可更新页）", short_list(&fail_names)))
+    }
+}
+
+/// 更新完成后记下当前待更新集合的签名：刚更新完就不再紧接着弹“发现 N 个更新”，等出现新的待更新再提醒。
+fn remember_pending_signature() {
+    let (items, gh, web, wg, ch, sk) = pending_updates();
+    let sig = format!("{}|gh={}|web={}|wg={}|ch={}|sk={}", items.join("||"), gh, web, wg, ch, sk);
+    let mut db = stackcore::store::load();
+    db.settings.notify_last_signature = sig;
+    let _ = stackcore::store::save(&db);
+}
+
+/// 升级/安装完成后弹一次结果提醒：成功列出更新成功的软件名，失败列出失败项。
+pub fn notify_update_result(app: &AppHandle, ok: &[String], fail: &[String]) -> Value {
+    let db = stackcore::store::load();
+    if !db.settings.desktop_notify { return json!({"ok": true, "skipped": "disabled"}); }
+    if ok.is_empty() && fail.is_empty() { return json!({"ok": true, "skipped": "empty"}); }
+    let (title, body) = result_copy(ok, fail);
+    let duration = db.settings.notify_duration_secs;
+    match show(app, &title, &body, 0, 0, 0, 0, 0, 0, duration) {
+        Ok(v) => {
+            remember_pending_signature();
+            stackcore::diagnostics::info("notify", &format!("更新结果提醒已显示：{}", title));
+            json!({"ok": true, "shown": true, "title": title, "count": ok.len() + fail.len(), "result": v})
         }
         Err(e) => { stackcore::diagnostics::warn("notify", &e); json!({"ok": false, "error": e}) }
     }
