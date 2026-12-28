@@ -1510,9 +1510,19 @@ fn winget_best_installed() -> std::collections::HashMap<String, (String, String)
     map
 }
 
+static WINGET_PLAN_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Value)>>> = std::sync::OnceLock::new();
+
 /// 升级提示：清单要求先卸载再安装（安装技术不同）或需要交互式安装时，返回需要用户确认的方式。
+/// winget show 可能很慢，同一包 ID 的查询结果缓存 10 分钟，避免每次点击更新都重新等待。
 fn winget_plan(package_id: &str) -> Value {
-    match stackcore::winget::package_info(package_id) {
+    let key = package_id.trim().to_lowercase();
+    let cache = WINGET_PLAN_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(g) = cache.lock() {
+        if let Some((at, value)) = g.get(&key) {
+            if at.elapsed() < std::time::Duration::from_secs(600) { return value.clone(); }
+        }
+    }
+    let result = match stackcore::winget::package_info(package_id) {
         Ok(info) => {
             let (mode, reason) = if stackcore::winget::is_portable(&info) {
                 ("interactive".to_string(), "清单是便携/压缩包类型，无法静默安装，需要安装器窗口手动确认".to_string())
@@ -1524,7 +1534,11 @@ fn winget_plan(package_id: &str) -> Value {
             json!({"ok": true, "package_id": package_id, "mode": mode, "reason": reason, "installer_type": info.installer_type, "notes": info.notes})
         }
         Err(e) => json!({"ok": false, "error": e}),
+    };
+    if result.get("ok").and_then(Value::as_bool) == Some(true) {
+        if let Ok(mut g) = cache.lock() { g.insert(key, (std::time::Instant::now(), result.clone())); }
     }
+    result
 }
 
 #[tauri::command]
