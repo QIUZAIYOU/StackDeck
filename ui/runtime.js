@@ -28,6 +28,10 @@
   ]);
   let cacheGen = 0;
   let pageInvokeKeys = new Set();
+  let pageCleanups = [];
+  let updateStateUnlisten = null;
+  let navSeq = 0;
+  function onPageLeave(fn) { pageCleanups.push(fn); }
   const cacheKeyOf = (cmd, args) => cmd + "|" + JSON.stringify(args || {});
   const cacheEnabled = (cmd, args) => CACHEABLE_READS.has(cmd) && !(cmd === "scan_drivers" && args && args.force === true);
   function cacheReadRaw(key) { try { return sessionStorage.getItem(DATA_CACHE_PREFIX + key); } catch (_) { return null; } }
@@ -37,7 +41,11 @@
     try { const kill = []; for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); if (k && k.startsWith(DATA_CACHE_PREFIX)) kill.push(k); } kill.forEach((k) => sessionStorage.removeItem(k)); } catch (_) {}
   }
   // 手动刷新/重试/写操作后的重载：先清缓存再刷新，保证重新读取最新本机数据。
-  function reloadFresh() { invalidateDataCache(); window.location.reload(); }
+  function reloadFresh() {
+    invalidateDataCache();
+    if (routerReady) { goPage(location.href, { replace: true }); return; }
+    window.location.reload();
+  }
   // 同一时刻多个页面区域请求同一份只读清单时共用一次后端调用与同一份返回数据；只读结果写入会话缓存。
   const invoke = (cmd, args) => {
     const cacheable = cacheEnabled(cmd, args);
@@ -187,7 +195,9 @@
     let open = false, timer = null, running = 0, tasks = [];
     const label = (st, progress) => st === "running" ? ("进行中 " + Number(progress || 0) + "%") : st === "done" ? "已完成" : st === "partial" ? "部分完成" : "失败";
     const render = (out) => {
+      const prevRunning = running;
       tasks = out.tasks || []; running = Number(out.running || 0);
+      if (prevRunning > 0 && running === 0) { invalidateDataCache(); refreshNavCounts().catch(() => {}); }
       const badge = $("[data-task-badge]", btn);
       if (badge) { badge.hidden = running <= 0; badge.textContent = running > 0 ? String(running) : ""; }
       btn.classList.toggle("is-busy", running > 0);
@@ -327,7 +337,7 @@
     el.addEventListener("input", save); el.addEventListener("change", save);
   }
   function clearDraft(keys) { (keys || []).forEach((k) => uiSessionSet("draft." + k, "")); }
-  const PAGE_TEMPLATE = (($(".page-inner") || {}).innerHTML) || "";
+  let PAGE_TEMPLATE = (($(".page-inner") || {}).innerHTML) || "";
   clearDemo();
 
   function human(bytes) {
@@ -494,7 +504,7 @@
       const btn = $(".detail-actions .btn-signal span", detail);
       if (btn) btn.textContent = updV ? `更新到 ${updV}` : "检查更新";
       const del = $(".detail-actions .btn-danger", detail);
-      if (del) del.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} location.href = "uninstall.html#" + encodeURIComponent(p.id); };
+      if (del) del.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} goPage("uninstall.html#" + encodeURIComponent(p.id)); };
     }
     $$(".soft").forEach((el) => {
       el.style.cursor = "pointer";
@@ -1367,7 +1377,14 @@
       const sel = $("[data-update-interval]", region);
       if (sel) sel.onchange = () => { prefs.interval_hours = Number(sel.value); persist(); };
     };
-    if (listen) listen("update-state", (e) => { view = e.payload; if (page === "settings") paint(); });
+    if (listen) {
+      const seqAtRender = navSeq;
+      Promise.resolve(listen("update-state", (e) => { if (page === "settings" && navSeq === seqAtRender) { view = e.payload; paint(); } })).then((un) => {
+        if (typeof un !== "function") return;
+        if (page === "settings" && navSeq === seqAtRender) updateStateUnlisten = un; else { try { un(); } catch (_) {} }
+      }).catch(() => {});
+      onPageLeave(() => { if (updateStateUnlisten) { try { updateStateUnlisten(); } catch (_) {} updateStateUnlisten = null; } });
+    }
     paint();
 
     // 数据目录：显示当前位置，改位置时自动迁移
@@ -1568,7 +1585,7 @@
     const nav = $(".n-all .nav-count"); if (nav) nav.textContent = progs.length;
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = async () => { acts[0].disabled = true; toast("正在核对更新源…"); try { const [res, wout] = await Promise.all([invoke("check_sources", { token: null }).catch((e) => ({ ok: false, error: String(e) })), invoke("check_web_sources").catch((e) => ({ ok: false, error: String(e) }))]); const g = res && res.ok ? res.checked : 0, w = wout && wout.ok ? wout.checked : 0; const bothOk = !!(res && res.ok) && !!(wout && wout.ok); toast(bothOk ? ("核对完成：GitHub " + g + " 个，网页源 " + w + " 个") : ((res && res.error) || (wout && wout.error) || "核对失败"), !bothOk); if (g + w > 0) setTimeout(() => reloadFresh(), 800); } catch (e) { toast("核对失败：" + String(e), true); } finally { acts[0].disabled = false; } };
-    if (acts[1]) { acts[1].innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新源</span>'; acts[1].classList.remove("btn-primary"); acts[1].onclick = () => { location.href = "sources.html"; }; }
+    if (acts[1]) { acts[1].innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新源</span>'; acts[1].classList.remove("btn-primary"); acts[1].onclick = () => { goPage("sources.html"); }; }
     let filter = "app", query = "", asc = true;
     const parseDate = (s) => { s = String(s || "").trim(); if (/^\d{8}$/.test(s)) return s.slice(0, 4) + "-" + s.slice(4, 6) + "-" + s.slice(6, 8); if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s)) return s.replace(/\//g, "-").slice(0, 10); return ""; };
     const isRecent = (p) => { const d = parseDate(p.install_date); if (!d) return false; const t = Date.parse(d + "T00:00:00"); return Number.isFinite(t) && (Date.now() - t) >= 0 && (Date.now() - t) <= 30 * 86400000; };
@@ -1585,8 +1602,8 @@
       if (!p) { detail.innerHTML = emptyHtml("没有匹配的程序", "换个筛选条件或清空搜索。"); return; }
       activeId = p.id; const u = upd.get(String(p.name).toLowerCase());
       detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div><h2 class="detail-name">' + esc(p.name) + '</h2><p class="detail-pub">' + esc([p.publisher, p.version].filter(Boolean).join(" · ") || "未登记发布者") + '</p><div class="detail-tags">' + provTag(p) + '<span class="tag ' + (p.traced ? "tag-ok" : "tag-warn") + '">' + (p.traced ? "已做安装追踪" : "未追踪") + '</span><span class="tag tag-muted">' + (p.is_64 ? "x64" : "x86") + '</span></div></div></div><div class="detail-actions">' + (u ? '<button class="btn btn-signal" data-all-update type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>更新到 ' + esc(u) + '</span></button>' : '') + '<button class="btn btn-danger" data-all-uninstall type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>卸载</span></button></div></div><div class="detail-body"><div class="block-title">程序信息</div><dl class="kv"><dt>当前版本</dt><dd><span class="mono">' + esc(p.version || "未登记") + '</span></dd><dt>安装日期</dt><dd>' + esc(p.install_date || "未登记") + '</dd><dt>发布者</dt><dd>' + esc(p.publisher || "未登记") + '</dd><dt>安装目录</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.install_location || "未登记") + '</span></dd><dt>卸载命令</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc(p.uninstall_string || "未登记") + '</span></dd><dt>注册表项</dt><dd><span class="mono" style="overflow-wrap:anywhere">' + esc((p.registry_key || "未登记").replace(/^.*::/, "")) + '</span></dd></dl></div>';
-      const ub = $("[data-all-update]", detail); if (ub) ub.onclick = () => { location.href = "updates.html"; };
-      const db = $("[data-all-uninstall]", detail); if (db) db.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} location.href = "uninstall.html#" + encodeURIComponent(p.id); };
+      const ub = $("[data-all-update]", detail); if (ub) ub.onclick = () => { goPage("updates.html"); };
+      const db = $("[data-all-uninstall]", detail); if (db) db.onclick = () => { try { sessionStorage.setItem("sd_uninstall_target", JSON.stringify({ id: p.id, name: p.name })); } catch (_) {} goPage("uninstall.html#" + encodeURIComponent(p.id)); };
     };
     const render = () => {
       const visible = progs.filter((p) => { if (!inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
@@ -1995,6 +2012,7 @@
     const describeNeed = (need) => need.map((x, i) => (i + 1) + ". " + x.s.program + "  " + (x.s.local_version || "?") + " → " + x.s.latest_version + "：" + (x.mode === "uninstall_first" ? "先卸载旧版，再安装新版（程序自动完成，可能需要管理员权限）" : "交互式安装（程序会调起 winget，弹出安装器窗口，按提示确认；装完可能要求重启）") + (x.reason ? "。原因：" + x.reason : "")).join("\n");
     let activeTaskId = null, taskTimer = null;
     const stopTaskWatch = () => { if (taskTimer) { clearInterval(taskTimer); taskTimer = null; } };
+    onPageLeave(() => { try { stopTaskWatch(); } catch (_) {} for (const t of progressTimers.values()) clearInterval(t); progressTimers.clear(); });
     const applyTaskToRows = (task) => {
       for (const st of task.steps || []) {
         if (st.status === "running") setState(st.id, st.detail && st.detail !== "进行中…" ? st.detail : "正在处理…");
@@ -2137,7 +2155,7 @@
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = () => { const p = progs.find((x) => x.id === activeId); if (p) scan(p.id); };
     if (acts[1]) acts[1].onclick = () => { const p = progs.find((x) => x.id === activeId); if (p) doUninstall(p); };
-    const tbtns = $$(".toolbar .toolbar-right .icon-btn", root); if (tbtns[0]) tbtns[0].onclick = () => location.href = "history.html";
+    const tbtns = $$(".toolbar .toolbar-right .icon-btn", root); if (tbtns[0]) tbtns[0].onclick = () => goPage("history.html");
     render();
   }
 
@@ -2304,6 +2322,7 @@
     setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI、商店应用等会标为不可迁移", "按已登记大小估算"]);
 
     let selectedId = null, results = new Map(), targets = new Map(), busy = false, progressTimer = null;
+    onPageLeave(() => { if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; } });
     let targetRoot = uiSessionGet("migrate.root", "");
     if (!targetRoot) {
       try { targetRoot = await invoke("migration_default_root"); } catch (_) { targetRoot = ""; }
@@ -2499,6 +2518,105 @@
     const tbtns = $$(".toolbar .toolbar-right .icon-btn", root); if (tbtns[0]) tbtns[0].onclick = () => { asc = !asc; renderRows(); }; if (tbtns[1]) tbtns[1].onclick = () => { if (!busy) reloadFresh(); };
     paintChips(); applyFilter();
   }
+  /* ── 无刷新页面切换（页内路由）：只替换内容区，保留侧栏/顶栏/导航计数与脚本状态 ── */
+  const routes = {
+    all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,
+    installers: renderInstallers, capture: renderCapture, migrate: renderMigrate, drivers: renderDrivers,
+    sources: pageSources, discover: () => { location.replace("sources.html"); }, history: pageHistory, activity: pageActivity, settings: pageSettings,
+  };
+  let routerReady = false;
+  const PAGE_ALIASES = { index: "all", capture: "install", discover: "sources" };
+  function pageNameFromUrl(u) {
+    let name = (u.pathname.split("/").pop() || "").replace(/\.html$/i, "");
+    if (!name) name = "all";
+    return PAGE_ALIASES[name] || name;
+  }
+  function runPageCleanups() {
+    const list = pageCleanups; pageCleanups = [];
+    for (const fn of list) { try { fn(); } catch (_) {} }
+  }
+  async function goPage(rawHref, opts) {
+    opts = opts || {};
+    let url;
+    try { url = new URL(rawHref, location.href); } catch (_) { if (opts.replace) location.replace(rawHref); else location.href = rawHref; return; }
+    if (url.origin !== location.origin) { if (opts.replace) location.replace(url.href); else location.href = url.href; return; }
+    const targetPage = pageNameFromUrl(url);
+    if (!routes[targetPage]) { if (opts.replace) location.replace(url.href); else location.href = url.href; return; }
+    const fetchUrl = url.origin + url.pathname + url.search;
+    const seq = ++navSeq;
+    let html;
+    try {
+      const res = await fetch(fetchUrl, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      html = await res.text();
+    } catch (_) {
+      if (opts.replace) location.replace(url.href); else location.href = url.href;
+      return;
+    }
+    if (seq !== navSeq) return;
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const newInner = doc.querySelector(".page-inner");
+    const oldInner = $(".page-inner");
+    if (!newInner || !oldInner) { if (opts.replace) location.replace(url.href); else location.href = url.href; return; }
+    saveNavCounts();
+    runPageCleanups();
+    if (updateStateUnlisten) { try { updateStateUnlisten(); } catch (_) {} updateStateUnlisten = null; }
+    $$("#sd-dialog-mask, #web-edit-dialog, #up-result-mask, #mig-progress-mask").forEach((el) => el.remove());
+    const rail = $(".rail"); const newRail = doc.querySelector(".rail");
+    if (rail && newRail) { const act = newRail.getAttribute("data-active"); if (act != null) rail.setAttribute("data-active", act); }
+    const crumb = $(".topbar .crumb-current"); const newCrumb = doc.querySelector(".topbar .crumb-current");
+    if (crumb && newCrumb) crumb.textContent = newCrumb.textContent;
+    const topbar = $(".topbar"); const newTopbar = doc.querySelector(".topbar");
+    if (topbar && newTopbar) { const tone = newTopbar.getAttribute("data-tone"); if (tone != null) topbar.setAttribute("data-tone", tone); }
+    const topmeta = $(".topmeta"); if (topmeta) topmeta.textContent = "";
+    if (doc.title) document.title = doc.title;
+    const imported = document.importNode(newInner, true);
+    oldInner.replaceWith(imported);
+    PAGE_TEMPLATE = newInner.innerHTML;
+    page = targetPage;
+    pageInvokeKeys = new Set();
+    try { if (opts.replace) history.replaceState({ sdPage: page }, "", url.href); else history.pushState({ sdPage: page }, "", url.href); } catch (_) {}
+    refreshNavCounts().catch(() => {});
+    imported.scrollTop = 0;
+    window.scrollTo(0, 0);
+    try {
+      clearDemo();
+      await routes[page]();
+      if (seq !== navSeq) return;
+      ready();
+      savePageCacheKeys();
+      saveNavCounts();
+      if (window.__sdLang === "en-US") { applyLanguage(); startLanguageObserver(); }
+      if (url.hash) { let anchor = null; try { anchor = document.getElementById(decodeURIComponent(url.hash.slice(1))); } catch (_) {} if (anchor) anchor.scrollIntoView({ block: "start" }); }
+    } catch (e) {
+      console.warn("StackDeck runtime:", e);
+      logDiag("error", "route", (e && (e.stack || e.message)) || e);
+      if (opts.replace) location.replace(url.href); else location.href = url.href;
+    }
+  }
+  function initRouter() {
+    document.addEventListener("click", (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a) return;
+      if (a.target && a.target !== "_self") return;
+      if (a.hasAttribute("download")) return;
+      const raw = a.getAttribute("href") || "";
+      if (!raw || raw.charAt(0) === "#" || /^(mailto:|tel:|javascript:)/i.test(raw)) return;
+      let url; try { url = new URL(raw, location.href); } catch (_) { return; }
+      if (url.origin !== location.origin) return;
+      if (!/\.html$/i.test(url.pathname)) return;
+      if (url.pathname === location.pathname && url.search === location.search) {
+        if (url.hash && url.hash !== location.hash) return;
+        e.preventDefault();
+        return;
+      }
+      if (!routes[pageNameFromUrl(url)]) return;
+      e.preventDefault();
+      goPage(url.href);
+    });
+    window.addEventListener("popstate", () => { if (routerReady) goPage(location.href, { replace: true }); });
+  }
   /* ── 启动 ─────────────────────────────────────── */
   (async function boot() {
     wireChrome();
@@ -2522,12 +2640,10 @@
         }
       } catch (_) {}
 
-  const routes = {
-        all: renderAllPage, updates: renderUpdates, uninstall: renderUninstall, install: renderInstall,
-        installers: renderInstallers, capture: renderCapture, migrate: renderMigrate, drivers: renderDrivers,
-        sources: pageSources, discover: () => { location.replace("sources.html"); }, history: pageHistory, activity: pageActivity, settings: pageSettings,
-      };
       if (!routes[page]) throw new Error("没有找到这一页的渲染器。");
+      initRouter();
+      routerReady = true;
+      try { history.replaceState({ sdPage: page }, "", location.href); } catch (_) {}
       // 侧栏计数与当前页面并行加载，不再阻塞首屏；refreshNavCounts 内部用 navRefreshSeq 防旧结果覆盖页面新计数。
       const navTask = refreshNavCounts();
       await routes[page]();
