@@ -679,6 +679,10 @@
     for (let i = 0; i < n; i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) return x > y ? 1 : -1; }
     return 0;
   }
+  // 更新源列表统一排序：有可用更新的源排在前面，其余保持原有顺序。
+  function sortSourcesUpdateFirst(items) {
+    return (items || []).map((s, i) => ({ s, i })).sort((a, b) => Number(hasNewer(b.s)) - Number(hasNewer(a.s)) || a.i - b.i).map((x) => x.s);
+  }
   function pendingProgramKey(name) { return String(name || "").toLowerCase().replace(/[\s\-_.·()（）【】\[\]]/g, ""); }
   function sourceKindLabel(s) { return s && s.__scoop ? "Scoop 源" : s && s.__choco ? "Chocolatey 源" : s && s.__winget ? "Winget 源" : s && s.__web ? "网页源" : "GitHub 源"; }
   /// 汇总三类更新源的待更新项，同一程序只保留版本号最高的来源；版本号相同按 GitHub > Winget > 网页 优先。
@@ -755,11 +759,11 @@
     let tokenSet = true;
     sourceQuery = ""; // 与空搜索框保持一致，避免旧搜索词残留筛空其它来源
     const paint = () => {
-      const visible = srcs.filter((s) => {
+      const visible = sortSourcesUpdateFirst(srcs.filter((s) => {
         const typeOk = filter === "all" || (filter === "attention" ? s.status !== "ok" : filter === "stable" ? (s.status === "ok" && !s.prerelease) : filter === "pre" ? (s.prerelease || s.status === "prerelease_only") : filter === "paused" ? s.status === "paused" : true);
         const hay = (s.repo + " " + s.program + " " + (s.reason || "")).toLowerCase();
         return typeOk && (!query || hay.includes(query));
-      });
+      }));
       const needToken = !tokenSet && visible.some((s) => /HTTP (401|403)|匿名额度|令牌调用额度/.test(s.reason || ""));
       const tokenBanner = needToken ? (window.__sdLang === "en-US"
         ? '<div class="callout is-warn" style="grid-column:1/-1"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg><div><strong>GitHub anonymous limit reached.</strong> Open <a class="link-btn" href="settings.html#sources">Settings → Updates &amp; discovery</a> and add a personal access token. The anonymous limit is 60 requests per hour.</div></div>'
@@ -955,7 +959,7 @@
     const paint = async () => {
       let r; try { r = await invoke("list_winget_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Winget 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      const all = r.items || []; const items = sortSourcesUpdateFirst(all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery))); lastItems = all;
       sdWingetSourceCount = all.length; sdWingetUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#winget-hint", panel); if (hint && r.winget_available === false) hint.innerHTML = '<strong style="color:var(--danger)">未检测到 winget 命令</strong>：请先在 Microsoft Store 安装「应用安装程序（App Installer）」，或把 winget 加入 PATH。';
       list.innerHTML = '<div class="callout" style="margin:0 0 10px;display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><strong>允许 Winget 灰度/预发布版本</strong><div class="small muted">关闭（默认）：Winget 标注的最新版高于更新日志里的稳定版时，以稳定版为准，不提示也不允许升级。打开：这个页面里此类条目会显示「灰度可用」，并可以在「可更新」页一起升级；选择权交给你。</div></div><button class="switch" type="button" role="switch" id="winget-allow-pre" aria-checked="' + (r.allow_prerelease ? "true" : "false") + '" aria-label="允许 Winget 灰度/预发布版本"></button></div>' + list.innerHTML;
@@ -1009,7 +1013,7 @@
     const paint = async () => {
       let r; try { r = await invoke("list_chocolatey_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Chocolatey 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      const all = r.items || []; const items = sortSourcesUpdateFirst(all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery))); lastItems = all;
       sdChocolateySourceCount = all.length; sdChocolateyUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#chocolatey-hint", panel); if (hint && r.choco_available === false) { hint.innerHTML = '<strong style="color:var(--danger)">未检测到 choco 命令</strong>：版本查询仍可通过 Chocolatey 社区源完成；执行「用 Chocolatey 升级」前需要先安装 Chocolatey。<button class="link-btn" id="choco-install-link" type="button">打开 Chocolatey 安装说明</button>'; const il = $("#choco-install-link", panel); if (il) il.onclick = () => invoke("open_external_url", { url: "https://chocolatey.org/install" }); }
       if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的 Chocolatey 更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有 Chocolatey 更新源。填写 Chocolatey 包 ID（例如 <span class="mono">git</span>、<span class="mono">7zip</span>），核对时会调用 Chocolatey 社区源查询最新稳定版并与已安装程序版本比较。</p>'; return; }
@@ -1060,7 +1064,7 @@
     const paint = async () => {
       let r; try { r = await invoke("list_scoop_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("Scoop 更新源读取失败", (r && r.error) || "请稍后重试"); return; }
-      const all = r.items || []; const items = all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery)); lastItems = all;
+      const all = r.items || []; const items = sortSourcesUpdateFirst(all.filter((w) => !sourceQuery || (String(w.program || "") + " " + String(w.package_id || "") + " " + String(w.status || "")).toLowerCase().includes(sourceQuery))); lastItems = all;
       sdScoopSourceCount = all.length; sdScoopUpdateCount = all.filter((w) => w && w.status === "ok" && w.update_available).length; sdPendingUpdateCount = null; syncSourceCounts(); syncUpdateCounts();
       const hint = $("#scoop-hint", panel); if (hint && r.scoop_available === false) { hint.innerHTML = '<strong style="color:var(--danger)">未检测到 scoop 命令</strong>：版本查询仍可通过 Scoop 官方 manifest 完成；执行「用 Scoop 升级」前需要先安装 Scoop。<button class="link-btn" id="scoop-install-link" type="button">打开 Scoop 安装说明</button>'; const il = $("#scoop-install-link", panel); if (il) il.onclick = () => invoke("open_external_url", { url: "https://scoop.sh" }); }
       if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的 Scoop 更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有 Scoop 更新源。填写 Scoop 应用名（例如 <span class="mono">git</span>、<span class="mono">7zip</span>、<span class="mono">vscode</span>），核对时会读取 Scoop 官方 manifest 的最新版并与已安装程序版本比较。</p>'; return; }
@@ -1175,7 +1179,7 @@
       let r; try { r = await invoke("list_web_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
       if (!r || !r.ok) { list.innerHTML = emptyHtml("网页更新源读取失败", (r && r.error) || "请稍后重试"); return; }
       const all = r.items || [];
-      const items = all.filter((s) => !sourceQuery || (String(s.name || "") + " " + String(s.program || "") + " " + String(s.url || "") + " " + String(s.bound_program_id || "")).toLowerCase().includes(sourceQuery));
+      const items = sortSourcesUpdateFirst(all.filter((s) => !sourceQuery || (String(s.name || "") + " " + String(s.program || "") + " " + String(s.url || "") + " " + String(s.bound_program_id || "")).toLowerCase().includes(sourceQuery)));
       lastItems = all;
       sdWebSourceCount = all.length; sdWebUpdateCount = all.filter(isPendingWebSource).length; syncSourceCounts(); syncUpdateCounts();
       if (!items.length) { list.innerHTML = all.length ? emptyHtml("没有匹配的网页更新源", "换个关键词或清空搜索。") : '<p class="small muted">还没有网页更新源。填写官网或下载页链接，可选填版本/下载链接正则；留空时会自动查找页面里的版本号和 exe/msi 下载链接。</p>'; return; }

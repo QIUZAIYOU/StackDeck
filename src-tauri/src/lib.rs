@@ -803,6 +803,13 @@ fn winget_local_for(program: &str, programs: &[stackcore::model::Program]) -> Op
     programs.iter().find(|p| winget_norm(&p.name) == target).map(|p| p.version.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// 按去掉版本号/括号说明后的基础程序名匹配本机程序版本，用于对账“程序换了版本号但仍是同一软件”的本地安装版本。
+fn winget_local_for_base(program: &str, programs: &[stackcore::model::Program]) -> Option<String> {
+    let target = winget_base_norm(program);
+    if target.is_empty() { return None; }
+    programs.iter().find(|p| winget_base_norm(&p.name) == target).map(|p| p.version.trim().to_string()).filter(|v| !v.is_empty())
+}
+
 fn winget_guess_program(package_id: &str, programs: &[stackcore::model::Program]) -> String {
     let last = package_id.rsplit('.').next().unwrap_or(package_id).trim();
     let full = winget_norm(package_id);
@@ -911,6 +918,21 @@ fn list_winget_sources() -> Value {
     // 只有在本地版本为空时才用程序名匹配兜底；已安装版本以 winget list 的包 ID 对账结果为准。
     for w in db.winget_sources.iter_mut() {
         if w.local_version.trim().is_empty() { if let Some(v) = winget_local_for(&w.program, &programs) { w.local_version = v; changed = true; } }
+        // 通过网页源/GitHub 源把程序升级到更高版本后，Winget 源里的本地版本可能还停在旧值；
+        // 按去掉版本号的程序名对照本机程序清单刷新，避免“本机已是新版却仍显示待更新”。
+        if let Some(v) = winget_local_for_base(&w.program, &programs) {
+            if !v.trim().is_empty() && updates::compare_version(&v, &w.local_version) == std::cmp::Ordering::Greater {
+                w.local_version = v; w.checked_at = util::now_unix();
+                if !w.latest_version.trim().is_empty() {
+                    w.reason = if updates::compare_version(&w.latest_version, &w.local_version) == std::cmp::Ordering::Greater {
+                        format!("本地 {} ，源上 {}", w.local_version, w.latest_version)
+                    } else {
+                        format!("已是最新：本地 {} ，源上 {}", w.local_version, w.latest_version)
+                    };
+                }
+                changed = true;
+            }
+        }
     }
     // 历史数据/外部升级对账：旧记录 reason 带“来自 winget list”或“本机登记仍为本地”时，按包 ID 从 winget list 回写真实版本与最新程序名（Python 等版本格式与注册表 DisplayVersion 不同，不能用注册表值覆盖）。
     let needs_reconcile = db.winget_sources.iter().any(|w| w.status == "ok" && (w.reason.contains("本机登记仍为本地") || w.reason.contains("来自 winget list")));
