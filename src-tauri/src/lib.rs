@@ -1839,13 +1839,21 @@ fn legacy_run_value_matches(exe: &str) -> bool {
 
 /// 旧版本只写 HKCU Run（登录后还要再请求一次 UAC）；升级后打开程序时自动迁移到最高权限登录计划任务。
 fn migrate_legacy_startup_if_needed() {
-    if !store::load().settings.start_with_windows || startup_task_exists() { return; }
-    if let Ok(exe) = std::env::current_exe() {
-        let exe = exe.to_string_lossy().to_string();
-        if legacy_run_value_matches(&exe) && create_startup_task(&exe).is_ok() {
+    if !store::load().settings.start_with_windows { return; }
+    let Ok(exe) = std::env::current_exe() else { return; };
+    let exe = exe.to_string_lossy().to_string();
+    let legacy = legacy_run_value_matches(&exe);
+    if startup_task_exists() {
+        // 已有计划任务时清理遗留的旧 Run 项，避免登录时被重复启动。
+        if legacy {
             let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
-            stackcore::diagnostics::info("startup", "已将旧的登录启动项迁移为最高权限登录计划任务");
+            stackcore::diagnostics::info("startup", "已清理遗留的 HKCU Run 登录项");
         }
+        return;
+    }
+    if legacy && create_startup_task(&exe).is_ok() {
+        let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
+        stackcore::diagnostics::info("startup", "已将旧的登录启动项迁移为最高权限登录计划任务");
     }
 }
 

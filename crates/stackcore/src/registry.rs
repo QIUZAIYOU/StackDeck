@@ -95,7 +95,8 @@ pub fn set_dword(root: &str, path: &str, name: &str, val: u32) -> std::result::R
 
 #[cfg(windows)]
 pub fn delete_value(root: &str, path: &str, name: &str) -> std::result::Result<(), String> {
-    let k = open(root, path).ok_or("键不存在")?;
+    let h = root_handle(root).ok_or("未知根键")?;
+    let k = h.open_subkey_with_flags(path, KEY_SET_VALUE | KEY_READ).map_err(|e| e.to_string())?;
     k.delete_value(name).map_err(|e| e.to_string())
 }
 
