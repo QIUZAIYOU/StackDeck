@@ -216,7 +216,7 @@
           const stepText = st.detail || (st.status === "pending" ? "等待中" : st.status === "running" ? "进行中…" : st.status === "cancelled" ? "已停止，未执行" : "");
           return '<div class="task-step is-' + esc(st.status) + '"><span class="task-step-dot"></span><div class="task-step-main"><strong>' + esc(st.name || st.id) + '</strong>' + (stepText ? ' · ' + esc(stepText) : "") + '</div></div>';
         }).join("") + '</div>' : "";
-        return '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-item-right"><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span>' + stopBtn + '</span></div><div class="task-item-detail">' + esc(detail) + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + stepsHtml + '</article>';
+        return '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span></div><div class="task-item-detail">' + esc(detail) + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + (stopBtn ? '<div class="task-item-actions">' + stopBtn + '</div>' : "") + stepsHtml + '</article>';
       }).join("") : '<div class="task-empty">没有正在进行的任务。批量更新和单个更新会在后台运行，切换页面不会中断。</div>';
     };
     const poll = async () => {
@@ -1949,7 +1949,7 @@
       if (activeTask && activeTask.status === "running") {
         const taskElapsed = activeTask.created_at ? durationText(Math.max(0, Date.now() - Number(activeTask.created_at))) : "";
         const stopping = /正在停止/.test(activeTask.detail || "");
-        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + (taskElapsed ? " · 已用时 " + taskElapsed : "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。' + '<button class="btn btn-sm btn-danger" type="button" data-up-stop-task="' + esc(activeTask.id) + '"' + (stopping ? " disabled" : "") + ' style="margin-left:8px;flex:none">' + (stopping ? "正在停止…" : "停止更新") + '</button></div>';
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div style="flex:1;min-width:0"><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + (taskElapsed ? " · 已用时 " + taskElapsed : "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。</div><button class="btn btn-sm btn-danger" type="button" data-up-stop-task="' + esc(activeTask.id) + '"' + (stopping ? " disabled" : "") + ' style="flex:none;align-self:center;white-space:nowrap">' + (stopping ? "正在停止…" : "停止更新") + '</button>';
         return;
       }
       if (summary) {

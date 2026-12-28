@@ -122,6 +122,8 @@ html.is-admin .admin-chip { display: inline-flex; }
 .task-status.is-cancelled { color: var(--amber, #b6791f); }
 .task-item-right { display: flex; align-items: center; gap: 6px; flex: none; }
 .task-stop-btn { min-height: 24px; padding: 0 8px; font-size: 11px; }
+.task-item-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.callout > .btn { flex: none; align-self: center; white-space: nowrap; }
 .task-item-detail { margin-top: 3px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .task-bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-top: 8px; }
 .task-bar > i { display: block; height: 100%; background: var(--signal); border-radius: 2px; transition: width .2s ease; }
