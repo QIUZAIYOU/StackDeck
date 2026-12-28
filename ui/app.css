@@ -701,9 +701,12 @@ html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd
 .nav + .nav-label { margin-top: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  /* 关闭 Windows 动画效果时 WebView2 会进入 reduced-motion：无限动画必须直接停用，
-     不能只把 duration 缩成 1ms，否则骨架屏流光和旋转图标会以 1ms 周期高速循环。 */
+  /* 关闭 Windows 动画效果时 WebView2 会进入 reduced-motion：装饰性动画直接停用，
+     不能只把 duration 缩成 1ms，否则骨架屏流光会以 1ms 周期高速循环；
+     但加载转圈是必要的状态指示，需要保留（用较慢速度）。 */
   *, *::before, *::after { transition-duration: 1ms !important; animation: none !important; }
+  .sd-spinner { animation: sd-spin 1.2s linear infinite !important; }
+  .task-btn.is-busy .icon { animation: sd-task-spin 1.2s linear infinite !important; }
   .sd-skel { background-position: 0 0; }
   .up-progress.is-indeterminate .up-progress-fill { width: 100%; opacity: .5; }
 }
