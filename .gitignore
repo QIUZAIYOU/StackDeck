@@ -13,3 +13,4 @@ data/
 *.key
 *.key.pub
 installer-ui/assets/payload.exe
+.tf-tmp/
