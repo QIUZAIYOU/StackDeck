@@ -36,7 +36,7 @@
     try {
       const picked = await T.invoke("pick_folder", { current: $("#path").value.trim() });
       if (picked) $("#path").value = picked;
-    } catch (e) { $("#error-message").textContent = "无法打开文件夹选择窗口：" + String(e); show("error"); }
+    } catch (e) { $("#error-message").textContent = String(e); show("error"); }
   };
   function paintSteps(stage, percent) {
     const order = ["prepare", "replace", "register", "verify"];

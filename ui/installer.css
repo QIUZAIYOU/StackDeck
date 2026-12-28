@@ -160,5 +160,5 @@ h1, p { margin: 0; }
 .version-arrow { color: var(--line-strong); }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
+  *, *::before, *::after { transition-duration: 1ms !important; animation: none !important; }
 }

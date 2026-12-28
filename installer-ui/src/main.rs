@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::fs;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -79,9 +79,17 @@ fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &s
 #[tauri::command]
 fn poll_progress() -> Option<ProgressView> { PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 
+fn stackdeck_subdir(picked: &Path) -> PathBuf {
+    if picked.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("StackDeck")) {
+        picked.to_path_buf()
+    } else {
+        picked.join("StackDeck")
+    }
+}
+
 #[tauri::command]
-async fn pick_folder(current: Option<String>) -> Option<String> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择 StackDeck 安装目录");
+async fn pick_folder(current: Option<String>) -> Result<Option<String>, String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择安装文件夹（会自动加上 StackDeck 子目录）");
     if let Some(dir) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let p = PathBuf::from(dir.trim_matches('"'));
         if p.is_dir() {
@@ -90,7 +98,15 @@ async fn pick_folder(current: Option<String>) -> Option<String> {
             dialog = dialog.set_directory(parent);
         }
     }
-    dialog.pick_folder().await.map(|h| h.path().to_string_lossy().to_string())
+    let Some(handle) = dialog.pick_folder().await else { return Ok(None); };
+    let target = ensure_stackdeck_target(handle.path())?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+fn ensure_stackdeck_target(picked: &Path) -> Result<PathBuf, String> {
+    let target = stackdeck_subdir(picked);
+    fs::create_dir_all(&target).map_err(|e| format!("无法创建安装目录 {}：{e}", target.display()))?;
+    Ok(target)
 }
 
 #[tauri::command]
@@ -177,6 +193,28 @@ fn close_setup(app: AppHandle) { app.exit(0); }
 
 #[tauri::command]
 fn reset_gate() { BUSY.store(false, Ordering::SeqCst); PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take(); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stackdeck_subdir_appends_dedupes_and_creates() {
+        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps")), PathBuf::from(r"D:\Apps\StackDeck"));
+        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps\StackDeck")), PathBuf::from(r"D:\Apps\StackDeck"));
+        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps\stackdeck")), PathBuf::from(r"D:\Apps\stackdeck"));
+        assert_eq!(stackdeck_subdir(Path::new(r"D:\")), PathBuf::from(r"D:\StackDeck"));
+        let base = std::env::temp_dir().join(format!("stackdeck-setup-target-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let parent = base.join("Apps");
+        fs::create_dir_all(&parent).unwrap();
+        let target = ensure_stackdeck_target(&parent).unwrap();
+        assert_eq!(target, parent.join("StackDeck"));
+        assert!(target.is_dir(), "StackDeck subdirectory must be created");
+        let again = ensure_stackdeck_target(&target).unwrap();
+        assert_eq!(again, target, "existing StackDeck dir must not be nested twice");
+        let _ = fs::remove_dir_all(&base);
+    }
+}
 
 fn main() {
     // 本机脚本更新走 --silent；不改变应用内更新默认弹出的自定义安装界面。

@@ -41,7 +41,7 @@
         <div style="flex:1;min-width:0"><label class="field-label" for="path">安装位置</label><input class="field" id="path" type="text" placeholder="例如 C:\StackDeck" aria-label="安装位置" spellcheck="false" autocomplete="off"></div>
         <button class="inst-secondary field-browse" id="browse" type="button">选择文件夹…</button>
       </div>
-      <p class="opt-hint" style="margin-top:6px">程序和界面在这里，数据保存在安装目录的 data 下。覆盖安装不会清掉原有记录。</p>
+      <p class="opt-hint" style="margin-top:6px">程序和界面在这里，数据保存在安装目录的 data 下。选择文件夹后会自动加上 \StackDeck 子目录并创建；不需要时可直接从输入框删掉。覆盖安装不会清掉原有记录。</p>
       <label class="opt" style="margin-top:12px"><input id="auto-launch" type="checkbox" checked><span>安装完成后启动 StackDeck</span></label>
       <div class="inst-note mode-note"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/></svg><span id="mode-note">正在核对已安装的版本…</span></div>
       <div class="inst-grow" style="min-height:22px"></div>
@@ -111,7 +111,7 @@
     try {
       const picked = await T.invoke("pick_folder", { current: $("#path").value.trim() });
       if (picked) $("#path").value = picked;
-    } catch (e) { $("#error-message").textContent = "无法打开文件夹选择窗口：" + String(e); show("error"); }
+    } catch (e) { $("#error-message").textContent = String(e); show("error"); }
   };
   function paintSteps(stage, percent) {
     const order = ["prepare", "replace", "register", "verify"];

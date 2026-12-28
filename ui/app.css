@@ -701,7 +701,11 @@ html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd
 .nav + .nav-label { margin-top: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition-duration: 1ms !important; animation-duration: 1ms !important; }
+  /* 关闭 Windows 动画效果时 WebView2 会进入 reduced-motion：无限动画必须直接停用，
+     不能只把 duration 缩成 1ms，否则骨架屏流光和旋转图标会以 1ms 周期高速循环。 */
+  *, *::before, *::after { transition-duration: 1ms !important; animation: none !important; }
+  .sd-skel { background-position: 0 0; }
+  .up-progress.is-indeterminate .up-progress-fill { width: 100%; opacity: .5; }
 }
 
 /* ── 自适应：窗口变窄 / 变矮时的重排，保证任何尺寸下都能用 ───────── */
