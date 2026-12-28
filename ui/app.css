@@ -79,7 +79,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .rail-pause:hover { background: rgba(255,255,255,.05); color: #F1FAF6; }
 .rail-pause:active { transform: scale(.985); }
 .rail-foot { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
-.rail-link { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 4px; border-radius: 6px; color: var(--rail-muted); font-size: 12px; line-height: 1; }
+.rail-link { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 10px; border-radius: 6px; color: var(--rail-muted); font-size: 12px; line-height: 1; }
 .rail-link span { display: inline-flex; align-items: center; line-height: 1; transform: translateY(-1px); }
 .rail-link:hover { color: #F1FAF6; }
 .rail-version { color: var(--rail-muted); font-size: 11px; font-family: var(--font-mono); }
