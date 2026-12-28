@@ -754,7 +754,12 @@ fn inspect_dst(dst: &Path) -> std::result::Result<DstKind, String> {
 /// 规范化迁移目标目录：在用户选择的父目录后自动追加程序名；末尾已有同名段时先去重再追加一次。
 /// 例如 Nomo + D:\rust → D:\rust\Nomo；D:\RUST\Nomo\Nomo → D:\RUST\Nomo。目录不存在时自动创建。
 pub fn normalize_target_path(program_name: &str, raw: &str) -> std::result::Result<(String, bool, String), String> {
-    let folder = sanitize_folder_name(program_name);
+    normalize_target_path_with_folder(program_name, raw)
+}
+
+/// 用指定目录名规范化目标目录：默认传程序名；开启「以原安装目录名作为迁移目录」时传原安装目录末级名称。
+pub fn normalize_target_path_with_folder(folder_name: &str, raw: &str) -> std::result::Result<(String, bool, String), String> {
+    let folder = sanitize_folder_name(folder_name);
     let cleaned = util::norm_path(raw.trim().trim_matches('"'));
     let b = cleaned.as_bytes();
     if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
@@ -1880,6 +1885,21 @@ mod tests {
         assert!(!r.warnings.is_empty(), "shortcut failure must be recorded as warning");
         assert!(dst.join("app.exe").is_file(), "files must still be migrated");
         assert!(!bad_lnk.exists(), "unwritable shortcut location must stay untouched");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn normalize_uses_original_folder_name_when_requested() {
+        let base = temp_root("normalize-orig");
+        let parent = base.join("Apps");
+        let (t1, created1, folder1) = normalize_target_path_with_folder("WinShun", &parent.to_string_lossy()).unwrap();
+        assert_eq!(folder1, "WinShun");
+        assert_eq!(t1, util::norm_path(&parent.join("WinShun").to_string_lossy()));
+        assert!(created1 && Path::new(&t1).is_dir(), "folder named after original install dir must be created");
+        let nested = parent.join("WinShun").join("WinShun");
+        let (t2, _created2, folder2) = normalize_target_path_with_folder("WinShun", &nested.to_string_lossy()).unwrap();
+        assert_eq!(folder2, "WinShun");
+        assert_eq!(t2, util::norm_path(&parent.join("WinShun").to_string_lossy()), "duplicate original folder name must collapse");
         let _ = std::fs::remove_dir_all(&base);
     }
 

@@ -2346,6 +2346,7 @@
     setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI、商店应用等会标为不可迁移", "按已登记大小估算"]);
 
     let selectedId = null, results = new Map(), targets = new Map(), busy = false, progressTimer = null;
+    let useOriginalName = !!uiSessionGet("migrate.useOriginalName", false);
     onPageLeave(() => { if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; } });
     let targetRoot = uiSessionGet("migrate.root", "");
     if (!targetRoot) {
@@ -2364,7 +2365,25 @@
     const paintChips = () => { if (!chipsEl) return; chipsEl.innerHTML = cats.map(([k, l]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-mig-chip="' + k + '" type="button">' + l + '<span class="count">' + progs.filter((p) => inCategory(p, k)).length + '</span></button>').join(""); };
     const visibleProgs = () => progs.filter((p) => { if (!query && !inCategory(p, filter)) return false; if (query && !(String(p.name || "") + " " + String(p.publisher || "") + " " + String(p.install_location || "")).toLowerCase().includes(query)) return false; return true; }).sort((a, b) => { const c = String(a.name || "").localeCompare(String(b.name || ""), "zh-CN", { numeric: true }); return asc ? c : -c; });
     const safeName = (p) => String(p.name || "app").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "").trim() || "app";
-    const defaultTarget = (p) => String(targetRoot).replace(/[\\/]+$/g, "") + "\\" + safeName(p);
+    const originalFolderName = (p) => {
+      const raw = String((p && p.install_location) || "").trim().replace(/^["']|["']$/g, "").replace(/[\\/]+$/g, "");
+      const seg = raw.split(/[\\/]/).pop() || "";
+      const cleaned = seg.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/g, "").trim();
+      return cleaned || safeName(p);
+    };
+    const folderNameWith = (p, orig) => orig ? originalFolderName(p) : safeName(p);
+    const folderNameFor = (p) => folderNameWith(p, useOriginalName);
+    const defaultTarget = (p) => String(targetRoot).replace(/[\\/]+$/g, "") + "\\" + folderNameFor(p);
+    const parentFromTarget = (p, target, origMode) => {
+      const t = String(target || "").replace(/[\\/]+$/g, "");
+      const seg = t.split(/[\\/]/).pop() || "";
+      const names = [folderNameWith(p, origMode), folderNameWith(p, !origMode)].map((x) => x.toLowerCase());
+      if (!seg || !names.includes(seg.toLowerCase())) return "";
+      const idx = Math.max(t.lastIndexOf("\\"), t.lastIndexOf("/"));
+      if (idx < 2) return "";
+      const parent = t.slice(0, idx).replace(/[\\/]+$/g, "");
+      return parent.length >= 3 ? parent : "";
+    };
     const targetOf = (p) => targets.get(p.id) || defaultTarget(p);
     const w = $(".wizard", root);
     const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
@@ -2412,7 +2431,7 @@
       const refSummary = a && a.references && a.references.length
         ? Object.entries(a.references.reduce((m, r) => { m[r.kind] = (m[r.kind] || 0) + 1; return m; }, {})).map(([k, n]) => (refLabel[k] || k) + " " + n).join(" · ")
         : (a ? "未发现需要改写的路径引用（只搬文件）" : "—");
-      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline" style="display:flex;gap:6px;align-items:center"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : "") + '" aria-label="迁移目标目录" placeholder="例如 D:\\Apps\\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择目录并应用</button></div><div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：会自动在末尾追加程序名并去重，目标目录不存在会自动创建并立即重新评估；也可以直接改上面的路径后按回车。</div></dd><dt>将改写的引用</dt><dd>' + esc(refSummary) + '</dd><dt>用户数据</dt><dd>' + esc(userDataSummary) + '</dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、MSI、目标目录和占用情况")) + '</dd></dl></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>完整保留目录结构、空目录、文件时间与属性，逐文件核对大小与 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径保留目录联结指向新路径<span class="hint">兼容把路径写死的组件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时会弹窗确认覆盖；原目标先整体备份，迁移失败自动恢复<span class="hint">不会未经确认直接覆盖或删除已有文件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div></div></section>';
+      right.innerHTML = '<section class="card"><div class="card-head"><h2>' + esc(p ? p.name + " 的迁移计划" : "迁移计划") + '</h2><span class="card-note">' + (a ? (blocked.length ? "存在阻断项" : "评估通过") : "等待选择") + '</span></div><div class="card-body"><dl class="kv"><dt>现在的位置</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(p ? p.install_location : "—") + '</dd><dt>迁到</dt><dd><div class="inline" style="display:flex;gap:6px;align-items:center"><input id="mig-target" class="input code-field" type="text" value="' + esc(p ? targetOf(p) : "") + '" aria-label="迁移目标目录" placeholder="例如 D:\\Apps\\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0"><button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择目录并应用</button></div><div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：会自动在末尾追加' + (p ? esc(useOriginalName ? ("原安装目录名「" + folderNameFor(p) + "」") : ("程序名「" + safeName(p) + "」")) : "目录名") + '并去重，目标目录不存在会自动创建并立即重新评估；也可以直接改上面的路径后按回车。</div></dd><dt>将改写的引用</dt><dd>' + esc(refSummary) + '</dd><dt>用户数据</dt><dd>' + esc(userDataSummary) + '</dd><dt>评估状态</dt><dd>' + esc(status) + '</dd><dt>说明</dt><dd>' + esc(a && a.reasons && a.reasons.length ? a.reasons.join("；") : (a ? "没有额外说明" : "点击「看计划」检查服务、MSI、目标目录和占用情况")) + '</dd></dl><div id="mig-name-switch" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)"><div style="min-width:0"><div style="font-size:12.5px;font-weight:600;color:var(--ink)">以原安装目录名作为迁移目录</div><div class="small muted" id="mig-name-switch-desc" style="margin-top:3px">开启后，选择父目录会追加原安装目录名「' + esc(p ? originalFolderName(p) : "") + '」而不是程序名；默认目录、去重和创建也按该目录名处理。</div></div><button class="switch" id="mig-use-orig-name" type="button" role="switch" aria-checked="' + (useOriginalName ? "true" : "false") + '" aria-label="以原安装目录名作为迁移目录"></button></div></div></section><section class="card"><div class="card-head"><h2>评估时逐项查过</h2><span class="card-note">任何一项阻断就不给搬</span></div><div class="card-body"><div class="stack-sm">' + (a ? '<div class="checkline"><span class="box ' + (blocked.length ? "" : "is-on") + '"><svg class="icon"><use href="icons.svg#ic-' + (blocked.length ? "x" : "check") + '"></use></svg></span><span>' + (blocked.length ? "阻断项：" + esc(blocked.join("；")) : "没有阻断项") + '</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">' + esc(done.target) + '</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>' : '<div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>选中程序后点「看计划」开始评估</span></div>') + '</div></div></section><section class="card"><div class="card-head"><h2>迁移选项</h2><span class="card-note">默认值就是最稳的做法</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>完整保留目录结构、空目录、文件时间与属性，逐文件核对大小与 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径保留目录联结指向新路径<span class="hint">兼容把路径写死的组件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时会弹窗确认覆盖；原目标先整体备份，迁移失败自动恢复<span class="hint">不会未经确认直接覆盖或删除已有文件</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div></div></section>';
       const inp = $("#mig-target", right);
       const apply = null;
       const pick = $("#mig-pick-target", right);
@@ -2423,7 +2442,7 @@
         if (!val) { toast("请填写迁移目标目录", true); return; }
         applyingTarget = true; if (apply) apply.disabled = true; if (pick) pick.disabled = true;
         try {
-          const r = await invoke("normalize_migration_target", { program: p.name, target: val });
+          const r = await invoke("normalize_migration_target", { program: p.name, target: val, useOriginalName });
           if (!r || !r.ok) throw new Error((r && r.error) || "目标目录处理失败");
           const finalTarget = r.target;
           inp.value = finalTarget;
@@ -2448,6 +2467,48 @@
         } catch (e) { toast("无法打开文件夹选择窗口：" + String(e), true); }
       };
       if (inp) inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); applyTarget(true); } };
+      const nameSwitch = $("#mig-use-orig-name", right);
+      if (nameSwitch) nameSwitch.onclick = async () => {
+        if (busy || applyingTarget) return;
+        const oldOrig = useOriginalName;
+        const nextOrig = !oldOrig;
+        const selected = p;
+        const oldTargets = Array.from(targets.entries()).map(([id, t]) => ({ p: progs.find((x) => x.id === id), t })).filter((x) => x.p);
+        applyingTarget = true; nameSwitch.disabled = true;
+        useOriginalName = nextOrig;
+        uiSessionSet("migrate.useOriginalName", useOriginalName);
+        results.clear();
+        const selectedNeedsNormalize = !!(selected && !oldTargets.some((x) => x.p.id === selected.id));
+        const jobs = [];
+        for (const { p: prog, t } of oldTargets) {
+          const parent = parentFromTarget(prog, t, oldOrig);
+          if (!parent) { targets.delete(prog.id); continue; }
+          jobs.push((async () => {
+            try {
+              const rr = await invoke("normalize_migration_target", { program: prog.name, target: parent, useOriginalName });
+              if (rr && rr.ok) targets.set(prog.id, rr.target); else targets.delete(prog.id);
+            } catch (_) { targets.delete(prog.id); }
+          })());
+        }
+        await Promise.all(jobs);
+        if (selected && selectedNeedsNormalize) {
+          jobs.push((async () => {
+            try {
+              const rr = await invoke("normalize_migration_target", { program: selected.name, target: targetRoot, useOriginalName });
+              if (rr && rr.ok) targets.set(selected.id, rr.target); else targets.delete(selected.id);
+            } catch (_) {}
+          })());
+        }
+        await Promise.all(jobs);
+        applyingTarget = false;
+        renderRows(); renderRight();
+        if (selected) {
+          await assess(selected);
+          toast(useOriginalName ? ("已切换为按原安装目录名生成迁移目录：" + folderNameFor(selected)) : "已切换为按程序名生成迁移目录");
+        } else {
+          toast(useOriginalName ? "已切换为按原安装目录名生成迁移目录" : "已切换为按程序名生成迁移目录");
+        }
+      };
     };
     const renderRows = () => {
       const vis = visibleProgs();

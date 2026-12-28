@@ -180,7 +180,7 @@
                       <input class="input code-field" type="text" value="D:\Apps\Git" aria-label="迁移目标目录" style="flex:1;min-width:0">
                       <button class="btn btn-sm" type="button">选择目录并应用</button>
                     </div>
-                    <div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：自动追加程序名并去重，目录不存在会自动创建并立即重新评估；也可以直接改路径后按回车。</div>
+                    <div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：自动追加程序名并去重，目录不存在会自动创建并立即重新评估；也可在下方开关改为按原安装目录名追加。也可以直接改路径后按回车。</div>
                   </dd>
                   <dt>要改的引用</dt>
                   <dd class="mono">APP Paths、PATH 2 条、.lnk 4 个</dd>
@@ -191,6 +191,13 @@
                   <dt>权限</dt>
                   <dd>需要管理员（写 HKLM 与 Program Files）</dd>
                 </dl>
+                <div id="mig-name-switch" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+                  <div style="min-width:0">
+                    <div style="font-size:12.5px;font-weight:600;color:var(--ink)">以原安装目录名作为迁移目录</div>
+                    <div class="small muted" id="mig-name-switch-desc" style="margin-top:3px">开启后，选择父目录会追加原安装目录名「Git」而不是程序名；默认目录、去重和创建也按该目录名处理。</div>
+                  </div>
+                  <button class="switch" id="mig-use-orig-name" type="button" role="switch" aria-checked="false" aria-label="以原安装目录名作为迁移目录"></button>
+                </div>
               </div>
             </section>
 

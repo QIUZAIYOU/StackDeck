@@ -375,8 +375,17 @@ async fn assess_migration(program: String, target: String) -> Value {
 }
 
 #[tauri::command]
-async fn normalize_migration_target(program: String, target: String) -> Value {
-    match tokio::task::spawn_blocking(move || migrate::normalize_target_path(&program, &target)).await {
+async fn normalize_migration_target(program: String, target: String, use_original_name: Option<bool>) -> Value {
+    match tokio::task::spawn_blocking(move || {
+        let folder = if use_original_name.unwrap_or(false) {
+            let list = stackcore::inventory::list_programs().map_err(|e| format!("读取程序清单失败：{e}"))?;
+            let p = list.iter().find(|x| x.name.eq_ignore_ascii_case(&program)).ok_or_else(|| format!("找不到程序：{program}"))?;
+            let src = stackcore::util::norm_path(&p.install_location);
+            let seg = std::path::Path::new(&src).file_name().and_then(|s| s.to_str()).unwrap_or("").trim().to_string();
+            if seg.is_empty() { program.clone() } else { seg }
+        } else { program.clone() };
+        migrate::normalize_target_path_with_folder(&folder, &target)
+    }).await {
         Ok(Ok((normalized, created, folder))) => json!({"ok": true, "target": normalized, "created": created, "folder": folder}),
         Ok(Err(e)) => json!({"ok": false, "error": e}),
         Err(e) => json!({"ok": false, "error": format!("目标目录处理任务失败: {e}")}),
