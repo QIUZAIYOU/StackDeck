@@ -28,7 +28,7 @@
     const target = $("#path").value.trim();
     $("#go").disabled = true;
     try {
-      await T.invoke("start_install", { target, autoLaunch: $("#auto-launch").checked });
+      await T.invoke("start_install", { target });
       show("progress"); poll();
     } catch (e) { $("#go").disabled = false; $("#error-message").textContent = String(e); show("error"); }
   }

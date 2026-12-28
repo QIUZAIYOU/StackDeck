@@ -110,7 +110,7 @@ fn ensure_stackdeck_target(picked: &Path) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn start_install(target: String, auto_launch: bool) -> Result<(), String> {
+fn start_install(target: String) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) { return Err("安装正在进行中。".into()); }
     let target = target.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
     if target.len() < 4 || !target.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
@@ -124,7 +124,6 @@ fn start_install(target: String, auto_launch: bool) -> Result<(), String> {
         let result = run_engine(&target);
         match result {
             Ok(()) => {
-                if auto_launch { let _ = launch_app(target.clone()); }
                 set_progress(100, "done", "安装完成", "程序文件、快捷方式和卸载信息已经就位。", "complete", "");
             }
             Err(message) => set_progress(0, "failed", "安装没有完成", "现有安装没有被替换，可以重试或更换目录。", "failed", &message),

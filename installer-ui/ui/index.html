@@ -42,7 +42,6 @@
         <button class="inst-secondary field-browse" id="browse" type="button">选择文件夹…</button>
       </div>
       <p class="opt-hint" style="margin-top:6px">程序和界面在这里，数据保存在安装目录的 data 下。选择文件夹后会自动加上 \StackDeck 子目录并创建；不需要时可直接从输入框删掉。覆盖安装不会清掉原有记录。</p>
-      <label class="opt" style="margin-top:12px"><input id="auto-launch" type="checkbox" checked><span>安装完成后启动 StackDeck</span></label>
       <div class="inst-note mode-note"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 16h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0-18 0" stroke="currentColor" stroke-width="1.8"/></svg><span id="mode-note">正在核对已安装的版本…</span></div>
       <div class="inst-grow" style="min-height:22px"></div>
       <div class="inst-actions"><button class="inst-primary" id="go" type="button"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 8h10M8.8 4.3 12.5 8l-3.7 3.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="go-label">继续</span></button><button class="inst-secondary" id="cancel" type="button">取消</button></div>
@@ -61,7 +60,7 @@
       <p class="opt-hint">安装期间请不要打开 StackDeck。关闭这个窗口不会停止已经开始的安装。</p>
     </section>
     <section id="view-finish" hidden>
-      <p class="inst-eyebrow">安装程序</p><h1 class="inst-title">装好了，StackDeck 已经就位。</h1><p class="inst-lede">程序和界面资源已经写入这台电脑，原来的记录保留在数据目录里。</p>
+      <p class="inst-eyebrow">安装程序</p><h1 class="inst-title">装好了，StackDeck 已经就位。</h1><p class="inst-lede">程序和界面资源已经写入这台电脑，原来的记录保留在数据目录里。点击「启动 StackDeck」后才会打开软件。</p>
       <ul class="finish-list"><li><span class="tick"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><strong>StackDeck v<span id="done-version">1.7.0</span></strong><span class="hint" id="done-path"></span></span></li><li><span class="tick"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>可以从开始菜单、桌面快捷方式或程序目录启动。</span></li><li><span class="tick"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.2 3 3 6-6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>设置里的「更新」可以检查本项目的新版本并校验签名。</span></li></ul>
       <div class="inst-grow"></div><div class="inst-actions"><button class="inst-primary" id="launch" type="button">启动 StackDeck</button><button class="inst-secondary" id="finish-close" type="button">关闭</button></div>
     </section>
@@ -103,7 +102,7 @@
     const target = $("#path").value.trim();
     $("#go").disabled = true;
     try {
-      await T.invoke("start_install", { target, autoLaunch: $("#auto-launch").checked });
+      await T.invoke("start_install", { target });
       show("progress"); poll();
     } catch (e) { $("#go").disabled = false; $("#error-message").textContent = String(e); show("error"); }
   }
