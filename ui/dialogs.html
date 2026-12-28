@@ -51,14 +51,14 @@
 
   <div class="rail-foot">
     <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
-    <span class="rail-version">v1.7.0</span>
+    <span class="rail-version">v1.22.0</span>
   </div>
 </aside>
 
   <div class="workspace">
     <header class="topbar" data-tone="normal">
   <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">对话框集</span></div>
-  <div class="topmeta">卸载、安装、迁移、回滚里的 12 个关键弹层</div>
+  <div class="topmeta">卸载、安装、迁移、回滚、更新里的 13 个关键弹层</div>
   <div class="winctl">
     <button class="winbtn task-btn" type="button" data-task-toggle aria-label="当前任务" title="当前任务"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-loader"></use></svg><span class="task-dot" data-task-badge hidden></span></button>
     <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
@@ -319,21 +319,20 @@
               <div class="dialog-head">
                 <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
                 <div>
-                  <h3>把 Git 2.51.0 迁到 D:\Apps\Git？</h3>
-                  <p>评估通过：无服务、无驱动、不是 MSI 安装。搬完会改 4 处引用并试启动一次。</p>
+                  <h3>把 Git 迁移到 D:\Apps\Git？</h3>
+                  <p>迁移前会结束占用进程；会完整保留目录结构、空目录、文件时间与属性并逐文件核对哈希，失败会自动回滚。</p>
                 </div>
               </div>
               <div class="dialog-body">
-                <div class="dialog-note"><span class="mono">C:\Program Files\Git</span> → <span class="mono">D:\Apps\Git</span> · 348 MB · 预计 1 分 20 秒。</div>
+                <div class="dialog-note"><span class="mono">C:\Program Files\Git</span> → <span class="mono">D:\Apps\Git</span> · 目标目录默认按原安装目录名生成，也可以切换为按程序名生成。</div>
                 <div class="mt-2">
                   <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>停掉正在运行的相关进程<span class="hint">git.exe、git-remote-https：2 个</span></span></div>
-                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>搬完试启动一次<span class="hint">起不来就自动退回原位</span></span></div>
-                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结<span class="hint">兼容还在找旧路径的脚本</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不保留旧路径目录联结<span class="hint">默认迁移后旧路径不再保留；需要兼容写死旧路径的组件时可在迁移选项里开启</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>用户数据目录原地保留并核对<span class="hint">文本配置里的旧安装路径带备份改写，失败自动恢复</span></span></div>
                 </div>
               </div>
               <div class="dialog-foot">
-                <button class="btn btn-quiet left" type="button">看要改的 4 处引用</button>
-                <button class="btn" type="button">取消</button>
+                <button class="btn btn-quiet left" type="button">取消</button>
                 <button class="btn btn-signal" type="button">开始迁移</button>
               </div>
             </div>
@@ -364,27 +363,49 @@
           </div>
 
           <div class="board-item">
-            <div class="board-cap"><span class="idx">12</span>迁移失败 · 已自动回滚</div>
+            <div class="board-cap"><span class="idx">12</span>迁移未完成 · 图标化步骤日志 + 复制日志</div>
             <div class="dialog">
               <div class="dialog-head">
                 <span class="dialog-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
                 <div>
-                  <h3>Notepad++ 迁移未完成，已退回原位</h3>
-                  <p>目标程序试启动失败：进程在 2 秒内退出，退出码 0xC0000135（缺依赖库）。</p>
+                  <h3>迁移未完成</h3>
+                  <p>文件已经搬回原位，4 处注册表引用已按记录改回原值，当前状态与迁移前一致。</p>
                 </div>
               </div>
               <div class="dialog-body">
-                <div class="dialog-note">文件已经搬回 <span class="mono">C:\Program Files\Notepad++</span>，4 处注册表引用已按记录改回原值。当前状态与迁移前一致。</div>
-                <div class="mt-2">
-                  <div class="log-line"><span class="log-time">15:07</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">回滚文件：1,204 个，校验哈希一致。</span></div>
-                  <div class="log-line"><span class="log-time">15:07</span><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="log-text">回滚注册表：Uninstall 键 2 项、App Paths 1 项、快捷方式 1 个。</span></div>
-                  <div class="log-line"><span class="log-time">15:08</span><span class="log-i is-warn"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><span class="log-text">旧路径的目录联结已删除。</span></div>
+                <div class="dialog-note">失败原因：注册表写入失败（拒绝访问）。弹窗里可展开步骤日志，并一键复制完整排障文本。</div>
+                <div class="mig-log-list" style="margin-top:8px">
+                  <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移前结束了 1 个占用进程（PID：1520）</span></div>
+                  <div class="mig-log-item is-warn"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><span class="mig-log-text">快捷方式未能更新（已保留原快捷方式，不影响迁移）</span></div>
+                  <div class="mig-log-item is-error"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-x"></use></svg></span><span class="mig-log-text">注册表写入失败：拒绝访问</span></div>
+                  <div class="mig-log-item is-done"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">已自动回滚：文件与引用已恢复原位</span></div>
                 </div>
               </div>
               <div class="dialog-foot">
-                <button class="btn btn-quiet left" type="button">看完整日志</button>
-                <button class="btn" type="button">关闭</button>
-                <button class="btn btn-primary" type="button">再评估一次</button>
+                <button class="btn btn-quiet left" type="button">复制日志</button>
+                <button class="btn btn-primary" type="button">关闭</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">13</span>更新结果 · 成功与失败</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
+                <div>
+                  <h3>更新结果</h3>
+                  <p>更新完成：成功 1 个，失败 1 个。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div class="up-result-list" style="padding:0;overflow:visible">
+                  <div class="up-result-item is-ok"><span class="up-result-mark" aria-hidden="true">✓</span><div class="up-result-main"><strong>PowerToys</strong><p>升级完成：0.92.1 → 0.95.0</p></div></div>
+                  <div class="up-result-item is-fail"><span class="up-result-mark" aria-hidden="true">!</span><div class="up-result-main"><strong>Visual Studio Code</strong><p>升级失败：安装程序退出码 1603，可能是权限不足或已有安装实例在运行。</p></div></div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <button class="btn btn-signal" type="button">关闭</button>
               </div>
             </div>
           </div>

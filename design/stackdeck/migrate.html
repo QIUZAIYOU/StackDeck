@@ -13,14 +13,14 @@
 <div class="app">
   <c-rail active="migrate" />
   <div class="workspace">
-    <c-topbar section="无损迁移" meta="已评估 6 个 · 3 个可迁移 · 2 个高风险 · 1 个不可迁移" />
+    <c-topbar section="无损迁移" meta="6 个带安装目录的程序可评估" />
     <div class="page">
       <div class="page-inner page-scroll">
         <header class="page-heading">
           <div>
             <p class="eyebrow">换个地方放</p>
             <h1>无损迁移</h1>
-            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。点「选择目录并应用」选父目录，自动追加程序名并去重、创建目录并立即评估；目标目录非空时弹窗确认覆盖，迁移完整保留目录内容与引用，用户数据原地保留并核对，失败自动回滚。</p>
+            <p class="page-lede">把已经装好的程序从 C 盘挪到别的盘。点「选择目录并应用」选父目录，默认按原安装目录名追加并去重、创建目录并立即评估（可在迁移计划里改为按程序名）；目标目录非空时弹窗确认覆盖，迁移完整保留目录内容与引用，用户数据原地保留并核对，默认不保留旧路径目录联结，失败自动回滚。</p>
           </div>
           <div class="heading-actions">
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>重新评估全部</span></button>
@@ -31,23 +31,23 @@
         <div class="stats">
           <div class="stat">
             <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg>可迁移</div>
-            <div class="stat-value">3</div>
-            <div class="stat-foot">无服务、无驱动、非 MSI</div>
+            <div class="stat-value">6</div>
+            <div class="stat-foot">有安装目录可评估</div>
           </div>
           <div class="stat is-signal">
             <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>高风险</div>
-            <div class="stat-value">2</div>
-            <div class="stat-foot">带服务或更新器，需要重启</div>
+            <div class="stat-value">—</div>
+            <div class="stat-foot">评估后显示高风险项</div>
           </div>
           <div class="stat">
             <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-package-off"></use></svg>不可迁移</div>
-            <div class="stat-value">1</div>
-            <div class="stat-foot">MSI 安装，要改安装源重装</div>
+            <div class="stat-value">—</div>
+            <div class="stat-foot">MSI、商店应用等会标为不可迁移</div>
           </div>
           <div class="stat">
             <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>可腾出 C 盘</div>
-            <div class="stat-value">2.8<small>GB</small></div>
-            <div class="stat-foot">迁移这 3 个之后的估算</div>
+            <div class="stat-value">1.2<small>GB</small></div>
+            <div class="stat-foot">按已登记大小估算</div>
           </div>
         </div>
 
@@ -71,11 +71,11 @@
             <input type="search" placeholder="按名称、发布者、安装路径搜索" aria-label="搜索程序">
           </div>
           <div class="chips">
-            <button class="chip is-on" type="button">应用程序<span class="count">128</span></button>
-            <button class="chip" type="button">系统组件<span class="count">57</span></button>
-            <button class="chip" type="button">隐藏组件<span class="count">18</span></button>
-            <button class="chip" type="button">商店应用<span class="count">41</span></button>
-            <button class="chip" type="button">最近安装<span class="count">9</span></button>
+            <button class="chip is-on" type="button">应用程序<span class="count">4</span></button>
+            <button class="chip" type="button">系统组件<span class="count">1</span></button>
+            <button class="chip" type="button">隐藏组件<span class="count">0</span></button>
+            <button class="chip" type="button">商店应用<span class="count">1</span></button>
+            <button class="chip" type="button">最近安装<span class="count">0</span></button>
           </div>
           <div class="toolbar-right">
             <button class="icon-btn" type="button" aria-label="按名称排序" title="按名称排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
@@ -88,87 +88,63 @@
             <section class="panel" aria-label="可迁移的程序">
               <div class="panel-head">
                 <h2>评估结果</h2>
-                <span class="small muted">按可迁移程度排序</span>
+                <span class="small muted">共 6 个程序 · 当前显示 6 个</span>
               </div>
               <div class="panel-body">
-
-                <div class="detect-row">
-                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
+                <div class="detect-row is-active">
+                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
                   <div class="detect-main">
-                    <div class="detect-name">Notepad++ 8.7.1 <span class="tag tag-ok">可迁移</span></div>
-                    <div class="detect-path">C:\Program Files\Notepad++ · 18 MB · 无服务、无驱动、没有 COM 注册</div>
+                    <div class="detect-name">Git <span class="mono small">2.51.0</span> <span class="tag tag-ok">可迁移</span></div>
+                    <div class="detect-path">C:\Program Files\Git</div>
+                    <div class="small muted">可以迁移 · 目标 D:\Apps\Git · 没有额外说明</div>
                   </div>
                   <div class="detect-side">
-                    <span class="mono small">18 MB → D:\Apps</span>
                     <button class="btn btn-sm" type="button">看计划</button>
+                    <button class="btn btn-sm btn-signal" type="button">迁移选中</button>
                   </div>
                 </div>
-
                 <div class="detect-row">
-                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
                   <div class="detect-main">
-                    <div class="detect-name">Git 2.51.0 <span class="tag tag-ok">可迁移</span></div>
-                    <div class="detect-path">C:\Program Files\Git · 348 MB · PATH 里有 2 条要跟着改</div>
+                    <div class="detect-name">Everything <span class="mono small">1.4.1</span> <span class="tag tag-danger">不可迁移</span></div>
+                    <div class="detect-path">C:\Program Files\Everything</div>
+                    <div class="small muted">不能迁移：MSI 安装，搬走之后 Windows Installer 找不到安装源</div>
                   </div>
                   <div class="detect-side">
-                    <span class="mono small">348 MB → D:\Apps</span>
                     <button class="btn btn-sm" type="button">看计划</button>
+                    <button class="btn btn-sm" type="button" disabled>迁移</button>
                   </div>
                 </div>
-
                 <div class="detect-row">
-                  <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
+                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-fork"></use></svg></span>
                   <div class="detect-main">
-                    <div class="detect-name">Visual Studio Code 1.105.1 <span class="tag tag-ok">可迁移</span></div>
-                    <div class="detect-path">用户级安装，无需管理员 · 有 1 个自更新器会写回旧路径</div>
+                    <div class="detect-name">Notepad++ <span class="mono small">8.7.1</span></div>
+                    <div class="detect-path">C:\Program Files\Notepad++</div>
+                    <div class="small muted">点击「看计划」评估</div>
                   </div>
                   <div class="detect-side">
-                    <span class="mono small">382 MB → D:\Apps</span>
                     <button class="btn btn-sm" type="button">看计划</button>
+                    <button class="btn btn-sm" type="button" disabled>迁移</button>
                   </div>
                 </div>
-
-                <div class="detect-row">
-                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
-                  <div class="detect-main">
-                    <div class="detect-name">FanControl v213 <span class="tag tag-warn">高风险</span></div>
-                    <div class="detect-path">带 1 个内核驱动与 1 个自启动服务，迁移后必须重启</div>
-                  </div>
-                  <div class="detect-side">
-                    <button class="btn btn-sm" type="button">仍要迁移</button>
-                    <button class="btn btn-sm btn-quiet" type="button">放弃</button>
-                  </div>
-                </div>
-
-                <div class="detect-row">
-                  <span class="detect-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
-                  <div class="detect-main">
-                    <div class="detect-name">Everything 1.4.1 <span class="tag tag-danger">不可迁移</span></div>
-                    <div class="detect-path">MSI 安装，搬完 Windows Installer 找不到安装源</div>
-                  </div>
-                  <div class="detect-side">
-                    <button class="btn btn-sm" type="button">看原因</button>
-                  </div>
-                </div>
-
               </div>
               <div class="panel-foot">
-                <span class="small muted">6 个已评估，显示 5 个</span>
+                <span class="small muted">先选中一行，再点「看计划」评估后迁移</span>
                 <a class="link-btn" href="all.html">回到全部软件<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a>
               </div>
             </section>
 
             <div class="callout">
               <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
-              <div>点「选择目录并应用」选好父目录后会自动追加程序名并去重，目录不存在时自动创建并立即评估。目标目录非空时会弹窗确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，逐文件核对 SHA-256 与引用；发现的应用用户数据目录原地保留并核对，文本配置里的旧安装路径引用会带备份改写，失败自动回滚到原位。</div>
+              <div>点「选择目录并应用」选好父目录后默认按原安装目录名追加并去重（可切换为程序名），目录不存在时自动创建并立即评估。目标目录非空时会弹窗确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，逐文件核对 SHA-256 与引用；发现的应用用户数据目录原地保留并核对，文本配置里的旧安装路径引用会带备份改写，失败自动回滚到原位。迁移完成后默认不保留旧路径目录联结。</div>
             </div>
           </div>
 
           <div class="stack-sm">
             <section class="card">
               <div class="card-head">
-                <h2>Git 2.51.0 的迁移计划</h2>
-                <span class="card-note">评估通过 · 预计 1 分 20 秒</span>
+                <h2>Git 的迁移计划</h2>
+                <span class="card-note">评估通过</span>
               </div>
               <div class="card-body">
                 <dl class="kv">
@@ -176,25 +152,25 @@
                   <dd class="mono">C:\Program Files\Git</dd>
                   <dt>迁到</dt>
                   <dd>
-                    <div class="inline">
-                      <input class="input code-field" type="text" value="D:\Apps\Git" aria-label="迁移目标目录" style="flex:1;min-width:0">
-                      <button class="btn btn-sm" type="button">选择目录并应用</button>
+                    <div class="inline" style="display:flex;gap:6px;align-items:center">
+                      <input class="input code-field" id="mig-target" type="text" value="D:\Apps\Git" aria-label="迁移目标目录" placeholder="例如 D:\Apps\Arke" spellcheck="false" autocomplete="off" style="flex:1;min-width:0">
+                      <button class="btn btn-sm" id="mig-pick-target" type="button" style="flex:none">选择目录并应用</button>
                     </div>
-                    <div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：自动追加程序名并去重，目录不存在会自动创建并立即重新评估；也可在下方开关改为按原安装目录名追加。也可以直接改路径后按回车。</div>
+                    <div class="small muted" style="margin-top:6px">点「选择目录并应用」选父目录：会自动在末尾追加原安装目录名「Git」并去重，目标目录不存在会自动创建并立即重新评估；也可以直接改上面的路径后按回车。</div>
                   </dd>
-                  <dt>要改的引用</dt>
-                  <dd class="mono">APP Paths、PATH 2 条、.lnk 4 个</dd>
+                  <dt>将改写的引用</dt>
+                  <dd>卸载登记 1 · App Paths 1 · PATH 环境变量 2 · 快捷方式 4</dd>
                   <dt>用户数据</dt>
-                  <dd>发现时原地保留并核对（示例：AppData 下 12 个文件、0 处旧路径引用）；文本配置里的旧路径带备份改写，失败自动恢复</dd>
-                  <dt>要停的东西</dt>
-                  <dd>无服务、无驱动、无占用进程</dd>
-                  <dt>权限</dt>
-                  <dd>需要管理员（写 HKLM 与 Program Files）</dd>
+                  <dd>未发现独立的用户数据目录（若程序把数据放在安装目录内，会随安装目录一起迁移）</dd>
+                  <dt>评估状态</dt>
+                  <dd>可以迁移</dd>
+                  <dt>说明</dt>
+                  <dd>没有额外说明</dd>
                 </dl>
                 <div id="mig-name-switch" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
                   <div style="min-width:0">
                     <div style="font-size:12.5px;font-weight:600;color:var(--ink)">以原安装目录名作为迁移目录</div>
-                    <div class="small muted" id="mig-name-switch-desc" style="margin-top:3px">默认开启：选择父目录会追加原安装目录名「Git」而不是程序名；默认目录、去重和创建也按该目录名处理。</div>
+                    <div class="small muted" id="mig-name-switch-desc" style="margin-top:3px">当前开启：选择父目录会追加原安装目录名「Git」而不是程序名；默认目录、去重和创建也按该目录名处理。</div>
                   </div>
                   <button class="switch" id="mig-use-orig-name" type="button" role="switch" aria-checked="true" aria-label="以原安装目录名作为迁移目录"></button>
                 </div>
@@ -204,15 +180,14 @@
             <section class="card">
               <div class="card-head">
                 <h2>评估时逐项查过</h2>
-                <span class="card-note">任何一项红就不给搬</span>
+                <span class="card-note">任何一项阻断就不给搬</span>
               </div>
               <div class="card-body">
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不在运行<span class="hint">git-gui / 终端没开着</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有服务指向它<span class="hint">服务的 ImagePath 不含这个目录</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有装内核驱动</span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>不是 MSI 安装</span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标盘空间够<span class="hint">D:\Apps 所在卷剩 412 GB，需要 348 MB</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录可自动创建或为空；非空时会弹窗确认覆盖<span class="hint">原目标先整体备份，迁移失败自动恢复</span></span></div>
+                <div class="stack-sm">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>没有阻断项</span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录：<span class="mono">D:\Apps\Git</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移前会结束占用进程，失败自动回滚</span></div>
+                </div>
               </div>
             </section>
 
@@ -222,7 +197,7 @@
                 <span class="card-note">默认值就是最稳的做法</span>
               </div>
               <div class="card-body">
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希与元数据 → 换位 → 清理源备份」<span class="hint">完整保留空目录、文件时间与属性；同卷才用原子改名</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>完整保留目录结构、空目录、文件时间与属性，逐文件核对大小与 SHA-256，再换位并保留源目录备份直到全部完成<span class="hint">同卷则用原子改名，不重复拷贝</span></span></div>
                 <div id="mig-junction-option" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
                   <div style="min-width:0">
                     <div style="font-size:12.5px;font-weight:600;color:var(--ink)">在旧路径保留目录联结</div>
@@ -230,16 +205,10 @@
                   </div>
                   <button class="switch" id="mig-keep-junction" type="button" role="switch" aria-checked="false" aria-label="在旧路径保留目录联结"></button>
                 </div>
-                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后核对文件树与引用完整</span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>用户数据目录原地保留并核对；文本配置里的旧路径引用带备份改写，失败自动恢复<span class="hint">不改写二进制数据库；如开启旧路径目录联结，旧路径仍可继续使用</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>目标目录已存在且非空时会弹窗确认覆盖；原目标先整体备份，迁移失败自动恢复<span class="hint">不会未经确认直接覆盖或删除已有文件</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移记录写入历史，失败自动回滚</span></div>
               </div>
             </section>
-
-            <div class="callout is-warn">
-              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-alert"></use></svg>
-              <div>Git 的更新器会把新版本装回 <span class="mono">C:\Program Files\Git</span>。<strong>建议迁移后把它的自动更新关掉，改用 StackDeck 升级。</strong></div>
-            </div>
           </div>
         </div>
       </div>

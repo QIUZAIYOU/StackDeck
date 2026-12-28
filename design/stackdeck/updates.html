@@ -13,7 +13,7 @@
 <div class="app">
   <c-rail active="updates" />
   <div class="workspace">
-    <c-topbar section="可更新" meta="上次核对 14:06 · 14 个待升级" />
+    <c-topbar section="可更新" meta="14 个待升级" />
     <div class="page">
       <div class="page-inner fill-col">
         <header class="page-heading">
@@ -23,31 +23,32 @@
             <p class="page-lede">只列已经核对到更高版本的已安装程序。优先核对 GitHub 仓库提供的 SHA-256 摘要；Windows 签名状态仅作参考，没有 Windows 签名不再阻止升级。</p>
           </div>
           <div class="heading-actions">
+            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-plus"></use></svg><span>添加更新</span></button>
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>重新核对</span></button>
             <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>一键更新选中（2）</span></button>
           </div>
         </header>
 
         <div class="callout is-signal mt-2">
-          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>
-          <div><strong>9 个更新来自已登记的更新源。</strong>它们的安装包已下载到本地仓库，断网也能升级；其中 3 个是预发布版本，默认不勾选。</div>
+          <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg>
+          <div><strong>14 个更新：GitHub 更新源 9 个，Winget 更新源 2 个，网页更新源 2 个，Chocolatey 更新源 1 个。</strong>同一软件多个来源只保留版本号最高的来源；GitHub 源下载后核对 SHA-256，Winget、Chocolatey、Scoop 源通过各自包管理器升级，网页源下载后执行追踪安装。</div>
         </div>
 
         <div class="toolbar">
           <div class="search">
             <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
-            <input type="search" placeholder="筛选待更新程序" aria-label="筛选待更新程序">
+            <input type="search" placeholder="搜索程序名、更新源或安装包" aria-label="筛选待更新程序">
             <kbd>Ctrl K</kbd>
           </div>
           <div class="chips">
             <button class="chip is-on" type="button">全部<span class="count">14</span></button>
-            <button class="chip" type="button">GitHub 源<span class="count">9</span></button>
             <button class="chip" type="button">稳定版<span class="count">11</span></button>
             <button class="chip" type="button">预发布<span class="count">3</span></button>
-            <button class="chip" type="button">需重启<span class="count">4</span></button>
+            <button class="chip" type="button">已下载<span class="count">6</span></button>
+            <button class="chip" type="button">未下载<span class="count">8</span></button>
           </div>
           <div class="toolbar-right">
-            <button class="icon-btn" type="button" aria-label="全选" title="全选"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></button>
+            <button class="icon-btn" type="button" aria-label="刷新列表" title="刷新列表"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg></button>
           </div>
         </div>
 
@@ -55,73 +56,65 @@
           <section class="panel" aria-label="更新列表">
             <div class="list-toolbar">
               <span>待升级 <strong>14</strong> 个，已选中 <strong>2</strong> 个</span>
-              <span class="inline"><span class="muted">点击一行查看更新详情</span></span>
+              <span class="inline"><span class="muted">排序安装</span><select id="up-sort" class="input up-inline-select" aria-label="排序安装顺序"><option value="manual">手动顺序</option><option value="name">名称 A → Z</option><option value="name-desc">名称 Z → A</option><option value="ready">已下载优先</option><option value="pending">未下载优先</option></select><button class="btn btn-sm btn-quiet" id="up-toggle-all" type="button">全选 / 清空</button></span>
             </div>
             <div class="panel-body soft-list">
 
               <article class="soft is-active">
+                <label class="up-check-wrap" title="加入一键更新"><input type="checkbox" checked aria-label="选择 PowerToys"><span class="up-order">#1</span></label>
                 <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
                 <div class="soft-main">
                   <div class="soft-title"><span class="soft-name">PowerToys</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">稳定版</span></div>
-                  <div class="soft-sub"><span>microsoft/PowerToys</span><span class="dot"></span><span>安装包已就绪 · 412 MB</span></div>
+                  <div class="soft-sub"><span>microsoft/PowerToys</span><span class="dot"></span><span>PowerToysUserSetup-0.95.0-x64.exe</span><span class="dot"></span><span>安装包已就绪</span></div>
+                  <div class="small muted"></div>
+                  <div class="up-progress" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div>
                 </div>
-                <div class="soft-side"><span class="version-chip is-update">0.92.1 → 0.95.0</span><span class="tag tag-warn">需重启</span></div>
+                <div class="soft-side"><span class="version-chip is-update">0.92.1 → 0.95.0</span><span class="tag tag-ok">已选中</span></div>
                 <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
               </article>
 
               <article class="soft">
+                <label class="up-check-wrap" title="加入一键更新"><input type="checkbox" checked aria-label="选择 Visual Studio Code"><span class="up-order">#2</span></label>
                 <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cube"></use></svg></span>
                 <div class="soft-main">
                   <div class="soft-title"><span class="soft-name">Visual Studio Code</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">稳定版</span></div>
-                  <div class="soft-sub"><span>microsoft/vscode</span><span class="dot"></span><span>用户级安装 · 无需管理员</span></div>
+                  <div class="soft-sub"><span>microsoft/vscode</span><span class="dot"></span><span>VSCodeUserSetup-x64-1.105.1.exe</span><span class="dot"></span><span>尚未下载</span></div>
+                  <div class="small muted"></div>
+                  <div class="up-progress" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div>
                 </div>
                 <div class="soft-side"><span class="version-chip is-update">1.104.0 → 1.105.1</span><span class="tag tag-ok">已选中</span></div>
                 <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
               </article>
 
               <article class="soft">
+                <label class="up-check-wrap" title="加入一键更新"><input type="checkbox" aria-label="选择 7-Zip"><span class="up-order">#3</span></label>
                 <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span>
                 <div class="soft-main">
-                  <div class="soft-title"><span class="soft-name">7-Zip</span><span class="tag tag-winget">winget</span><span class="tag tag-warn">待核对</span></div>
-                  <div class="soft-sub"><span>本地 24.09，源上 25.01</span><span class="dot"></span><span>源标识未匹配到发布者</span></div>
+                  <div class="soft-title"><span class="soft-name">7-Zip</span><span class="tag tag-msi"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg>Chocolatey</span><span class="tag tag-ok">稳定版</span></div>
+                  <div class="soft-sub"><span>Chocolatey 源 · 7zip</span><span class="dot"></span><span>由 Chocolatey 升级</span></div>
+                  <div class="small muted"></div>
+                  <div class="up-progress" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div>
                 </div>
-                <div class="soft-side"><span class="version-chip is-update">24.09 → 25.01</span><span class="tag tag-warn">需确认</span></div>
+                <div class="soft-side"><span class="version-chip is-update">24.09 → 25.01</span><span class="tag tag-muted">未选中</span></div>
                 <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
               </article>
 
               <article class="soft">
+                <label class="up-check-wrap" title="加入一键更新"><input type="checkbox" aria-label="选择 FanControl"><span class="up-order">#4</span></label>
                 <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-disc"></use></svg></span>
                 <div class="soft-main">
                   <div class="soft-title"><span class="soft-name">FanControl</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-warn">预发布</span></div>
-                  <div class="soft-sub"><span>Rem0o/FanControl.Releases</span><span class="dot"></span><span>预发布 v216 · 需重新加载服务</span></div>
+                  <div class="soft-sub"><span>Rem0o/FanControl.Releases</span><span class="dot"></span><span>FanControl_net_4_8.zip</span><span class="dot"></span><span>尚未下载</span></div>
+                  <div class="small muted"></div>
+                  <div class="up-progress" hidden><div class="up-progress-bar"><div class="up-progress-fill"></div></div><span class="up-progress-text"></span></div>
                 </div>
                 <div class="soft-side"><span class="version-chip is-update">v213 → v216</span><span class="tag tag-muted">未选中</span></div>
                 <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
               </article>
 
-              <article class="soft">
-                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span>
-                <div class="soft-main">
-                  <div class="soft-title"><span class="soft-name">Windows Terminal</span><span class="tag tag-store">商店</span></div>
-                  <div class="soft-sub"><span>Microsoft Corporation</span><span class="dot"></span><span>Microsoft.Store 更新</span></div>
-                </div>
-                <div class="soft-side"><span class="version-chip is-update">1.22.1 → 1.23.0</span><span class="tag tag-muted">未选中</span></div>
-                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
-              </article>
-
-              <article class="soft">
-                <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-download"></use></svg></span>
-                <div class="soft-main">
-                  <div class="soft-title"><span class="soft-name">ShareX</span><span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span><span class="tag tag-ok">稳定版</span></div>
-                  <div class="soft-sub"><span>ShareX/ShareX</span><span class="dot"></span><span>需要管理员权限重新安装</span></div>
-                </div>
-                <div class="soft-side"><span class="version-chip is-update">17.1 → 17.2</span><span class="tag tag-muted">未选中</span></div>
-                <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
-              </article>
-
-              </div>
+            </div>
             <div class="panel-foot">
-              <span class="muted small">共 14 个，列表只显示前 6 个</span>
+              <span class="muted small">共 14 个待升级程序</span>
               <a class="link-btn" href="sources.html">查看更新源状态<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a>
             </div>
           </section>
@@ -132,17 +125,20 @@
                 <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span>
                 <div>
                   <h2 class="detail-name">PowerToys</h2>
-                  <p class="detail-pub">Microsoft Corporation · MIT · 412 MB</p>
+                  <p class="detail-pub">microsoft/PowerToys · PowerToysUserSetup-0.95.0-x64.exe</p>
                   <div class="detail-tags">
                     <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub</span>
                     <span class="tag tag-ok">稳定版</span>
-                    <span class="tag tag-warn">安装后需重启</span>
+                    <span class="tag tag-ok">安装包已就绪</span>
                   </div>
                 </div>
               </div>
               <div class="detail-actions">
-                <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>升级到 0.95.0</span></button>
-                <button class="btn" type="button" aria-label="更多操作" title="更多操作"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-dots"></use></svg></button>
+                <button class="btn btn-sm btn-quiet" title="上移一位" type="button">↑</button>
+                <button class="btn btn-sm btn-quiet" title="下移一位" type="button">↓</button>
+                <button class="btn btn-sm" type="button">下载并校验</button>
+                <button class="btn btn-sm" type="button">升级</button>
+                <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span>一键更新到 0.95.0</span></button>
               </div>
             </div>
             <div class="detail-body">
@@ -150,10 +146,14 @@
               <div class="update-card">
                 <div class="update-top">
                   <span class="label"><span class="live-dot"></span>发现新版本</span>
-                  <span class="muted small">来自 2026-12-22 的发布</span>
+                  <span class="muted small">2026-12-22</span>
                 </div>
                 <div class="version-compare">
                   <span class="from">0.92.1</span><span class="arrow">→</span><span class="to">0.95.0</span>
+                </div>
+                <div class="release-meta">
+                  <span class="tag tag-msi">PowerToysUserSetup-0.95.0-x64.exe</span>
+                  <span>核对 GitHub SHA-256 摘要</span>
                 </div>
                 <div class="release-note">
                   <ul>
@@ -162,10 +162,6 @@
                     <li>Always On Top 新增快捷键自定义。</li>
                   </ul>
                 </div>
-                <div class="release-meta">
-                  <span class="tag tag-msi">签名有效</span>
-                  <span>SHA-256 已核对</span><span class="dot-sep">·</span><span>32.4 MB 已下载到本地仓库</span>
-                </div>
               </div>
 
               <div class="block-title">更新源</div>
@@ -173,28 +169,29 @@
                 <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>
                 <div class="src-main">
                   <div class="src-repo">microsoft/PowerToys</div>
-                  <div class="src-sub">跟踪 latest 稳定发布 · 只取 .exe 资产 · 资产匹配 PowerToysUserSetup</div>
+                  <div class="src-sub">GitHub Release 更新源</div>
                 </div>
                 <a class="btn btn-sm" href="sources.html">编辑</a>
               </div>
 
               <div class="block-title">升级计划</div>
               <div class="steps">
-                <span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载完成</span>
+                <span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span>
                 <i class="step-line is-done"></i>
-                <span class="step is-current"><span class="step-num">2</span>结束占用进程</span>
+                <span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span>
                 <i class="step-line"></i>
-                <span class="step"><span class="step-num">3</span>安装并写入追踪</span>
+                <span class="step"><span class="step-num">3</span>静默安装</span>
                 <i class="step-line"></i>
-                <span class="step"><span class="step-num">4</span>提示重启</span>
+                <span class="step"><span class="step-num">4</span>写入追踪</span>
               </div>
-              <p class="small muted mt-1">将结束 PowerToys.exe、PowerToys.FancyZones.exe 共 4 个进程；重启前会保存当前布局配置到回滚快照。</p>
+
+              <div class="block-title">当前状态</div>
+              <p class="small muted" style="overflow-wrap:anywhere">等待操作。</p>
 
               <div class="block-title">其他操作</div>
               <div class="stack-sm">
-                <a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>打开 GitHub 发布页</a>
-                <button class="link-btn" type="button">跳过此版本（记录到忽略列表）</button>
-                <button class="link-btn" type="button">固定到 0.92.1，不再提示</button>
+                <a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>打开 GitHub 更新源</a>
+                <button class="link-btn" type="button">从批量更新中取消勾选</button>
               </div>
             </div>
           </aside>
@@ -202,7 +199,7 @@
       </div>
       <div class="footer-bar">
         <span class="inline"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>所有升级先写快照，失败可回滚</span>
-        <span class="mono">StackDeck v1.7.0 · 以管理员身份运行</span>
+        <span class="mono">StackDeck v1.22.0 · 以管理员身份运行</span>
       </div>
     </div>
   </div>

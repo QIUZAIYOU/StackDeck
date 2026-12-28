@@ -102,12 +102,6 @@
         "size": "640x440"
       }
     },
-    "installer-options.html": {
-      "original": {
-        "kind": "desktop",
-        "size": "640x440"
-      }
-    },
     "installer-progress.html": {
       "original": {
         "kind": "desktop",
@@ -126,16 +120,28 @@
         "size": "640x440"
       }
     },
-    "installer-uninstall.html": {
+    "migrate-progress.html": {
       "original": {
         "kind": "desktop",
-        "size": "640x440"
+        "size": "1280x1000"
       }
     },
-    "installer-byebye.html": {
+    "update-progress.html": {
       "original": {
         "kind": "desktop",
-        "size": "640x440"
+        "size": "1280x1000"
+      }
+    },
+    "notify.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "372x118"
+      }
+    },
+    "tasks.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
       }
     }
   },

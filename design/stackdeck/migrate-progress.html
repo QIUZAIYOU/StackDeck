@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop windows">
+  <title>迁移进度与结果 · StackDeck</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
+  <style>
+    .board-item .sd-dialog-card { max-height: none; width: 100%; box-shadow: var(--shadow-md); }
+    .mig-log-list[hidden] { display: none; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <c-rail active="migrate" />
+  <div class="workspace">
+    <c-topbar section="迁移进度" meta="迁移中、完成摘要与失败日志三态" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">迁移弹窗</p>
+            <h1>迁移进度与结果</h1>
+            <p class="page-lede">迁移执行时用同一个弹窗走完全程：进行中显示阶段、百分比和当前步骤；完成后展开摘要卡片与步骤时间线；失败时保留完整日志并可一键复制。</p>
+          </div>
+        </header>
+
+        <div class="board">
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">01</span>迁移进行中 · 阶段、百分比与当前步骤</div>
+            <div class="sd-dialog-card" role="dialog" aria-modal="false" aria-label="迁移进度示例">
+              <div class="sd-dialog-head"><h3>正在迁移</h3></div>
+              <div class="sd-dialog-body">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong style="font-size:13px;color:var(--ink)">改写引用</strong><span class="mono" style="font-size:13px">42%</span></div>
+                <div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i style="display:block;height:100%;width:42%;border-radius:999px;background:var(--signal-deep,var(--signal))"></i></div>
+                <p class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere">3/6 · 更新快捷方式（Win顺 搜索.lnk）</p>
+                <div class="mig-summary" hidden></div>
+                <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">查看步骤日志</summary>
+                  <div class="mig-log-list">
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移前结束了 1 个占用进程（PID：1520）</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">搬走 11 个文件到 E:\Program Files\Github Apps\Nomo</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">更新卸载登记（InstallLocation）</span></div>
+                  </div>
+                </details>
+              </div>
+              <div class="sd-dialog-actions"></div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">02</span>迁移完成 · 摘要卡片 + 自动展开的步骤时间线</div>
+            <div class="sd-dialog-card" role="dialog" aria-modal="false" aria-label="迁移完成示例">
+              <div class="sd-dialog-head"><h3>迁移完成</h3></div>
+              <div class="sd-dialog-body">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong style="font-size:13px;color:var(--ink)">完成</strong><span class="mono" style="font-size:13px">100%</span></div>
+                <div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i style="display:block;height:100%;width:100%;border-radius:999px;background:var(--signal-deep,var(--signal))"></i></div>
+                <p class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere"></p>
+                <div class="mig-summary">
+                  <div class="mig-summary-card"><span class="mig-summary-label">搬移文件</span><strong class="mig-summary-value">11 个</strong><span class="mig-summary-note">目录结构与文件内容已核对</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">改写引用</span><strong class="mig-summary-value">6 处</strong><span class="mig-summary-note">注册表、快捷方式、环境变量等</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">用户数据</span><strong class="mig-summary-value">1 个目录</strong><span class="mig-summary-note">8 个文件原地保留</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">旧路径目录联结</span><strong class="mig-summary-value">不保留</strong><span class="mig-summary-note">迁移后旧路径不再保留</span></div>
+                </div>
+                <details style="margin-top:10px" open><summary class="small muted" style="cursor:pointer">查看步骤日志</summary>
+                  <div class="mig-log-list">
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移前结束了 1 个占用进程（PID：1520）</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">搬走 11 个文件到 E:\Program Files\Github Apps\Nomo</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">用户数据目录已保留并核对：C:\Users\HUANG\AppData\Roaming\com.nomo.desktop（8 个文件，改写 0 个文本文件中的旧路径）</span></div>
+                    <div class="mig-log-item is-info"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-info"></use></svg></span><span class="mig-log-text">未创建旧路径目录联结（旧路径不再保留）</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">用户数据核对完成：1 个目录原地保留，改写 0 个文本文件中的旧安装路径，0 个二进制文件保留原样</span></div>
+                    <div class="mig-log-item is-done"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移完成：E:\Nomo → E:\Program Files\Github Apps\Nomo</span></div>
+                  </div>
+                </details>
+              </div>
+              <div class="sd-dialog-actions"><button class="btn btn-sm btn-signal" type="button">完成</button></div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">03</span>迁移未完成 · 自动回滚 + 复制日志</div>
+            <div class="sd-dialog-card" role="dialog" aria-modal="false" aria-label="迁移失败示例">
+              <div class="sd-dialog-head"><h3>迁移未完成</h3></div>
+              <div class="sd-dialog-body">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong style="font-size:13px;color:var(--ink)">失败</strong><span class="mono" style="font-size:13px">92%</span></div>
+                <div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i style="display:block;height:100%;width:92%;border-radius:999px;background:var(--signal-deep,var(--signal))"></i></div>
+                <p class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere">模拟失败：注册表写入失败</p>
+                <div class="mig-summary" hidden></div>
+                <details style="margin-top:10px" open><summary class="small muted" style="cursor:pointer">查看步骤日志</summary>
+                  <div class="mig-log-list">
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移前结束了 1 个占用进程（PID：1520）</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">搬走 2 个文件到 E:\Apps\Win顺</span></div>
+                    <div class="mig-log-item is-warn"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><span class="mig-log-text">快捷方式未能更新（已保留原快捷方式，不影响迁移）</span></div>
+                    <div class="mig-log-item is-error"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-x"></use></svg></span><span class="mig-log-text">注册表写入失败：拒绝访问</span></div>
+                    <div class="mig-log-item is-done"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">已自动回滚：文件与引用已恢复原位</span></div>
+                  </div>
+                </details>
+              </div>
+              <div class="sd-dialog-actions"><button class="btn btn-sm" type="button">复制日志</button><button class="btn btn-sm btn-signal" type="button">关闭</button></div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">04</span>迁移完成 · 保留旧路径联结 / 有警告</div>
+            <div class="sd-dialog-card" role="dialog" aria-modal="false" aria-label="迁移完成带警告示例">
+              <div class="sd-dialog-head"><h3>迁移完成</h3></div>
+              <div class="sd-dialog-body">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong style="font-size:13px;color:var(--ink)">完成</strong><span class="mono" style="font-size:13px">100%</span></div>
+                <div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i style="display:block;height:100%;width:100%;border-radius:999px;background:var(--signal-deep,var(--signal))"></i></div>
+                <p class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere"></p>
+                <div class="mig-summary">
+                  <div class="mig-summary-card"><span class="mig-summary-label">搬移文件</span><strong class="mig-summary-value">11 个</strong><span class="mig-summary-note">目录结构与文件内容已核对</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">改写引用</span><strong class="mig-summary-value">6 处</strong><span class="mig-summary-note">注册表、快捷方式、环境变量等</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">用户数据</span><strong class="mig-summary-value">1 个目录</strong><span class="mig-summary-note">8 个文件原地保留</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">旧路径目录联结</span><strong class="mig-summary-value">已保留</strong><span class="mig-summary-note">旧路径继续指向新位置</span></div>
+                  <div class="mig-summary-card"><span class="mig-summary-label">警告</span><strong class="mig-summary-value">1 项</strong><span class="mig-summary-note">详见下方步骤日志</span></div>
+                </div>
+                <details style="margin-top:10px" open><summary class="small muted" style="cursor:pointer">查看步骤日志</summary>
+                  <div class="mig-log-list">
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">搬走 11 个文件到 E:\Apps\WinShun</span></div>
+                    <div class="mig-log-item is-warn"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><span class="mig-log-text">警告：有 1 个快捷方式指向了不存在的目标</span></div>
+                    <div class="mig-log-item is-ok"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">已创建旧路径目录联结：C:\Apps\WinShun → E:\Apps\WinShun</span></div>
+                    <div class="mig-log-item is-done"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="mig-log-text">迁移完成：C:\Apps\WinShun → E:\Apps\WinShun</span></div>
+                  </div>
+                </details>
+              </div>
+              <div class="sd-dialog-actions"><button class="btn btn-sm btn-signal" type="button">完成</button></div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

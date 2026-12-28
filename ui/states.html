@@ -51,7 +51,7 @@
 
   <div class="rail-foot">
     <a class="rail-link" href="settings.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-gear"></use></svg><span>设置</span></a>
-    <span class="rail-version">v1.7.0</span>
+    <span class="rail-version">v1.22.0</span>
   </div>
 </aside>
 
@@ -168,6 +168,38 @@
             <p>装的这些程序都是之前装的。下次装东西时打开「带追踪安装」，之后卸载就有清单了。</p>
             <div class="state-actions">
               <button class="btn btn-sm btn-signal" type="button">打开带追踪安装</button>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-danger"><svg class="icon"><use href="icons.svg#ic-x"></use></svg></span>
+            <h3>更新没有完成</h3>
+            <p>下载或校验失败，旧版本仍可正常使用。错误原因会显示在设置 → 更新里，可以重试安装或重新检查。</p>
+            <div class="state-code">SHA-256 不一致 · 已删除下载文件</div>
+            <div class="state-actions">
+              <button class="btn btn-sm btn-primary" type="button">重试安装</button>
+              <a class="btn btn-sm btn-quiet" href="settings.html#update">查看更新</a>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph is-amber"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span>
+            <h3>迁移未完成，已自动回滚</h3>
+            <p>文件、注册表引用和快捷方式都恢复到迁移前的位置。失败弹窗里可以一键复制完整步骤日志。</p>
+            <div class="state-code">ROLLED_BACK · 0 项残留</div>
+            <div class="state-actions">
+              <button class="btn btn-sm" type="button">复制日志</button>
+              <a class="btn btn-sm btn-quiet" href="migrate-progress.html">看弹窗样式</a>
+            </div>
+          </div>
+
+          <div class="state-card">
+            <span class="state-glyph"><svg class="icon"><use href="icons.svg#ic-bell"></use></svg></span>
+            <h3>桌面更新提醒</h3>
+            <p>后台或手动核对发现新版本时，在桌面主屏幕按设置的位置弹出提醒。同一批更新只提醒一次。</p>
+            <div class="state-actions">
+              <a class="btn btn-sm btn-signal" href="notify.html">看提醒窗口</a>
+              <a class="btn btn-sm btn-quiet" href="settings.html#notify">提醒设置</a>
             </div>
           </div>
 

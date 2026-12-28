@@ -37,9 +37,16 @@ fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(path.join(OUT, "components"), { recursive: true });
 
 let n = 0;
+// 独立提醒窗口自带内联样式和脚本，不注入主界面的 i18n / runtime。
+const STANDALONE_PAGES = new Set(["notify.html"]);
 for (const f of fs.readdirSync(SRC)) {
   if (!f.endsWith(".html")) continue;
   const html = expand(fs.readFileSync(path.join(SRC, f), "utf8"));
+  if (STANDALONE_PAGES.has(f)) {
+    fs.writeFileSync(path.join(OUT, f), html);
+    n++;
+    continue;
+  }
   let withJs = html;
   // 注入运行时代码（Tauri 可用时才启用）
   withJs = withJs.replace("</body>", '  <script src="i18n-en.js"></script>\n  <script src="runtime.js"></script>\n</body>');
