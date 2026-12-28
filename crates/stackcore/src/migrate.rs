@@ -48,6 +48,17 @@ pub struct Reference {
     pub name: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+struct ShortcutProps {
+    #[serde(default)] target: String,
+    #[serde(default)] arguments: String,
+    #[serde(default)] working_directory: String,
+    #[serde(default)] icon_location: String,
+    #[serde(default)] description: String,
+    #[serde(default)] window_style: i32,
+    #[serde(default)] hotkey: String,
+}
+
 /// 应用用户数据目录（AppData Roaming / Local 下按程序名或发布者匹配到的目录）
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct UserDataLocation {
@@ -90,6 +101,9 @@ pub struct MigrateResult {
     pub user_data_rewritten: u32,
     #[serde(default)]
     pub user_data_binary_refs: u32,
+    /// 不影响整体成功的小问题（例如个别快捷方式未能重建），迁移完成后在日志与历史里提示
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -569,7 +583,8 @@ fn walk_lnk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// 读 .lnk 的目标路径：进程内解析 MS-SHLLINK 的 LinkInfo，不拉起外部进程
+/// 读 .lnk 的目标路径：进程内解析 MS-SHLLINK 的 LinkInfo，不拉起外部进程。
+/// 优先 Unicode 字段；只有 ANSI 字段时按系统 ANSI 代码页解码，避免中文路径乱码。
 pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
     let d = std::fs::read(path).map_err(|e| e.to_string())?;
     if d.len() < 0x4c { return Err("不是 .lnk".into()); }
@@ -584,26 +599,25 @@ pub fn read_lnk_target(path: &Path) -> std::result::Result<String, String> {
         let li_size = le32(&d, li)? as usize;
         let li_hdr = le32(&d, li + 4)? as usize;
         let end = (li + li_size).min(d.len());
-        let base_off = le32(&d, li + 16)? as usize;
-        let suffix_off = le32(&d, li + 24)? as usize;
-        let mut target = cstr(&d, li.saturating_add(base_off), end);
-        let suffix = cstr(&d, li.saturating_add(suffix_off), end);
-        if !suffix.is_empty() {
-            if !target.is_empty() && !target.ends_with('\\') { target.push('\\'); }
-            target.push_str(&suffix);
-        }
-        if !target.is_empty() { return Ok(target); }
-        if li_hdr >= 0x24 {
+        let combine = |base: String, suffix: String| -> String {
+            let mut t = base;
+            if !suffix.is_empty() {
+                if !t.is_empty() && !t.ends_with('\\') { t.push('\\'); }
+                t.push_str(&suffix);
+            }
+            t
+        };
+        // LinkInfoHeaderSize >= 0x24 时带 Unicode 偏移；先读 UTF-16，再退回 ANSI
+        if li_hdr >= 0x24 && li + 0x24 <= d.len() {
             let bo = le32(&d, li + 28)? as usize;
             let so = le32(&d, li + 32)? as usize;
-            let mut t = wstr(&d, li.saturating_add(bo), end);
-            let s = wstr(&d, li.saturating_add(so), end);
-            if !s.is_empty() {
-                if !t.is_empty() && !t.ends_with('\\') { t.push('\\'); }
-                t.push_str(&s);
-            }
+            let t = combine(wstr(&d, li.saturating_add(bo), end), wstr(&d, li.saturating_add(so), end));
             if !t.is_empty() { return Ok(t); }
         }
+        let base_off = le32(&d, li + 16)? as usize;
+        let suffix_off = le32(&d, li + 24)? as usize;
+        let t = combine(cstr(&d, li.saturating_add(base_off), end), cstr(&d, li.saturating_add(suffix_off), end));
+        if !t.is_empty() { return Ok(t); }
     }
     let text = String::from_utf8_lossy(&d).to_string();
     for part in text.split('\0') {
@@ -622,11 +636,26 @@ fn le32(d: &[u8], at: usize) -> std::result::Result<u32, String> {
     if at + 4 > d.len() { return Err("越界".into()); }
     Ok(u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]))
 }
+#[cfg(windows)]
+fn ansi_to_string(bytes: &[u8]) -> String {
+    use windows_sys::Win32::Globalization::MultiByteToWideChar;
+    if bytes.is_empty() { return String::new(); }
+    let need = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, std::ptr::null_mut(), 0) };
+    if need <= 0 { return String::from_utf8_lossy(bytes).to_string(); }
+    let mut buf = vec![0u16; need as usize];
+    let n = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), bytes.len() as i32, buf.as_mut_ptr(), need) };
+    if n <= 0 { return String::from_utf8_lossy(bytes).to_string(); }
+    buf.truncate(n as usize);
+    String::from_utf16_lossy(&buf)
+}
+#[cfg(not(windows))]
+fn ansi_to_string(bytes: &[u8]) -> String { String::from_utf8_lossy(bytes).to_string() }
+
 fn cstr(d: &[u8], at: usize, end: usize) -> String {
     if at >= d.len() || at >= end { return String::new(); }
     let slice = &d[at..end.min(d.len())];
     let stop = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-    String::from_utf8_lossy(&slice[..stop]).to_string()
+    ansi_to_string(&slice[..stop])
 }
 fn wstr(d: &[u8], at: usize, end: usize) -> String {
     if at >= d.len() || at >= end { return String::new(); }
@@ -1020,18 +1049,116 @@ fn remove_junction(link: &Path) -> std::result::Result<(), String> {
     std::fs::remove_dir(link).map_err(|e| format!("移除目录联结失败（{}）：{e}", link.display()))
 }
 
-fn rewrite_shortcut(lnk: &str, old_dir: &str, new_dir: &str, new_target: &str) -> std::result::Result<(), String> {
+fn ps_single(s: &str) -> String { s.replace('\'', "''") }
+
+fn parse_shortcut_props_json(out: &std::process::Output, what: &str) -> std::result::Result<ShortcutProps, String> {
+    if !out.status.success() {
+        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return Err(format!("{what}失败：{}", msg.trim().chars().take(240).collect::<String>()));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let trimmed = text.trim();
+    serde_json::from_str::<ShortcutProps>(trimmed).map_err(|e| format!("{what}回读结果无法解析：{e}"))
+}
+
+fn read_shortcut_props(lnk: &str) -> std::result::Result<ShortcutProps, String> {
     let ps = format!(
-        "$ErrorActionPreference='Stop'; $old='{old}'; $new='{new}'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut('{p}'); $s.TargetPath='{t}'; foreach ($prop in @('WorkingDirectory','IconLocation')) {{ $v=$s.$prop; if ($v -and $v.IndexOf($old,[StringComparison]::OrdinalIgnoreCase) -ge 0) {{ $s.$prop=[regex]::Replace($v,[regex]::Escape($old),$new.Replace('$','$$'),[System.Text.RegularExpressions.RegexOptions]::IgnoreCase) }} }}; $s.Save()",
-        old = old_dir.replace('\'', "''"),
-        new = new_dir.replace('\'', "''"),
-        p = lnk.replace('\'', "''"),
-        t = new_target.replace('\'', "''")
+        "$ErrorActionPreference='Stop'; $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut('{}'); [pscustomobject]@{{target=[string]$s.TargetPath;arguments=[string]$s.Arguments;working_directory=[string]$s.WorkingDirectory;icon_location=[string]$s.IconLocation;description=[string]$s.Description;window_style=[int]$s.WindowStyle;hotkey=[string]$s.Hotkey}} | ConvertTo-Json -Compress",
+        ps_single(lnk)
     );
     let out = util::quiet_powershell(&ps).output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
-    if out.status.success() { Ok(()) } else {
-        let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        Err(msg.trim().chars().take(300).collect())
+    parse_shortcut_props_json(&out, "读取快捷方式")
+}
+
+fn apply_shortcut_props(lnk: &str, p: &ShortcutProps) -> std::result::Result<ShortcutProps, String> {
+    let mut parts: Vec<String> = vec![
+        "$ErrorActionPreference='Stop'".into(),
+        format!("$p='{}'", ps_single(lnk)),
+        "$w=New-Object -ComObject WScript.Shell".into(),
+        "$s=$w.CreateShortcut($p)".into(),
+        format!("$s.TargetPath='{}'", ps_single(&p.target)),
+        format!("$s.Arguments='{}'", ps_single(&p.arguments)),
+        format!("$s.WorkingDirectory='{}'", ps_single(&p.working_directory)),
+    ];
+    if !p.icon_location.is_empty() { parts.push(format!("$s.IconLocation='{}'", ps_single(&p.icon_location))); }
+    if !p.description.is_empty() { parts.push(format!("$s.Description='{}'", ps_single(&p.description))); }
+    if p.window_style > 0 { parts.push(format!("$s.WindowStyle={}", p.window_style)); }
+    if !p.hotkey.is_empty() { parts.push(format!("$s.Hotkey='{}'", ps_single(&p.hotkey))); }
+    parts.push("$s.Save()".into());
+    parts.push("$r=$w.CreateShortcut($p)".into());
+    parts.push("[pscustomobject]@{target=[string]$r.TargetPath;arguments=[string]$r.Arguments;working_directory=[string]$r.WorkingDirectory;icon_location=[string]$r.IconLocation;description=[string]$r.Description;window_style=[int]$r.WindowStyle;hotkey=[string]$r.Hotkey} | ConvertTo-Json -Compress".into());
+    let out = util::quiet_powershell(&parts.join("; ")).output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
+    parse_shortcut_props_json(&out, "写入快捷方式")
+}
+
+fn shortcut_target_matches(actual: &ShortcutProps, expected: &ShortcutProps) -> bool {
+    util::norm_path(actual.target.trim().trim_matches('"')).eq_ignore_ascii_case(&util::norm_path(expected.target.trim().trim_matches('"')))
+}
+
+fn replace_or_keep(v: &str, old: &str, new: &str) -> String {
+    replace_path_ci(v, old, new).unwrap_or_else(|| v.to_string())
+}
+
+/// 重建：先在旁边写一个全新的 .lnk 并核对目标，成功后替换原文件；失败时保留原快捷方式。
+fn recreate_shortcut(lnk: &str, props: &ShortcutProps) -> std::result::Result<ShortcutProps, String> {
+    let path = Path::new(lnk);
+    let parent = path.parent().ok_or_else(|| "快捷方式缺少所在目录".to_string())?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("shortcut");
+    let mut temp = PathBuf::new();
+    for n in 0..1000u32 {
+        let cand = parent.join(format!("{}.stackdeck-new-{}-{}.lnk", stem, std::process::id(), n));
+        if !cand.exists() { temp = cand; break; }
+    }
+    if temp.as_os_str().is_empty() { return Err("无法生成临时快捷方式路径".into()); }
+    let temp_s = temp.to_string_lossy().to_string();
+    let made = match apply_shortcut_props(&temp_s, props) {
+        Ok(p) => p,
+        Err(e) => { let _ = std::fs::remove_file(&temp); return Err(format!("重建临时快捷方式失败：{e}")); }
+    };
+    if !shortcut_target_matches(&made, props) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("重建快捷方式后目标仍不一致（期望 {}，实际 {}）", props.target, made.target));
+    }
+    let old_bytes = std::fs::read(path).ok();
+    if path.exists() {
+        if let Ok(md) = std::fs::symlink_metadata(path) {
+            if md.permissions().readonly() { let mut perm = md.permissions(); perm.set_readonly(false); let _ = std::fs::set_permissions(path, perm); }
+        }
+    }
+    match std::fs::rename(&temp, path) {
+        Ok(()) => Ok(made),
+        Err(e) => match std::fs::copy(&temp, path) {
+            Ok(_) => { let _ = std::fs::remove_file(&temp); Ok(made) }
+            Err(e2) => {
+                let _ = std::fs::remove_file(&temp);
+                if let Some(bytes) = old_bytes { let _ = std::fs::write(path, bytes); }
+                Err(format!("替换快捷方式失败：{e}；{e2}"))
+            }
+        },
+    }
+}
+
+fn rewrite_shortcut(lnk: &str, old_dir: &str, new_dir: &str, new_target: &str) -> std::result::Result<(), String> {
+    let orig = read_shortcut_props(lnk)?;
+    let expected = ShortcutProps {
+        target: replace_path_ci(&orig.target, old_dir, new_dir).unwrap_or_else(|| new_target.to_string()),
+        arguments: replace_or_keep(&orig.arguments, old_dir, new_dir),
+        working_directory: replace_or_keep(&orig.working_directory, old_dir, new_dir),
+        icon_location: replace_or_keep(&orig.icon_location, old_dir, new_dir),
+        description: replace_or_keep(&orig.description, old_dir, new_dir),
+        window_style: if orig.window_style > 0 { orig.window_style } else { 1 },
+        hotkey: orig.hotkey.clone(),
+    };
+    let mut first_err;
+    match apply_shortcut_props(lnk, &expected) {
+        Ok(back) if shortcut_target_matches(&back, &expected) => return Ok(()),
+        Ok(back) => first_err = format!("原地改写后核对不一致（期望 {}，实际 {}）", expected.target, back.target),
+        Err(e) => first_err = format!("原地改写失败：{e}"),
+    }
+    match recreate_shortcut(lnk, &expected) {
+        Ok(back) if shortcut_target_matches(&back, &expected) => Ok(()),
+        Ok(back) => { let _ = apply_shortcut_props(lnk, &orig); Err(format!("{first_err}；重建后仍不一致（实际 {}）", back.target)) }
+        Err(e) => { let _ = apply_shortcut_props(lnk, &orig); Err(format!("{first_err}；重建快捷方式失败：{e}")) }
     }
 }
 
@@ -1270,19 +1397,15 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
             "shortcut" => {
                 match rewrite_shortcut(&r.location, &a.source, &a.target, &newv) {
                     Ok(()) => {
-                        let ok = read_lnk_target(Path::new(&r.location))
-                            .map(|t| t.eq_ignore_ascii_case(&newv))
-                            .unwrap_or(false);
-                        if ok {
-                            written.push(r.clone());
-                            res.rewritten += 1;
-                        } else {
-                            let _ = rewrite_shortcut(&r.location, &a.target, &a.source, &r.value);
-                            failure = Some(format!("快捷方式改写后核对不一致：{}", r.location));
-                            break;
-                        }
+                        written.push(r.clone());
+                        res.rewritten += 1;
                     }
-                    Err(e) => { failure = Some(format!("改写快捷方式失败（{}）：{e}", r.location)); break; }
+                    Err(e) => {
+                        // 快捷方式只是入口：单个失败不应把整个迁移回滚，已原地恢复原快捷方式，交给用户稍后重建
+                        let msg = format!("快捷方式未能更新（已保留原快捷方式，不影响迁移，可稍后手动重建）：{}：{e}", r.location);
+                        res.warnings.push(msg.clone());
+                        res.log.push(msg);
+                    }
                 }
             }
             _ => {}
@@ -1695,6 +1818,68 @@ mod tests {
         assert!(new_text.contains(&util::norm_path(&dst.to_string_lossy())), "user data config must point at new target: {new_text}");
         assert!(!new_text.to_lowercase().contains(&old_src.to_lowercase()), "old path must be gone: {new_text}");
         assert!(dst.join("app.exe").is_file());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shortcut_with_chinese_path_rewrites_and_updates_arguments() {
+        let base = temp_root("shortcut-cn");
+        let src = base.join("Win顺 搜索");
+        let dst = base.join("迁移 目标").join("Win顺 搜索");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("app.exe"), b"app").unwrap();
+        std::fs::write(dst.join("app.exe"), b"app").unwrap();
+        let old_target = src.join("app.exe").to_string_lossy().to_string();
+        let new_target = dst.join("app.exe").to_string_lossy().to_string();
+        let lnk = base.join("Win顺 搜索.lnk");
+        let ps = format!(
+            "$ErrorActionPreference='Stop'; $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut('{}'); $s.TargetPath='{}'; $s.Arguments='--open \"{}\"'; $s.WorkingDirectory='{}'; $s.IconLocation='{},0'; $s.Description='Win顺 搜索'; $s.Save()",
+            ps_single(&lnk.to_string_lossy()),
+            ps_single(&old_target),
+            ps_single(&src.to_string_lossy()),
+            ps_single(&src.to_string_lossy()),
+            ps_single(&src.join("app.exe").to_string_lossy())
+        );
+        let out = util::quiet_powershell(&ps).output().unwrap();
+        assert!(out.status.success(), "create shortcut failed: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let read = read_lnk_target(&lnk).unwrap();
+        assert!(read.eq_ignore_ascii_case(&old_target), "binary lnk parser misread Chinese path: {read} vs {old_target}");
+        let props = read_shortcut_props(&lnk.to_string_lossy()).unwrap();
+        assert!(props.target.eq_ignore_ascii_case(&old_target), "COM read target mismatch: {}", props.target);
+        rewrite_shortcut(&lnk.to_string_lossy(), &util::norm_path(&src.to_string_lossy()), &util::norm_path(&dst.to_string_lossy()), &new_target).unwrap();
+        let after = read_shortcut_props(&lnk.to_string_lossy()).unwrap();
+        assert!(after.target.eq_ignore_ascii_case(&new_target), "rewritten target mismatch: {}", after.target);
+        assert!(after.arguments.to_lowercase().contains(&dst.to_string_lossy().to_lowercase()), "arguments must be updated: {}", after.arguments);
+        assert!(after.working_directory.eq_ignore_ascii_case(&util::norm_path(&dst.to_string_lossy())), "working dir must be updated: {}", after.working_directory);
+        assert!(after.icon_location.to_lowercase().contains(&dst.to_string_lossy().to_lowercase()), "icon must be updated: {}", after.icon_location);
+        let back_read = read_lnk_target(&lnk).unwrap();
+        assert!(back_read.eq_ignore_ascii_case(&new_target), "binary parser after rewrite mismatch: {back_read}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn broken_shortcut_is_warned_not_fatal() {
+        let base = temp_root("shortcut-warn");
+        let src = base.join("src");
+        let dst = base.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::write(src.join("app.exe"), b"app").unwrap();
+        let bad_lnk = base.join("no_such_dir").join("broken.lnk");
+        let old_target = format!("{}\\app.exe", util::norm_path(&src.to_string_lossy()));
+        let refs = vec![Reference {
+            kind: "shortcut".into(), location: bad_lnk.to_string_lossy().to_string(), value: old_target,
+            root: String::new(), path: String::new(), name: String::new(),
+        }];
+        let a = sample_assessment(&src, &dst, refs);
+        let r = execute(&a, &MigrateOptions { keep_junction: false, overwrite: false });
+        assert!(r.ok, "shortcut failure must not fail migration: {:?}", r.error);
+        assert!(!r.warnings.is_empty(), "shortcut failure must be recorded as warning");
+        assert!(dst.join("app.exe").is_file(), "files must still be migrated");
+        assert!(!bad_lnk.exists(), "unwritable shortcut location must stay untouched");
         let _ = std::fs::remove_dir_all(&base);
     }
 

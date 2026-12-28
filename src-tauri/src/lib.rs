@@ -424,7 +424,7 @@ async fn run_migration(program: String, target: String, keep_junction: Option<bo
         // 写入真实历史记录（成功和失败都记）
         let now = util::now_unix();
         let detail = if r.ok {
-            format!("{} → {}；搬移 {} 个文件，改写 {} 处引用{}，文件大小与 SHA-256 已核对", a.source, a.target, r.moved_files, r.rewritten, if r.junction_created { "，旧路径目录联结已建立" } else { "" })
+            format!("{} → {}；搬移 {} 个文件，改写 {} 处引用{}，文件大小与 SHA-256 已核对{}", a.source, a.target, r.moved_files, r.rewritten, if r.junction_created { "，旧路径目录联结已建立" } else { "" }, if r.warnings.is_empty() { String::new() } else { format!("；{} 项警告（见迁移日志）", r.warnings.len()) })
         } else {
             format!("{} → {}；未完成：{}", a.source, a.target, r.error.clone().unwrap_or_default())
         };
