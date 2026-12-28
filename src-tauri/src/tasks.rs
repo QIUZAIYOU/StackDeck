@@ -54,10 +54,31 @@ pub fn set_detail(id: &str, detail: &str) {
     if let Ok(mut g) = store().lock() { if let Some(t) = g.iter_mut().find(|t| t.id == id) { t.detail = detail.into(); t.updated_at = now_ms(); } }
 }
 
+/// 更新任务总体进度与描述；用于单条更新内部的下载/校验/安装阶段实时反馈。
+pub fn set_progress(id: &str, progress: u32, detail: &str) {
+    if let Ok(mut g) = store().lock() {
+        if let Some(t) = g.iter_mut().find(|t| t.id == id) {
+            t.progress = progress.min(100);
+            if !detail.is_empty() { t.detail = detail.into(); }
+            t.updated_at = now_ms();
+        }
+    }
+}
+
+/// 更新当前运行步骤的详情文字。
+pub fn step_detail(id: &str, idx: usize, detail: &str) {
+    if let Ok(mut g) = store().lock() {
+        if let Some(t) = g.iter_mut().find(|t| t.id == id) {
+            if let Some(s) = t.steps.get_mut(idx) { s.detail = detail.into(); }
+            t.updated_at = now_ms();
+        }
+    }
+}
+
 pub fn step_start(id: &str, idx: usize) {
     if let Ok(mut g) = store().lock() {
         if let Some(t) = g.iter_mut().find(|t| t.id == id) {
-            if let Some(s) = t.steps.get_mut(idx) { s.status = "running".into(); s.detail = "进行中…".into(); }
+            if let Some(s) = t.steps.get_mut(idx) { s.status = "running".into(); s.detail = "正在准备…".into(); }
             t.current = idx + 1;
             if t.total > 0 { t.progress = (idx as u32 * 100) / t.total as u32; }
             t.updated_at = now_ms();
@@ -69,6 +90,7 @@ pub fn step_done(id: &str, idx: usize, ok: bool, detail: &str) {
     if let Ok(mut g) = store().lock() {
         if let Some(t) = g.iter_mut().find(|t| t.id == id) {
             if let Some(s) = t.steps.get_mut(idx) { s.status = if ok { "ok".into() } else { "error".into() }; s.detail = detail.to_string(); }
+            if t.total > 0 { t.progress = (((idx + 1) as u32 * 100) / t.total as u32).min(100); }
             t.updated_at = now_ms();
         }
     }
@@ -136,6 +158,26 @@ mod tests {
         clear_finished();
         let after = list();
         assert!(after["tasks"].as_array().unwrap().iter().all(|t| t["id"] != id.as_str()));
+    }
+
+    #[test]
+    fn task_tracks_intra_item_progress_and_stage_detail() {
+        let id = create("update", "更新 2 个程序", &[("a".into(), "A".into()), ("b".into(), "B".into())]);
+        step_start(&id, 0);
+        step_detail(&id, 0, "正在下载 A（50%）");
+        set_progress(&id, 4, "第 1/2 个 · 正在下载 A（50%）");
+        let snapshot = list();
+        let tasks = snapshot["tasks"].as_array().unwrap();
+        let t = tasks.iter().find(|t| t["id"] == id.as_str()).unwrap();
+        assert_eq!(t["progress"], 4);
+        assert!(t["detail"].as_str().unwrap().contains("正在下载 A"));
+        assert_eq!(t["steps"][0]["detail"], "正在下载 A（50%）");
+        step_done(&id, 0, true, "升级完成");
+        let snapshot = list();
+        let t = snapshot["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id.as_str()).unwrap().clone();
+        assert_eq!(t["progress"], 50);
+        assert_eq!(t["steps"][0]["status"], "ok");
+        clear_finished();
     }
 }
 

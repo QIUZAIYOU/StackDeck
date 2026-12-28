@@ -203,7 +203,17 @@
       btn.classList.toggle("is-busy", running > 0);
       if (!open) return;
       sumEl.textContent = running + " 个进行中 · " + Math.max(0, tasks.length - running) + " 个已结束";
-      listEl.innerHTML = tasks.length ? tasks.slice(0, 12).map((t) => '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span></div><div class="task-item-detail">' + esc(t.detail || "") + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + (Array.isArray(t.steps) && t.steps.length ? '<div class="task-steps">' + t.steps.map((st) => '<div class="task-step is-' + esc(st.status) + '"><span class="task-step-dot"></span><div class="task-step-main"><strong>' + esc(st.name || st.id) + '</strong>' + (st.detail ? ' · ' + esc(st.detail) : '') + '</div></div>').join("") + '</div>' : '') + '</article>').join("") : '<div class="task-empty">没有正在进行的任务。批量更新和单个更新会在后台运行，切换页面不会中断。</div>';
+      const elapsedOf = (t) => { const from = Number(t.created_at || 0); if (!from) return ""; const end = t.status === "running" ? Date.now() : Number(t.finished_at || Date.now()); return durationText(Math.max(0, end - from)); };
+      listEl.innerHTML = tasks.length ? tasks.slice(0, 12).map((t) => {
+        const run = t.status === "running";
+        const elapsed = elapsedOf(t);
+        const detail = (t.detail || "") + (elapsed ? ((run ? " · 已用时 " : " · 耗时 ") + elapsed) : "");
+        const stepsHtml = Array.isArray(t.steps) && t.steps.length ? '<div class="task-steps">' + t.steps.map((st) => {
+          const stepText = st.detail || (st.status === "pending" ? "等待中" : st.status === "running" ? "进行中…" : "");
+          return '<div class="task-step is-' + esc(st.status) + '"><span class="task-step-dot"></span><div class="task-step-main"><strong>' + esc(st.name || st.id) + '</strong>' + (stepText ? ' · ' + esc(stepText) : "") + '</div></div>';
+        }).join("") + '</div>' : "";
+        return '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span></div><div class="task-item-detail">' + esc(detail) + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + stepsHtml + '</article>';
+      }).join("") : '<div class="task-empty">没有正在进行的任务。批量更新和单个更新会在后台运行，切换页面不会中断。</div>';
     };
     const poll = async () => {
       try { const out = await invoke("list_tasks"); if (out && out.ok) render(out); } catch (_) {}
@@ -351,6 +361,12 @@
     const d = new Date(unix * 1000);
     const p = (n) => String(n).padStart(2, "0");
     return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  function durationText(ms) {
+    const total = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+    const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60;
+    const pp = (n) => String(n).padStart(2, "0");
+    return h > 0 ? (h + ":" + pp(m) + ":" + pp(sec)) : (pp(m) + ":" + pp(sec));
   }
   function toast(msg, bad) {
     let el = $("#sd-toast");
@@ -1917,7 +1933,8 @@
       if (!callout) return;
       callout.style.display = "";
       if (activeTask && activeTask.status === "running") {
-        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。</div>';
+        const taskElapsed = activeTask.created_at ? durationText(Math.max(0, Date.now() - Number(activeTask.created_at))) : "";
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + (taskElapsed ? " · 已用时 " + taskElapsed : "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。</div>';
         return;
       }
       if (summary) {
@@ -2150,8 +2167,13 @@
     const stopTaskWatch = () => { if (taskTimer) { clearInterval(taskTimer); taskTimer = null; } };
     onPageLeave(() => { try { stopTaskWatch(); } catch (_) {} for (const t of progressTimers.values()) clearInterval(t); progressTimers.clear(); });
     const applyTaskToRows = (task) => {
+      const elapsed = task && task.created_at ? durationText(Math.max(0, (task.status === "running" ? Date.now() : Number(task.finished_at || Date.now())) - Number(task.created_at))) : "";
       for (const st of task.steps || []) {
-        if (st.status === "running") setState(st.id, st.detail && st.detail !== "进行中…" ? st.detail : "正在处理…");
+        if (st.status === "running") {
+          const base = st.detail && st.detail !== "进行中…" ? st.detail : "正在处理…";
+          setState(st.id, base + (elapsed && task.status === "running" ? " · 已用时 " + elapsed : ""));
+        }
+        else if (st.status === "pending") setState(st.id, "排队等待更新…");
         else if (st.status === "ok") setState(st.id, "已更新：" + (st.detail || "升级完成"));
         else if (st.status === "error") setState(st.id, "失败：" + shortMsg(st.detail || "升级失败"));
       }
@@ -2165,11 +2187,12 @@
         let out; try { out = await invoke("list_tasks"); } catch (_) { return; }
         const task = out && out.ok && (out.tasks || []).find((t) => t.id === taskId); if (!task) return;
         activeTask = task; applyTaskToRows(task);
-        if (task.status === "running") { busy = true; setTopMeta("后台更新中：" + String(task.progress || 0) + "%"); paint(); return; }
+        if (task.status === "running") { busy = true; setTopMeta("后台更新中：" + String(task.progress || 0) + "% · 第 " + Math.min(task.current || 1, task.total || 1) + "/" + (task.total || 1) + " 个"); paint(); return; }
         finished = true; activeTaskId = null;
         busy = false; activeTask = null; stopTaskWatch();
         const results = (task.steps || []).map((st) => { const it = readyItems.find((x) => x.id === st.id); return { program: (it && it.program) || st.name || st.id, ok: st.status === "ok", message: st.detail || "" }; });
         for (const st of task.steps || []) { if (st.status === "ok") { const ix = readyItems.findIndex((x) => x.id === st.id); if (ix >= 0) { const rid = readyItems[ix].id; readyItems[ix].done = true; readyItems.splice(ix, 1); selected.delete(rid); if (selectedDetail === rid) selectedDetail = null; } } }
+        setTopMeta(readyItems.length + " 个待升级");
         const okCount = results.filter((x) => x.ok).length, failCount = results.length - okCount;
         const okNames = results.filter((x) => x.ok).map((x) => x.program).filter(Boolean);
         summary = failCount

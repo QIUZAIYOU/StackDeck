@@ -1703,14 +1703,81 @@ fn execute_update_item(item: &Value) -> Result<String, String> {
             Ok(msg)
         }
         _ => {
-            let dl = stackcore::features::download_update(id)?;
-            value_ok(&dl)?;
+            let ready = store::load().sources.iter().find(|s| s.id == id).map(|s| {
+                let name = s.asset.rsplit('/').next().unwrap_or("");
+                s.download_ready && !name.is_empty() && store::repo_path().join(name).is_file()
+            }).unwrap_or(false);
+            if ready {
+                // 仓库里已有校验通过的安装包，跳过重复下载，直接进入安装阶段。
+                stackcore::features::set_download_progress(id, "done", 1, Some(1), false);
+            } else {
+                let dl = stackcore::features::download_update(id)?;
+                value_ok(&dl)?;
+            }
             let up = stackcore::features::run_upgrade(id, true)?;
             let mut msg = value_ok(&up)?;
             if up.get("restart").and_then(Value::as_bool) == Some(true) { msg.push_str("（需重启）"); }
             Ok(msg)
         }
     }
+}
+
+/// 单项更新执行期间定时读取下载/校验进度，把阶段详情与总体进度实时写入任务中心。
+fn spawn_update_item_monitor(tid: String, i: usize, n: usize, item: Value, stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = item.get("program").and_then(Value::as_str).or_else(|| item.get("name").and_then(Value::as_str)).unwrap_or("程序").to_string();
+        let kind = item.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+        let started = std::time::Instant::now();
+        let mut install_started: Option<std::time::Instant> = None;
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            let elapsed = started.elapsed().as_secs_f64();
+            let (frac, stage) = if kind.is_empty() || kind == "web" {
+                let p = stackcore::features::download_progress(&id);
+                let phase = p.get("phase").and_then(Value::as_str).unwrap_or("");
+                let dl = p.get("downloaded").and_then(Value::as_u64).unwrap_or(0);
+                let total = p.get("total").and_then(Value::as_u64).unwrap_or(0);
+                let pct = p.get("percent").and_then(Value::as_u64).unwrap_or(0).min(100);
+                match phase {
+                    "downloading" => {
+                        install_started = None;
+                        if total > 0 {
+                            (0.02 + 0.48 * (pct as f64 / 100.0), format!("正在下载 {}（{} / {} · {}%）", name, util::human_size(dl), util::human_size(total), pct))
+                        } else if dl > 0 {
+                            let f = (0.05 + (dl as f64 / (200.0 * 1024.0 * 1024.0)) * 0.35).min(0.45);
+                            (f, format!("正在下载 {}（已下载 {}）", name, util::human_size(dl)))
+                        } else {
+                            (0.02, format!("正在连接下载源：{}", name))
+                        }
+                    }
+                    "verifying" => { install_started = None; (0.5, format!("正在校验 {} 的安装包（SHA-256 与签名）", name)) }
+                    "done" => {
+                        let t0 = *install_started.get_or_insert_with(std::time::Instant::now);
+                        let extra = ((t0.elapsed().as_secs_f64() / 90.0) * 0.4).min(0.4);
+                        (0.5 + extra, format!("正在安装 {} 并写入追踪记录…", name))
+                    }
+                    "error" => (0.5, format!("下载 {} 失败", name)),
+                    _ => {
+                        let t0 = *install_started.get_or_insert_with(std::time::Instant::now);
+                        let extra = ((t0.elapsed().as_secs_f64() / 90.0) * 0.4).min(0.4);
+                        (0.05 + extra, format!("正在处理 {}…", name))
+                    }
+                }
+            } else {
+                let label = match kind.as_str() { "winget" => "Winget", "choco" => "Chocolatey", "scoop" => "Scoop", _ => kind.as_str() };
+                let extra = ((elapsed / 90.0) * 0.45).min(0.45);
+                (0.05 + extra, format!("正在通过 {} 升级 {}…", label, name))
+            };
+            let base = if n > 0 { (i as f64 / n as f64) * 100.0 } else { 0.0 };
+            let overall = (((i as f64 + frac) / n.max(1) as f64) * 100.0).round().clamp(base, 100.0) as u32;
+            tasks::set_progress(&tid, overall, &format!("第 {}/{} 个 · {}", i + 1, n, stage));
+            tasks::step_detail(&tid, i, &stage);
+            for _ in 0..3 {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) { break; }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    })
 }
 
 /// 启动一次后台更新任务（单个或批量）。任务在独立线程中按顺序执行，页面刷新/切换不影响。
@@ -1732,8 +1799,13 @@ fn start_update_batch(items: Vec<Value>) -> Value {
         for (i, item) in items.iter().enumerate() {
             let name = item.get("program").and_then(Value::as_str).unwrap_or("程序").to_string();
             tasks::step_start(&tid, i);
-            tasks::set_detail(&tid, &format!("正在更新 {}（{}/{}）", name, i + 1, n));
+            let base = if n > 0 { (i as u32 * 100) / n as u32 } else { 0 };
+            tasks::set_progress(&tid, base, &format!("第 {}/{} 个 · 正在准备更新 {}…", i + 1, n, name));
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let monitor = spawn_update_item_monitor(tid.clone(), i, n, item.clone(), stop.clone());
             let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| execute_update_item(item))).unwrap_or_else(|_| Err("更新任务异常中止".into()));
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = monitor.join();
             match res {
                 Ok(msg) => { tasks::step_done(&tid, i, true, &msg); stackcore::diagnostics::info("tasks", &format!("{} 更新完成：{}", name, msg)); ok_names.push(name); }
                 Err(e) => { tasks::step_done(&tid, i, false, &e); stackcore::diagnostics::warn("tasks", &format!("{} 更新失败：{}", name, e)); fail_names.push(name); }
