@@ -115,7 +115,7 @@ pub struct MigrateOptions {
 }
 
 impl Default for MigrateOptions {
-    fn default() -> Self { Self { keep_junction: true, overwrite: false } }
+    fn default() -> Self { Self { keep_junction: false, overwrite: false } }
 }
 
 /// 迁移目标根目录：C 盘当前用户的软件目录下的 StackDeckMoved
@@ -1454,6 +1454,8 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
                 res.log.push(format!("旧路径目录联结创建失败（引用已指向新位置）：{e}"));
             }
         }
+    } else if failure.is_none() && !opts.keep_junction {
+        res.log.push("未创建旧路径目录联结（旧路径不再保留）".into());
     }
 
     if let Some(msg) = failure {

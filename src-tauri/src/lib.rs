@@ -424,7 +424,7 @@ async fn run_migration(program: String, target: String, keep_junction: Option<bo
         if !killed.is_empty() { std::thread::sleep(std::time::Duration::from_millis(400)); }
         let start_detail = format!("已结束 {} 个占用进程，开始搬移文件", killed.len());
         set_mig_progress(6, "迁移", &start_detail, true, None);
-        let opts = migrate::MigrateOptions { keep_junction: keep_junction.unwrap_or(true), overwrite: allow_overwrite.unwrap_or(false) };
+        let opts = migrate::MigrateOptions { keep_junction: keep_junction.unwrap_or(false), overwrite: allow_overwrite.unwrap_or(false) };
         let mut r = migrate::execute_with_progress(&a, &opts, &mut |p| set_mig_progress(p.percent, &p.stage, &p.detail, true, None));
         if !killed.is_empty() {
             r.log.insert(0, format!("迁移前结束了 {} 个占用进程（PID：{}）", killed.len(), killed.join(", ")));

@@ -223,9 +223,15 @@
               </div>
               <div class="card-body">
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>跨卷用「复制 → 校验哈希与元数据 → 换位 → 清理源备份」<span class="hint">完整保留空目录、文件时间与属性；同卷才用原子改名</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>旧路径留一个目录联结指向新路径<span class="hint">兼容那些把路径写死的组件，卸载时一起清掉</span></span></div>
+                <div id="mig-junction-option" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+                  <div style="min-width:0">
+                    <div style="font-size:12.5px;font-weight:600;color:var(--ink)">在旧路径保留目录联结</div>
+                    <div class="small muted" style="margin-top:3px">关闭（默认）：迁移后旧路径不再保留，结果更干净；开启：旧路径留下一个指向新位置的目录联结，兼容写死旧路径的组件。</div>
+                  </div>
+                  <button class="switch" id="mig-keep-junction" type="button" role="switch" aria-checked="false" aria-label="在旧路径保留目录联结"></button>
+                </div>
                 <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>迁移后核对文件树与引用完整</span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>用户数据目录原地保留并核对；文本配置里的旧路径引用带备份改写，失败自动恢复<span class="hint">不改写二进制数据库，旧路径由目录联结继续可用</span></span></div>
+                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>用户数据目录原地保留并核对；文本配置里的旧路径引用带备份改写，失败自动恢复<span class="hint">不改写二进制数据库；如开启旧路径目录联结，旧路径仍可继续使用</span></span></div>
                 <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>把这次迁移写进历史，可一键回滚</span></div>
               </div>
             </section>
