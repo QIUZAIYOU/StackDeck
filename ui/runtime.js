@@ -2416,6 +2416,31 @@
       $("#mig-progress-log", mask).textContent = logs.join("\n");
     };
     const closeProgress = () => { const m = $("#mig-progress-mask"); if (m) m.remove(); };
+    const copyTextToClipboard = async (text) => {
+      try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.left = "-9999px"; ta.style.top = "0"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.focus(); ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return ok;
+      } catch (_) { return false; }
+    };
+    const buildMigrationLog = (p, target, errText, pg, r) => {
+      const lines = [];
+      lines.push("StackDeck 无损迁移日志");
+      lines.push("程序：" + ((p && p.name) || ""));
+      lines.push("源目录：" + ((p && p.install_location) || ""));
+      lines.push("目标目录：" + (target || ""));
+      lines.push("时间：" + new Date().toLocaleString());
+      lines.push("错误：" + (errText || "无"));
+      if (pg) lines.push("进度：" + (pg.percent ?? 0) + "% · " + (pg.stage || "") + (pg.detail ? " · " + pg.detail : ""));
+      const logs = (pg && Array.isArray(pg.logs) && pg.logs.length) ? pg.logs : ((r && r.result && r.result.log) || []);
+      lines.push("--- 步骤日志 ---");
+      if (logs.length) lines.push(...logs); else lines.push("（无步骤日志）");
+      return lines.join("\n");
+    };
 
     const refLabel = { uninstall: "卸载登记", app_paths: "App Paths", service: "服务", run: "启动项", env: "PATH 环境变量", shortcut: "快捷方式" };
     const renderRight = () => {
@@ -2580,9 +2605,18 @@
         const errText = !ok ? ((r && (r.error || (r.result && r.result.error))) || "迁移失败") : "";
         paintProgress(pg || { percent: ok ? 100 : 0, stage: ok ? "完成" : "失败", detail: ok ? "" : errText, running: false, error: ok ? null : errText, logs: (r && r.result && r.result.log) || [] });
         const actions = $("#mig-progress-actions", mask);
-        if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">' + (ok ? "完成" : "关闭") + '</button>';
-        const btn = $("#mig-progress-ok", mask);
-        if (btn) btn.onclick = () => { if (ok) reloadFresh(); else { closeProgress(); renderRows(); renderRight(); } };
+        if (ok) {
+          if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">完成</button>';
+          const btn = $("#mig-progress-ok", mask);
+          if (btn) btn.onclick = () => reloadFresh();
+        } else {
+          const fullLog = buildMigrationLog(p, done.target, errText, pg, r);
+          if (actions) actions.innerHTML = '<button class="btn btn-sm" type="button" id="mig-copy-log">复制日志</button><button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">关闭</button>';
+          const copyBtn = $("#mig-copy-log", mask);
+          if (copyBtn) copyBtn.onclick = async () => { const doneCopy = await copyTextToClipboard(fullLog); toast(doneCopy ? "迁移日志已复制到剪贴板" : "复制失败，请展开步骤日志手动复制", !doneCopy); };
+          const btn = $("#mig-progress-ok", mask);
+          if (btn) btn.onclick = () => { closeProgress(); renderRows(); renderRight(); };
+        }
         if (out) out.textContent = ok ? "迁移完成" : ("迁移未完成：" + errText);
         toast(ok ? "迁移完成" : "迁移未完成", !ok);
       } catch (e) {
@@ -2590,7 +2624,10 @@
         const msg = String(e);
         paintProgress({ percent: 0, stage: "失败", title: "迁移未完成", detail: msg, running: false, error: msg, logs: [] });
         const actions = $("#mig-progress-actions", mask);
-        if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">关闭</button>';
+        const fullLog = buildMigrationLog(p, done.target, msg, null, null);
+        if (actions) actions.innerHTML = '<button class="btn btn-sm" type="button" id="mig-copy-log">复制日志</button><button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">关闭</button>';
+        const copyBtn = $("#mig-copy-log", mask);
+        if (copyBtn) copyBtn.onclick = async () => { const doneCopy = await copyTextToClipboard(fullLog); toast(doneCopy ? "迁移日志已复制到剪贴板" : "复制失败，请展开步骤日志手动复制", !doneCopy); };
         const btn = $("#mig-progress-ok", mask);
         if (btn) btn.onclick = () => { closeProgress(); renderRows(); renderRight(); };
         if (out) out.textContent = "迁移失败：" + msg;
