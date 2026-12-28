@@ -1731,6 +1731,12 @@ fn spawn_update_item_monitor(tid: String, i: usize, n: usize, item: Value, stop:
         let started = std::time::Instant::now();
         let mut install_started: Option<std::time::Instant> = None;
         while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            if tasks::is_cancelled(&tid) {
+                tasks::set_detail(&tid, &format!("第 {}/{} 个 · 正在停止，等待当前步骤完成…", i + 1, n));
+                tasks::step_detail(&tid, i, "正在停止，等待当前步骤完成…");
+                for _ in 0..3 { if stop.load(std::sync::atomic::Ordering::SeqCst) { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+                continue;
+            }
             let elapsed = started.elapsed().as_secs_f64();
             let (frac, stage) = if kind.is_empty() || kind == "web" {
                 let p = stackcore::features::download_progress(&id);
@@ -1797,6 +1803,7 @@ fn start_update_batch(items: Vec<Value>) -> Value {
         let mut ok_names: Vec<String> = Vec::new();
         let mut fail_names: Vec<String> = Vec::new();
         for (i, item) in items.iter().enumerate() {
+            if tasks::is_cancelled(&tid) { break; }
             let name = item.get("program").and_then(Value::as_str).unwrap_or("程序").to_string();
             tasks::step_start(&tid, i);
             let base = if n > 0 { (i as u32 * 100) / n as u32 } else { 0 };
@@ -1810,6 +1817,7 @@ fn start_update_batch(items: Vec<Value>) -> Value {
                 Ok(msg) => { tasks::step_done(&tid, i, true, &msg); stackcore::diagnostics::info("tasks", &format!("{} 更新完成：{}", name, msg)); ok_names.push(name); }
                 Err(e) => { tasks::step_done(&tid, i, false, &e); stackcore::diagnostics::warn("tasks", &format!("{} 更新失败：{}", name, e)); fail_names.push(name); }
             }
+            if tasks::is_cancelled(&tid) { break; }
         }
         inventory::invalidate_cache();
         tasks::finish(&tid);
@@ -1818,6 +1826,12 @@ fn start_update_batch(items: Vec<Value>) -> Value {
         if let Some(app) = notify::app() { let _ = notify::notify_update_result(app, &ok_names, &fail_names); }
     });
     json!({"ok": true, "task_id": task_id})
+}
+
+/// 停止后台批量更新：当前条目会先安全结束，剩余排队条目不再执行。
+#[tauri::command]
+fn cancel_update_batch(task_id: String) -> Value {
+    if tasks::cancel(&task_id) { json!({"ok": true}) } else { json!({"ok": false, "error": "没有找到正在进行的更新任务"}) }
 }
 
 #[tauri::command]
@@ -2158,7 +2172,7 @@ pub fn run() {
             list_winget_sources, add_winget_source, update_winget_source, remove_winget_source, check_winget_sources, upgrade_winget_source, winget_upgrade_plan, auto_bind_winget_sources,
             list_chocolatey_sources, add_chocolatey_source, update_chocolatey_source, remove_chocolatey_source, check_chocolatey_sources, upgrade_chocolatey_source, auto_bind_chocolatey_sources,
             list_scoop_sources, add_scoop_source, update_scoop_source, remove_scoop_source, check_scoop_sources, upgrade_scoop_source, auto_bind_scoop_sources, open_external_url,
-            start_update_batch, list_tasks, clear_finished_tasks
+            start_update_batch, cancel_update_batch, list_tasks, clear_finished_tasks
         ])
         .setup(|app| {
             use tauri::Manager;

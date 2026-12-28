@@ -193,7 +193,8 @@
     document.body.appendChild(pop);
     const listEl = $("[data-task-list]", pop), sumEl = $("[data-task-summary]", pop);
     let open = false, timer = null, running = 0, tasks = [];
-    const label = (st, progress) => st === "running" ? ("进行中 " + Number(progress || 0) + "%") : st === "done" ? "已完成" : st === "partial" ? "部分完成" : "失败";
+    const cancelling = new Set();
+    const label = (st, progress) => st === "running" ? ("进行中 " + Number(progress || 0) + "%") : st === "done" ? "已完成" : st === "partial" ? "部分完成" : st === "cancelled" ? "已停止" : "失败";
     const render = (out) => {
       const prevRunning = running;
       tasks = out.tasks || []; running = Number(out.running || 0);
@@ -204,15 +205,18 @@
       if (!open) return;
       sumEl.textContent = running + " 个进行中 · " + Math.max(0, tasks.length - running) + " 个已结束";
       const elapsedOf = (t) => { const from = Number(t.created_at || 0); if (!from) return ""; const end = t.status === "running" ? Date.now() : Number(t.finished_at || Date.now()); return durationText(Math.max(0, end - from)); };
+      for (const id of Array.from(cancelling)) { if (!tasks.some((t) => t.id === id && t.status === "running")) cancelling.delete(id); }
       listEl.innerHTML = tasks.length ? tasks.slice(0, 12).map((t) => {
         const run = t.status === "running";
         const elapsed = elapsedOf(t);
         const detail = (t.detail || "") + (elapsed ? ((run ? " · 已用时 " : " · 耗时 ") + elapsed) : "");
+        const stopping = cancelling.has(t.id) || /正在停止/.test(t.detail || "");
+        const stopBtn = run ? '<button class="btn btn-sm btn-danger task-stop-btn" type="button" data-task-cancel="' + esc(t.id) + '"' + (stopping ? " disabled" : "") + '>' + (stopping ? "正在停止…" : "停止更新") + '</button>' : "";
         const stepsHtml = Array.isArray(t.steps) && t.steps.length ? '<div class="task-steps">' + t.steps.map((st) => {
-          const stepText = st.detail || (st.status === "pending" ? "等待中" : st.status === "running" ? "进行中…" : "");
+          const stepText = st.detail || (st.status === "pending" ? "等待中" : st.status === "running" ? "进行中…" : st.status === "cancelled" ? "已停止，未执行" : "");
           return '<div class="task-step is-' + esc(st.status) + '"><span class="task-step-dot"></span><div class="task-step-main"><strong>' + esc(st.name || st.id) + '</strong>' + (stepText ? ' · ' + esc(stepText) : "") + '</div></div>';
         }).join("") + '</div>' : "";
-        return '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span></div><div class="task-item-detail">' + esc(detail) + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + stepsHtml + '</article>';
+        return '<article class="task-item is-' + esc(t.status) + '"><div class="task-item-top"><strong>' + esc(t.title) + '</strong><span class="task-item-right"><span class="task-status is-' + esc(t.status) + '">' + esc(label(t.status, t.progress)) + '</span>' + stopBtn + '</span></div><div class="task-item-detail">' + esc(detail) + '</div><div class="task-bar"><i style="width:' + Math.max(0, Math.min(100, Number(t.progress || 0))) + '%"></i></div>' + stepsHtml + '</article>';
       }).join("") : '<div class="task-empty">没有正在进行的任务。批量更新和单个更新会在后台运行，切换页面不会中断。</div>';
     };
     const poll = async () => {
@@ -221,7 +225,17 @@
     };
     const schedule = () => { clearTimeout(timer); timer = setTimeout(poll, open ? 700 : (running > 0 ? 900 : 2800)); };
     btn.onclick = (e) => { e.stopPropagation(); open = !open; pop.hidden = !open; btn.classList.toggle("is-open", open); if (open) poll(); else schedule(); };
-    pop.addEventListener("click", (e) => { if (e.target.closest("[data-task-clear]")) { invoke("clear_finished_tasks").then(poll).catch(() => {}); } });
+    pop.addEventListener("click", (e) => {
+      if (e.target.closest("[data-task-clear]")) { invoke("clear_finished_tasks").then(poll).catch(() => {}); return; }
+      const stopBtn = e.target.closest("[data-task-cancel]"); if (!stopBtn || stopBtn.disabled) return;
+      const id = stopBtn.dataset.taskCancel; if (!id || cancelling.has(id)) return;
+      cancelling.add(id); stopBtn.disabled = true; stopBtn.textContent = "正在停止…";
+      invoke("cancel_update_batch", { taskId: id }).then((out) => {
+        if (!out || !out.ok) { cancelling.delete(id); toast((out && out.error) || "停止失败", true); }
+        else toast("正在停止更新，等待当前步骤完成…");
+        poll();
+      }).catch((err) => { cancelling.delete(id); toast(String(err), true); });
+    });
     document.addEventListener("click", (e) => { if (open && !pop.contains(e.target) && !btn.contains(e.target)) { open = false; pop.hidden = true; btn.classList.remove("is-open"); schedule(); } });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) { open = false; pop.hidden = true; btn.classList.remove("is-open"); schedule(); } });
     window.__sdTaskCenter = { poll, open: () => { open = true; pop.hidden = false; btn.classList.add("is-open"); poll(); } };
@@ -1914,12 +1928,12 @@
     };
     const showResultDialog = (results, title) => {
       let mask = $("#up-result-mask"); if (mask) mask.remove();
-      const okCount = results.filter((x) => x.ok).length; const failCount = results.length - okCount;
+      const okCount = results.filter((x) => x.ok).length; const cancelCount = results.filter((x) => !x.ok && x.cancelled).length; const failCount = results.filter((x) => !x.ok && !x.cancelled).length;
       mask = document.createElement("div"); mask.id = "up-result-mask"; mask.className = "up-result-mask";
       mask.setAttribute("role", "dialog"); mask.setAttribute("aria-modal", "true"); mask.setAttribute("aria-label", title || "更新结果");
       mask.innerHTML = '<div class="up-result-card"><div class="up-result-head"><div><h3>' + esc(title || "更新结果") + '</h3><p class="small muted">' + esc(summary || "") + '</p></div><button class="icon-btn" type="button" data-up-result-close aria-label="关闭">✕</button></div>'
-        + '<div class="up-result-summary"><span class="tag tag-ok">成功 ' + okCount + '</span><span class="tag ' + (failCount ? "tag-warn" : "tag-ok") + '">失败 ' + failCount + '</span></div>'
-        + '<div class="up-result-list">' + results.map((x) => '<div class="up-result-item ' + (x.ok ? "is-ok" : "is-fail") + '"><span class="up-result-mark" aria-hidden="true">' + (x.ok ? "✓" : "!") + '</span><div class="up-result-main"><strong>' + esc(x.program) + '</strong><p>' + esc(x.message || (x.ok ? "升级完成" : "失败")) + '</p></div></div>').join("") + '</div>'
+        + '<div class="up-result-summary"><span class="tag tag-ok">成功 ' + okCount + '</span><span class="tag ' + (failCount ? "tag-warn" : "tag-ok") + '">失败 ' + failCount + '</span>' + (cancelCount ? '<span class="tag tag-muted">已停止 ' + cancelCount + '</span>' : "") + '</div>'
+        + '<div class="up-result-list">' + results.map((x) => '<div class="up-result-item ' + (x.ok ? "is-ok" : (x.cancelled ? "is-cancel" : "is-fail")) + '"><span class="up-result-mark" aria-hidden="true">' + (x.ok ? "✓" : (x.cancelled ? "–" : "!")) + '</span><div class="up-result-main"><strong>' + esc(x.program) + '</strong><p>' + esc(x.message || (x.ok ? "升级完成" : (x.cancelled ? "已停止，未执行" : "失败"))) + '</p></div></div>').join("") + '</div>'
         + '<div class="up-result-foot"><button class="btn btn-sm btn-signal" type="button" data-up-result-close>关闭</button></div></div>';
       document.body.appendChild(mask);
       const close = () => { mask.remove(); document.removeEventListener("keydown", onKey); };
@@ -1934,7 +1948,8 @@
       callout.style.display = "";
       if (activeTask && activeTask.status === "running") {
         const taskElapsed = activeTask.created_at ? durationText(Math.max(0, Date.now() - Number(activeTask.created_at))) : "";
-        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + (taskElapsed ? " · 已用时 " + taskElapsed : "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。</div>';
+        const stopping = /正在停止/.test(activeTask.detail || "");
+        callout.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><div><strong>后台更新中：' + esc(activeTask.title) + '（' + Number(activeTask.progress || 0) + '%）</strong> ' + esc(activeTask.detail || "") + (taskElapsed ? " · 已用时 " + taskElapsed : "") + ' · 切换到其他页面不会中断，可在标题栏任务图标查看进度。' + '<button class="btn btn-sm btn-danger" type="button" data-up-stop-task="' + esc(activeTask.id) + '"' + (stopping ? " disabled" : "") + ' style="margin-left:8px;flex:none">' + (stopping ? "正在停止…" : "停止更新") + '</button></div>';
         return;
       }
       if (summary) {
@@ -2106,7 +2121,8 @@
     // 委托事件：列表行、详情区、工具栏、复选框、排序
     root.addEventListener("click", async (e) => {
       if (e.target.closest("[data-up-chip]")) return;
-      const showRes = e.target.closest("[data-up-show-result]"); if (showRes) { showResultDialog(lastResults, "更新结果"); return; }
+      const showRes = e.target.closest("[data-up-show-result]"); if (showRes) { showResultDialog(lastResults, lastResults.some((x) => x.cancelled) ? "更新已停止" : "更新结果"); return; }
+      const stopTaskBtn = e.target.closest("[data-up-stop-task]"); if (stopTaskBtn) { if (stopTaskBtn.disabled) return; stopTaskBtn.disabled = true; stopTaskBtn.textContent = "正在停止…"; try { const out = await invoke("cancel_update_batch", { taskId: stopTaskBtn.dataset.upStopTask }); toast(out && out.ok ? "正在停止更新，等待当前步骤完成…" : ((out && out.error) || "停止失败"), !(out && out.ok)); } catch (err) { toast(String(err), true); } return; }
       const toggleOne = e.target.closest("[data-up-toggle-one]"); if (toggleOne) { if (busy) return; const id = toggleOne.dataset.upToggleOne; if (selected.has(id)) selected.delete(id); else selected.add(id); paint(); return; }
       const row = e.target.closest("[data-up-row]");
       if (row && !e.target.closest("button") && !e.target.closest("input")) { selectedDetail = row.dataset.upRow; paint(); return; }
@@ -2174,6 +2190,7 @@
           setState(st.id, base + (elapsed && task.status === "running" ? " · 已用时 " + elapsed : ""));
         }
         else if (st.status === "pending") setState(st.id, "排队等待更新…");
+        else if (st.status === "cancelled") setState(st.id, "已停止，未执行");
         else if (st.status === "ok") setState(st.id, "已更新：" + (st.detail || "升级完成"));
         else if (st.status === "error") setState(st.id, "失败：" + shortMsg(st.detail || "升级失败"));
       }
@@ -2190,17 +2207,20 @@
         if (task.status === "running") { busy = true; setTopMeta("后台更新中：" + String(task.progress || 0) + "% · 第 " + Math.min(task.current || 1, task.total || 1) + "/" + (task.total || 1) + " 个"); paint(); return; }
         finished = true; activeTaskId = null;
         busy = false; activeTask = null; stopTaskWatch();
-        const results = (task.steps || []).map((st) => { const it = readyItems.find((x) => x.id === st.id); return { program: (it && it.program) || st.name || st.id, ok: st.status === "ok", message: st.detail || "" }; });
+        const results = (task.steps || []).map((st) => { const it = readyItems.find((x) => x.id === st.id); return { program: (it && it.program) || st.name || st.id, ok: st.status === "ok", cancelled: st.status === "cancelled", message: st.detail || "" }; });
         for (const st of task.steps || []) { if (st.status === "ok") { const ix = readyItems.findIndex((x) => x.id === st.id); if (ix >= 0) { const rid = readyItems[ix].id; readyItems[ix].done = true; readyItems.splice(ix, 1); selected.delete(rid); if (selectedDetail === rid) selectedDetail = null; } } }
         setTopMeta(readyItems.length + " 个待升级");
-        const okCount = results.filter((x) => x.ok).length, failCount = results.length - okCount;
+        const okCount = results.filter((x) => x.ok).length, failCount = results.filter((x) => !x.ok && !x.cancelled).length, cancelCount = results.filter((x) => x.cancelled).length;
         const okNames = results.filter((x) => x.ok).map((x) => x.program).filter(Boolean);
-        summary = failCount
-          ? ("更新完成：成功 " + okCount + " 个，失败 " + failCount + " 个")
-          : (okCount === 1 && okNames[0] ? (okNames[0] + " 更新成功") : (okCount + " 个软件更新成功"));
+        const stopped = task.status === "cancelled" || cancelCount > 0;
+        summary = stopped
+          ? ("已停止更新：成功 " + okCount + " 个" + (failCount ? "，失败 " + failCount + " 个" : "") + "，未执行 " + cancelCount + " 个")
+          : (failCount
+            ? ("更新完成：成功 " + okCount + " 个，失败 " + failCount + " 个")
+            : (okCount === 1 && okNames[0] ? (okNames[0] + " 更新成功") : (okCount + " 个软件更新成功")));
         lastResults = results; paint();
         toast(failCount ? (summary + (okNames.length ? "：" + okNames.join("、") : "")) : summary, failCount > 0);
-        showResultDialog(results, "更新结果"); if (window.__sdTaskCenter && window.__sdTaskCenter.poll) window.__sdTaskCenter.poll();
+        showResultDialog(results, stopped ? "更新已停止" : "更新结果"); if (window.__sdTaskCenter && window.__sdTaskCenter.poll) window.__sdTaskCenter.poll();
       };
       tick(); taskTimer = setInterval(() => { if (!finished) tick(); }, 750);
     };

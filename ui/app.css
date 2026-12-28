@@ -119,6 +119,9 @@ html.is-admin .admin-chip { display: inline-flex; }
 .task-status.is-running { color: var(--signal-ink); }
 .task-status.is-done { color: var(--ink-2); }
 .task-status.is-error, .task-status.is-partial { color: var(--danger, #c0564a); }
+.task-status.is-cancelled { color: var(--amber, #b6791f); }
+.task-item-right { display: flex; align-items: center; gap: 6px; flex: none; }
+.task-stop-btn { min-height: 24px; padding: 0 8px; font-size: 11px; }
 .task-item-detail { margin-top: 3px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .task-bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; margin-top: 8px; }
 .task-bar > i { display: block; height: 100%; background: var(--signal); border-radius: 2px; transition: width .2s ease; }
@@ -128,6 +131,7 @@ html.is-admin .admin-chip { display: inline-flex; }
 .task-step.is-running .task-step-dot { background: var(--signal); }
 .task-step.is-ok .task-step-dot { background: var(--signal); }
 .task-step.is-error .task-step-dot { background: var(--danger, #c0564a); }
+.task-step.is-cancelled .task-step-dot { background: var(--muted); }
 .task-step-main { min-width: 0; overflow-wrap: anywhere; }
 .task-step-main strong { color: var(--ink-2); font-weight: 600; }
 
@@ -679,6 +683,7 @@ html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd
 .up-result-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
 .up-result-mark { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #fff; background: var(--ok, #188a62); }
 .up-result-item.is-fail .up-result-mark { background: var(--danger, #b33a2e); }
+.up-result-item.is-cancel .up-result-mark { background: var(--muted); }
 .up-result-main { min-width: 0; }
 .up-result-main strong { display: block; font-size: 13px; margin-bottom: 2px; }
 .up-result-main p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
