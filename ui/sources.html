@@ -76,6 +76,7 @@
             <p class="page-lede">用 GitHub、Winget、Chocolatey、Scoop 或网页五种更新源核对版本；同一软件多个来源都提示有更新时，只保留版本号最高的那个，并用更新日志里的稳定版约束 Winget、Chocolatey 与 Scoop 的灰度版本。</p>
           </div>
           <div class="heading-actions">
+            <button class="btn" type="button" id="batch-edit-sources"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-file"></use></svg><span>批量编辑</span></button>
             <button class="btn" type="button" id="guess-sources"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-link"></use></svg><span>猜仓库</span></button>
             <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>全部核对</span></button>
           </div>
@@ -88,6 +89,21 @@
           <button class="chip" type="button" role="tab" data-src-tab="scoop" aria-selected="false">Scoop<span class="count" data-src-count="scoop">2</span></button>
           <button class="chip" type="button" role="tab" data-src-tab="web" aria-selected="false">网页<span class="count" data-src-count="web">3</span></button>
         </div>
+
+          <div class="toolbar">
+            <div class="search">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+              <input type="search" placeholder="搜索全部更新源（GitHub / Winget / Chocolatey / Scoop / 网页）" aria-label="搜索更新源">
+              <kbd>Ctrl K</kbd>
+            </div>
+            <div class="chips">
+              <button class="chip is-on" type="button">全部<span class="count">11</span></button>
+              <button class="chip" type="button">稳定版<span class="count">9</span></button>
+              <button class="chip" type="button">预发布<span class="count">1</span></button>
+              <button class="chip" type="button">需处理<span class="count">1</span></button>
+              <button class="chip" type="button">已暂停<span class="count">0</span></button>
+            </div>
+          </div>
 
         <div id="design-github-view">
           <div class="stats">
@@ -113,21 +129,6 @@
             </div>
           </div>
 
-          <div class="toolbar">
-            <div class="search">
-              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
-              <input type="search" placeholder="搜索全部更新源（GitHub / Winget / Chocolatey / Scoop / 网页）" aria-label="搜索更新源">
-              <kbd>Ctrl K</kbd>
-            </div>
-            <div class="chips">
-              <button class="chip is-on" type="button">全部<span class="count">11</span></button>
-              <button class="chip" type="button">稳定版<span class="count">9</span></button>
-              <button class="chip" type="button">预发布<span class="count">1</span></button>
-              <button class="chip" type="button">需处理<span class="count">1</span></button>
-              <button class="chip" type="button">已暂停<span class="count">0</span></button>
-            </div>
-          </div>
-
           <div class="gh-grid">
             <article class="gh-card">
               <div class="gh-top">
@@ -140,7 +141,7 @@
               </div>
               <div class="gh-body">
                 <span class="mono">0.92.1 → 0.95.0</span>
-                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
               </div>
               <div class="small muted" style="overflow-wrap:anywhere">本地 0.92.1，源上 0.95.0</div>
             </article>
@@ -156,7 +157,7 @@
               </div>
               <div class="gh-body">
                 <span class="mono">0.8.1 → 0.8.1</span>
-                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
               </div>
               <div class="small muted" style="overflow-wrap:anywhere">已是最新：本地 0.8.1，源上 0.8.1</div>
             </article>
@@ -172,7 +173,7 @@
               </div>
               <div class="gh-body">
                 <span class="mono">本地 3.4.0</span>
-                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">改名</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
+                <span class="gh-flag">2026-12-25 19:58 <button class="btn btn-sm btn-quiet" type="button">编辑</button><button class="btn btn-sm btn-quiet" type="button">移除</button></span>
               </div>
               <div class="small muted" style="overflow-wrap:anywhere">仓库返回 404，可能已改名或转为私有</div>
             </article>
@@ -338,6 +339,8 @@
   var cgv = document.getElementById("design-chocolatey-view");
   var sgv = document.getElementById("design-scoop-view");
   var guessBtn = document.getElementById("guess-sources");
+  var batchBtn = document.getElementById("batch-edit-sources");
+  var ghChips = document.querySelector(".toolbar .chips");
   if (!tabs || !gh || !web) return;
   function setTab(mode) {
     Array.prototype.forEach.call(tabs.querySelectorAll("[data-src-tab]"), function (b) {
@@ -351,6 +354,8 @@
     if (cgv) cgv.style.display = mode === "chocolatey" ? "" : "none";
     if (sgv) sgv.style.display = mode === "scoop" ? "" : "none";
     if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
+    if (batchBtn) batchBtn.style.display = mode === "github" ? "" : "none";
+    if (ghChips) ghChips.style.display = mode === "github" ? "" : "none";
   }
   tabs.addEventListener("click", function (e) {
     var b = e.target.closest("[data-src-tab]");

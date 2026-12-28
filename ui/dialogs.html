@@ -58,7 +58,7 @@
   <div class="workspace">
     <header class="topbar" data-tone="normal">
   <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">对话框集</span></div>
-  <div class="topmeta">卸载、安装、迁移、回滚、更新里的 13 个关键弹层</div>
+  <div class="topmeta">卸载、安装、迁移、回滚、更新、更新源里的 14 个关键弹层</div>
   <div class="winctl">
     <button class="winbtn task-btn" type="button" data-task-toggle aria-label="当前任务" title="当前任务"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-loader"></use></svg><span class="task-dot" data-task-badge hidden></span></button>
     <button class="winbtn" type="button" data-win="minimize" aria-label="最小化" title="最小化"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-minimize"></use></svg></button>
@@ -406,6 +406,40 @@
               </div>
               <div class="dialog-foot">
                 <button class="btn btn-signal" type="button">关闭</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="board-item">
+            <div class="board-cap"><span class="idx">14</span>GitHub 源 · 批量编辑并统一核对</div>
+            <div class="dialog">
+              <div class="dialog-head">
+                <span class="dialog-glyph is-signal"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                <div>
+                  <h3>批量编辑 GitHub 更新源</h3>
+                  <p>共 3 个条目。修改仓库后点击「保存并核对」，会先保存全部改动，再统一核对 GitHub 更新源。</p>
+                </div>
+              </div>
+              <div class="dialog-body">
+                <div style="display:flex;flex-direction:column;gap:8px">
+                  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+                    <span style="min-width:0"><strong style="display:block;font-size:12.5px;overflow-wrap:anywhere">PowerToys</strong><span class="small muted">本地 0.92.1</span></span>
+                    <input class="input code-field" type="text" value="microsoft/PowerToys" aria-label="GitHub 仓库">
+                  </div>
+                  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+                    <span style="min-width:0"><strong style="display:block;font-size:12.5px;overflow-wrap:anywhere">Nomo</strong><span class="small muted">本地 0.8.1</span></span>
+                    <input class="input code-field" type="text" value="Nomo-MD/Nomo" aria-label="GitHub 仓库">
+                  </div>
+                  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)">
+                    <span style="min-width:0"><strong style="display:block;font-size:12.5px;overflow-wrap:anywhere">DeployTool</strong><span class="small muted">本地 3.4.0</span></span>
+                    <input class="input code-field" type="text" value="SomeCorp/DeployTool" aria-label="GitHub 仓库">
+                  </div>
+                </div>
+              </div>
+              <div class="dialog-foot">
+                <span class="small muted left">保存后统一核对，列表保留当前位置</span>
+                <button class="btn" type="button">取消</button>
+                <button class="btn btn-signal" type="button">保存并核对</button>
               </div>
             </div>
           </div>

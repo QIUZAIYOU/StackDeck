@@ -723,6 +723,7 @@
     let filter = "all";
     let query = "";
     let tokenSet = true;
+    sourceQuery = ""; // 与空搜索框保持一致，避免旧搜索词残留筛空其它来源
     const paint = () => {
       const visible = srcs.filter((s) => {
         const typeOk = filter === "all" || (filter === "attention" ? s.status !== "ok" : filter === "stable" ? (s.status === "ok" && !s.prerelease) : filter === "pre" ? (s.prerelease || s.status === "prerelease_only") : filter === "paused" ? s.status === "paused" : true);
@@ -743,24 +744,24 @@
             <div style="flex:1;min-width:0"><div class="gh-repo" title="${esc(s.repo)}">${esc(s.repo)}</div><div class="gh-sub">本地 ${esc(s.program)} ${esc(s.local_version || "")}</div></div>
             <span class="status-chip">${dot}${esc(info[0])}</span>
           </div>
-          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-rename-source="${esc(s.id)}" data-repo="${esc(s.repo)}" type="button">${window.__sdLang === "en-US" ? "Rename" : "改名"}</button><button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
+          <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-edit-source="${esc(s.id)}" data-repo="${esc(s.repo)}" type="button">${window.__sdLang === "en-US" ? "Edit" : "编辑"}</button><button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
           ${s.reason ? `<div class="small muted" title="${esc(s.reason)}" style="overflow-wrap:anywhere">${esc(s.reason)}</div>` : ""}
         </article>`;
       }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "点右上角「猜仓库」，从本机程序里找可能的 GitHub 仓库。"));
-      $$("[data-rename-source]", grid).forEach((b) => { b.onclick = async () => {
+      $$("[data-edit-source]", grid).forEach((b) => { b.onclick = async () => {
         const en = window.__sdLang === "en-US";
-        const input = await sdPrompt(en ? "GitHub repository (owner/repo) or repository URL:" : "填写正确的 GitHub 仓库（owner/repo）或仓库链接：", b.dataset.repo);
+        const input = await sdPrompt(en ? "GitHub repository (owner/repo) or repository URL:" : "填写正确的 GitHub 仓库（owner/repo）或仓库链接：", b.dataset.repo, { title: en ? "Edit GitHub update source" : "编辑 GitHub 更新源" });
         if (input == null) return;
         const repo = normalizeGithubRepo(input);
         if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return toast(en ? "Repository must be owner/repo" : "仓库名应为 owner/repo", true);
         b.disabled = true;
         try {
-          const out = await invoke("update_source_repo", { id: b.dataset.renameSource, repo });
-          if (!out || !out.ok) { toast((out && out.error) || (en ? "Could not update the repository" : "改名失败"), true); b.disabled = false; return; }
-          toast(en ? "Repository updated, checking…" : "仓库已更新，正在重新核对…");
+          const out = await invoke("update_source_repo", { id: b.dataset.editSource, repo });
+          if (!out || !out.ok) { toast((out && out.error) || (en ? "Could not update the repository" : "保存失败"), true); b.disabled = false; return; }
+          toast(en ? "Saved, checking…" : "已保存，正在重新核对…");
           const res = await invoke("check_sources", { token: null });
-          toast(res && res.ok ? (en ? "Repository updated and checked" : "仓库已更新并完成核对") : ((res && res.error) || (en ? "Updated, but check failed" : "已改名，但核对失败")), !(res && res.ok));
-          setTimeout(() => reloadFresh(), 300);
+          await refreshGithubData(true);
+          toast(res && res.ok ? (en ? "Saved and checked" : "已保存并完成核对") : ((res && res.error) || (en ? "Saved, but check failed" : "已保存，但核对失败")), !(res && res.ok));
         } catch (e) { toast(String(e), true); b.disabled = false; }
       }; });
       $$("[data-remove-source]", grid).forEach((b) => { b.onclick = async () => {
@@ -775,6 +776,74 @@
         } catch (e) { toast(String(e), true); b.disabled = false; }
       }; });
       const footNote = $(".toolbar .small, .page-heading .small"); if (footNote) footNote.textContent = "";
+    };
+    const refreshGithubData = async (preserveScroll) => {
+      const scroller = $(".page-inner");
+      const top = scroller ? scroller.scrollTop : 0;
+      let rr; try { rr = await invoke("list_github_sources"); } catch (_) { rr = null; }
+      if (rr && rr.ok) {
+        srcs = rr.items || [];
+        const n = srcs.length, newer = srcs.filter(hasNewer).length, attention = srcs.filter((s) => s.status !== "ok").length, latest = Math.max(0, ...srcs.map((s) => Number(s.checked_at) || 0));
+        sdGithubSourceCount = n; sdGithubUpdateCount = newer; syncSourceCounts(); syncUpdateCounts();
+        setTopMeta(n + " 个源 · " + (latest ? "上次核对 " + timeText(latest) : "尚未核对"));
+        const vals = $$(".stats .stat-value"); const foots = $$(".stats .stat-foot");
+        if (vals[0]) vals[0].textContent = n; if (foots[0]) foots[0].textContent = "全部来自本机保存的更新源";
+        if (vals[1]) vals[1].textContent = newer; if (foots[1]) foots[1].textContent = "只统计已核对且有更新版本的源";
+        if (vals[2]) vals[2].textContent = attention; if (foots[2]) foots[2].textContent = "核对失败、需要确认或已暂停";
+        if (vals[3]) vals[3].innerHTML = latest ? esc(timeText(latest)) : "尚未"; if (foots[3]) foots[3].textContent = latest ? "本机记录的最近核对时间" : "还没有完成过一次核对";
+        const chips = $(".chips");
+        if (chips) {
+          const defs = [["all", "全部", n], ["stable", "稳定版", srcs.filter((s) => s.status === "ok" && !s.prerelease).length], ["pre", "预发布", srcs.filter((s) => s.prerelease || s.status === "prerelease_only").length], ["attention", "需处理", attention], ["paused", "已暂停", srcs.filter((s) => s.status === "paused").length]];
+          chips.innerHTML = defs.map(([k, label, count]) => '<button class="chip' + (k === filter ? " is-on" : "") + '" data-source-filter="' + k + '" type="button">' + label + '<span class="count">' + count + '</span></button>').join("");
+        }
+        paint();
+      }
+      if (preserveScroll && scroller) { scroller.scrollTop = top; requestAnimationFrame(() => { scroller.scrollTop = top; }); }
+    };
+    const openBatchEditSources = () => {
+      if (!srcs.length) return toast("还没有可编辑的 GitHub 更新源", true);
+      const old = $("#source-batch-mask"); if (old) old.remove();
+      const mask = document.createElement("div"); mask.id = "source-batch-mask"; mask.className = "sd-dialog-mask";
+      mask.innerHTML = '<div class="sd-dialog-card" role="dialog" aria-modal="true" aria-label="批量编辑 GitHub 更新源" style="width:min(720px,100%);max-height:min(86vh,820px)">'        + '<div class="sd-dialog-head"><h3>批量编辑 GitHub 更新源</h3><p class="small muted" style="margin:4px 0 0">共 ' + srcs.length + ' 个条目。修改仓库后点击「保存并核对」，会先保存全部改动，再统一核对 GitHub 更新源。</p></div>'        + '<div class="sd-dialog-body" style="padding-top:8px"><div id="source-batch-list" style="display:flex;flex-direction:column;gap:8px"></div></div>'        + '<div class="sd-dialog-actions"><span id="source-batch-status" class="small muted" style="margin-right:auto"></span><button class="btn btn-sm" type="button" data-batch-cancel>取消</button><button class="btn btn-sm btn-signal" type="button" data-batch-save>保存并核对</button></div></div>';
+      document.body.appendChild(mask);
+      const list = $("#source-batch-list", mask);
+      list.innerHTML = srcs.map((s) => '<label class="source-batch-row" data-batch-row data-id="' + esc(s.id) + '" data-orig="' + esc(s.repo) + '" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)"><span style="min-width:0"><strong style="display:block;font-size:12.5px;overflow-wrap:anywhere">' + esc(s.program || s.repo) + '</strong><span class="small muted">本地 ' + esc(s.local_version || "未识别") + '</span></span><input class="input code-field" type="text" value="' + esc(s.repo) + '" aria-label="GitHub 仓库" spellcheck="false" autocomplete="off"></label>').join("");
+      const statusEl = $("#source-batch-status", mask), saveBtn = $("[data-batch-save]", mask), cancelBtn = $("[data-batch-cancel]", mask);
+      let busy = false;
+      const onKey = (e) => { if (e.key === "Escape" && !busy) close(); };
+      const close = () => { mask.remove(); document.removeEventListener("keydown", onKey); };
+      document.addEventListener("keydown", onKey);
+      mask.addEventListener("click", (e) => { if (e.target === mask && !busy) close(); });
+      cancelBtn.onclick = () => { if (!busy) close(); };
+      saveBtn.onclick = async () => {
+        if (busy) return;
+        const rows = $$("[data-batch-row]", mask);
+        const items = rows.map((row) => {
+          const inp = $("input", row);
+          const orig = row.dataset.orig || "";
+          const repo = normalizeGithubRepo((inp && inp.value || "").trim());
+          return { id: row.dataset.id, orig, repo, inp };
+        });
+        const invalid = items.find((x) => !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(x.repo));
+        if (invalid) { invalid.inp.focus(); return toast("仓库名应为 owner/repo：" + (invalid.inp.value || "（空）"), true); }
+        const changed = items.filter((x) => x.repo !== x.orig);
+        if (!changed.length) { close(); return toast("没有需要保存的修改"); }
+        busy = true; saveBtn.disabled = true; cancelBtn.disabled = true;
+        let saved = 0;
+        try {
+          for (const x of changed) {
+            statusEl.textContent = "正在保存 " + (saved + 1) + " / " + changed.length + "…";
+            const out = await invoke("update_source_repo", { id: x.id, repo: x.repo });
+            if (!out || !out.ok) { toast((out && out.error) || "保存失败", true); statusEl.textContent = "保存失败，请检查后重试"; x.inp.focus(); saveBtn.disabled = false; cancelBtn.disabled = false; busy = false; return; }
+            saved++;
+          }
+          statusEl.textContent = "已保存 " + saved + " 项，正在统一核对 GitHub 更新源…";
+          const res = await invoke("check_sources", { token: null });
+          await refreshGithubData(true);
+          close();
+          toast(res && res.ok ? ("已保存并核对 " + saved + " 个 GitHub 更新源") : ((res && res.error) || "已保存，但统一核对失败"), !(res && res.ok));
+        } catch (e) { toast(String(e), true); statusEl.textContent = "操作失败，请重试"; saveBtn.disabled = false; cancelBtn.disabled = false; busy = false; }
+      };
     };
     let r;
     try { r = await invoke("list_github_sources"); } catch (e) { r = { ok: false, error: String(e) }; }
@@ -826,6 +895,8 @@
         openGuessDialog(r.items || [], existing);
       } catch (e) { toast("猜仓库失败：" + String(e), true); } finally { guess.disabled = false; if (lbl) lbl.textContent = "猜仓库"; }
     };
+    const batchEditBtn = $("#batch-edit-sources");
+    if (batchEditBtn) batchEditBtn.onclick = openBatchEditSources;
     const check = $$(".heading-actions .btn").find((b) => /核对/.test(b.textContent));
     if (check) check.onclick = async () => {
       if (check.disabled) return;
@@ -1006,7 +1077,7 @@
     const chocoPanel = $("#chocolatey-sources-panel", root);
     const scoopPanel = $("#scoop-sources-panel", root);
     const ghRoot = $("#design-github-view", root);
-    const ghParts = ghRoot ? [ghRoot] : $$(".stats, .toolbar, .gh-grid, .callout", root);
+    const ghParts = ghRoot ? [ghRoot] : $(".stats, .gh-grid, .callout", root);
     const guessBtn = $("#guess-sources", root);
     const setTab = (mode) => {
       $$("[data-src-tab]", tabs).forEach((b) => { const on = b.dataset.srcTab === mode; b.classList.toggle("is-on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
@@ -1017,6 +1088,8 @@
       if (scoopPanel) scoopPanel.style.display = mode === "scoop" ? "" : "none";
       // 「猜仓库」与 GitHub 使用说明只属于 GitHub 标签，其他标签下不显示
       if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
+      const batchBtn = $("#batch-edit-sources", root); if (batchBtn) batchBtn.style.display = mode === "github" ? "" : "none";
+      const ghChips = $(".toolbar .chips", root); if (ghChips) ghChips.style.display = mode === "github" ? "" : "none";
       // 只渲染当前标签页内容：其它更新源面板在首次切换到对应标签时才请求列表并构建卡片，减少首屏 DOM 与 IPC。
       const targetPanel = mode === "web" ? webPanel : mode === "winget" ? wingetPanel : mode === "chocolatey" ? chocoPanel : mode === "scoop" ? scoopPanel : null;
       if (targetPanel && !targetPanel.__sdLoaded && typeof targetPanel.__sdPaint === "function") {
