@@ -1489,11 +1489,11 @@ where F: FnOnce() -> Result<Value, String> + Send + 'static {
     val
 }
 
-fn winget_installed_from_list(package_id: &str) -> Option<String> {
+fn winget_installed_from_list(package_id: &str) -> Option<(String, String)> {
     let rows = stackcore::winget::list_installed().ok()?;
     // 同一个包 ID 可能同时出现旧版和新版两行（例如 Python 3.13.12 的残留登记与 3.13.17），
     // 必须按版本号取最高的一行，不能依赖 winget 输出顺序。
-    stackcore::winget::best_row(&rows, package_id).map(|r| r.version).filter(|v| !v.trim().is_empty())
+    stackcore::winget::best_row(&rows, package_id).map(|r| (r.name, r.version)).filter(|(_, v)| !v.trim().is_empty())
 }
 
 /// winget list 按包 ID 汇总：同一 ID 多行取最高版本，避免旧版本残留登记盖过真实新版。
@@ -1577,23 +1577,41 @@ fn upgrade_winget_mode(id: &str, mode: &str) -> Value {
     let out = match out {
         Ok(o) => o,
         Err(e) => {
+            // winget 报“没有可用升级”时，可能同一包 ID 在本机残留了旧版本登记（如 Python 3.13.12 与 3.13.17 并存），
+            // winget 按最高版本判断已是最新。这里用 winget list 的最高版本复核，避免把已安装新版的条目误报为升级失败。
+            let l = e.to_lowercase();
+            let no_upgrade = l.contains("没有可用") || l.contains("找不到可用") || l.contains("no applicable update") || l.contains("找不到适用的更新");
+            let mut resolved: Option<String> = None;
+            if no_upgrade {
+                if let Some((name, ver)) = winget_installed_from_list(&src.package_id) {
+                    let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
+                    if !ver.trim().is_empty() && !latest.trim().is_empty() && updates::compare_version(&latest, &ver) != std::cmp::Ordering::Greater {
+                        stackcore::diagnostics::info("winget", &format!("{}（{}）：Winget 未执行升级，但本机最高版本 {} 已达到源上 {}，视为已是最新", src.program, src.package_id, ver, latest));
+                        resolved = Some(format!("已是最新：本机最高版本 {}（{}）已达到源上 {}，无需重复升级（同一包 ID 可能残留旧版本登记）", ver, name, latest));
+                    }
+                }
+            }
+            if let Some(msg) = resolved { msg } else {
             let msg = format!("升级失败：{}", short_error(&e));
             let mut db2 = store::load();
             if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) { slot.checked_at = util::now_unix(); slot.reason = msg.clone(); }
             let _ = store::save(&db2);
             stackcore::diagnostics::warn("winget", &format!("{}（{}）升级失败：{}", src.program, src.package_id, e));
             return json!({"ok": false, "error": e});
+            }
         }
     };
     inventory::invalidate_cache();
     let programs = inventory::list_programs().unwrap_or_default();
     // 升级后程序名可能带新版本号（如 DBeaver 26.1.0 → 26.3.1），按旧程序名匹配会失败；优先按包 ID 从 winget list 读取真实已安装版本。
-    let local = winget_installed_from_list(&src.package_id).or_else(|| winget_local_for(&src.program, &programs)).unwrap_or_else(|| src.local_version.clone());
+    let installed = winget_installed_from_list(&src.package_id);
+    let local = installed.as_ref().map(|(_, v)| v.clone()).or_else(|| winget_local_for(&src.program, &programs)).unwrap_or_else(|| src.local_version.clone());
     let latest = stackcore::winget::check_version(&src.package_id).unwrap_or_else(|_| src.latest_version.clone());
     let still_outdated = !local.trim().is_empty() && !latest.trim().is_empty() && updates::compare_version(&latest, &local) == std::cmp::Ordering::Greater;
     let mut db2 = store::load();
     let mut reason = String::new();
     if let Some(slot) = db2.winget_sources.iter_mut().find(|w| w.id == id) {
+        if let Some((name, _)) = &installed { if !name.trim().is_empty() { slot.program = name.trim().to_string(); } }
         if !local.trim().is_empty() { slot.local_version = local.clone(); }
         if !latest.trim().is_empty() { slot.latest_version = latest.clone(); }
         slot.status = "ok".into(); slot.checked_at = util::now_unix();

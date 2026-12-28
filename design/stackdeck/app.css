@@ -79,7 +79,8 @@ h1, h2, h3, h4, p { margin: 0; }
 .rail-pause:hover { background: rgba(255,255,255,.05); color: #F1FAF6; }
 .rail-pause:active { transform: scale(.985); }
 .rail-foot { display: flex; align-items: center; justify-content: space-between; padding: 0 6px; }
-.rail-link { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 4px; border-radius: 6px; color: var(--rail-muted); font-size: 12px; }
+.rail-link { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 4px; border-radius: 6px; color: var(--rail-muted); font-size: 12px; line-height: 1; }
+.rail-link span { display: inline-flex; align-items: center; line-height: 1; transform: translateY(-1px); }
 .rail-link:hover { color: #F1FAF6; }
 .rail-version { color: var(--rail-muted); font-size: 11px; font-family: var(--font-mono); }
 
@@ -678,6 +679,7 @@ html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd
 .up-result-mask { position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(5, 12, 10, .56); }
 .up-result-card { width: min(680px, 100%); max-height: min(78vh, 720px); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 22px 60px rgba(0, 0, 0, .3); overflow: hidden; }
 .up-result-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 18px 20px 10px; }
+.up-result-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 .up-result-head h3 { margin: 0 0 4px; font-size: 17px; }
 .up-result-head p { margin: 0; }
 .up-result-summary { display: flex; gap: 8px; padding: 0 20px 12px; }

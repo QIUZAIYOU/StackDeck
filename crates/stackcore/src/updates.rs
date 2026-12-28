@@ -319,6 +319,18 @@ pub fn download_asset(url: &str, dest_dir: &std::path::Path, file_name: &str, to
     download_asset_with_progress(url, dest_dir, file_name, token, |_, _| {})
 }
 
+/// 证书主机名不匹配时，按证书里声明的 www.<host> 主机重试（部分站点证书只签发了 www 前缀，但页面/清单里的下载链接是不带 www 的主机名，如 everauto.net）。
+fn www_host_fallback(url: &str, err: &str) -> Option<String> {
+    let l = err.to_lowercase();
+    if !(l.contains("certificate not valid for name") || l.contains("certificate is only valid for dnsname") || l.contains("not valid for name")) { return None; }
+    let rest = url.strip_prefix("https://")?;
+    let (host, tail) = match rest.find('/') { Some(i) => (&rest[..i], &rest[i..]), None => (rest, "") };
+    if host.is_empty() || host.to_lowercase().starts_with("www.") { return None; }
+    let www = format!("www.{}", host);
+    if !l.contains(&www.to_lowercase()) { return None; }
+    Some(format!("https://{}{}", www, tail))
+}
+
 /// 流式下载并回调进度：on_progress(已下载字节, 总字节[Content-Length 未知时为 None])。
 pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>, mut on_progress: F) -> std::result::Result<String, String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
@@ -330,7 +342,19 @@ pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_
     let final_url = if via_mirror { format!("{}/{}", mirror, url) } else { url.to_string() };
     let mut req = agent.get(&final_url).header("User-Agent", USER_AGENT);
     if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
-    let mut resp = req.call().map_err(|e| format!("下载失败: {}", e))?;
+    let mut resp = match req.call() {
+        Ok(r) => r,
+        Err(first) => {
+            let first_msg = first.to_string();
+            if let Some(alt) = www_host_fallback(&final_url, &first_msg) {
+                let mut retry = agent.get(&alt).header("User-Agent", USER_AGENT);
+                if let Some(t) = token.filter(|t| !t.is_empty()) { retry = retry.header("Authorization", &format!("Bearer {}", t)); }
+                retry.call().map_err(|e| format!("下载失败: {}", e))?
+            } else {
+                return Err(format!("下载失败: {}", first_msg));
+            }
+        }
+    };
     if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
     let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()).filter(|n| *n > 0);
     // 流式写盘，不受 ureq read_to_vec 默认 10MB 响应上限影响；限制总大小，失败时清理临时文件。
@@ -454,6 +478,14 @@ pub fn cards(db: &Db) -> Vec<SourceCard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn www_host_fallback_only_on_certificate_name_mismatch() {
+        let err = "io: invalid peer certificate: certificate not valid for name \"everauto.net\"; certificate is only valid for DnsName(\"www.everauto.net\")";
+        assert_eq!(www_host_fallback("https://everauto.net/down/zTasker_2.3.14_Setup.exe", err).as_deref(), Some("https://www.everauto.net/down/zTasker_2.3.14_Setup.exe"));
+        assert_eq!(www_host_fallback("https://www.everauto.net/down/zTasker_2.3.14_Setup.exe", err), None);
+        assert_eq!(www_host_fallback("https://other.net/x.exe", err), None);
+        assert_eq!(www_host_fallback("https://everauto.net/x.exe", "connection reset"), None);
+    }
     #[test]
     fn version_comparison_handles_prefixes_and_different_lengths() {
         assert!(is_newer("1.2.0", "1.3.0"));

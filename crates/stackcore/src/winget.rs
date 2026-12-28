@@ -79,7 +79,7 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
         Ok(text) => Ok(text),
         Err(e) => {
             let l = e.to_lowercase();
-            if l.contains("no applicable update found") || l.contains("找不到适用的更新") || l.contains("没有可用") {
+            if l.contains("no applicable update found") || l.contains("no applicable update") || l.contains("找不到适用的更新") || l.contains("找不到可用") || l.contains("没有可用") {
                 Err(format!("Winget 没有可用的升级：可能是已是最新、安装架构不匹配，或该包不支持自动升级。原始信息：{}", e.chars().take(320).collect::<String>()))
             } else if l.contains("no installed package found") || l.contains("找不到已安装") {
                 Err(format!("Winget 找不到对应的已安装包，可能安装来源与包 ID 不匹配。原始信息：{}", e.chars().take(320).collect::<String>()))
@@ -170,7 +170,9 @@ pub fn install(package_id: &str, interactive: bool) -> Result<String, String> {
 }
 
 /// 卸载已安装包（供“先卸载再安装”流程使用）。
-/// 少数登记（例如 EXE 安装的 PowerShell 与 MSIX 清单同名）用 --exact 找不到已安装包，逐级退回再试。
+/// 少数登记（例如 EXE 安装的 PowerShell 与 MSIX 清单同名）用 --exact 找不到已安装包，
+/// 此时按 winget list 识别到的安装登记名称再试一次（PowerShell 7.6 的登记名为 "PowerShell 7.6.11.0-x64"，
+/// 包 ID 的 --id/--query 匹配不到，但 --name 精确匹配可以）。
 pub fn uninstall(package_id: &str) -> Result<String, String> {
     let id = package_id.trim();
     if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
@@ -188,6 +190,25 @@ pub fn uninstall(package_id: &str) -> Result<String, String> {
                 let not_found = l.contains("找不到") || l.contains("no installed package") || l.contains("no applicable") || l.contains("未找到");
                 last = e;
                 if !not_found { break; }
+            }
+        }
+    }
+    let l = last.to_lowercase();
+    let not_found = l.contains("找不到") || l.contains("no installed package") || l.contains("no applicable") || l.contains("未找到");
+    if not_found {
+        if let Some(row) = list_installed().ok().and_then(|rows| best_row(&rows, id)) {
+            let name = row.name.trim().to_string();
+            if !name.is_empty() {
+                let by_name: [Vec<&str>; 2] = [
+                    vec!["uninstall", "--name", &name, "--exact", "--silent", "--accept-source-agreements", "--disable-interactivity"],
+                    vec!["uninstall", "--query", &name, "--silent", "--accept-source-agreements", "--disable-interactivity"],
+                ];
+                for args in by_name {
+                    match run_winget(&args, 300) {
+                        Ok(o) => return Ok(o),
+                        Err(e) => last = e,
+                    }
+                }
             }
         }
     }

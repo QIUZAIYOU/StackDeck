@@ -1931,7 +1931,7 @@
       const okCount = results.filter((x) => x.ok).length; const cancelCount = results.filter((x) => !x.ok && x.cancelled).length; const failCount = results.filter((x) => !x.ok && !x.cancelled).length;
       mask = document.createElement("div"); mask.id = "up-result-mask"; mask.className = "up-result-mask";
       mask.setAttribute("role", "dialog"); mask.setAttribute("aria-modal", "true"); mask.setAttribute("aria-label", title || "更新结果");
-      mask.innerHTML = '<div class="up-result-card"><div class="up-result-head"><div><h3>' + esc(title || "更新结果") + '</h3><p class="small muted">' + esc(summary || "") + '</p></div><button class="icon-btn" type="button" data-up-result-close aria-label="关闭">✕</button></div>'
+      mask.innerHTML = '<div class="up-result-card"><div class="up-result-head"><div><h3>' + esc(title || "更新结果") + '</h3><p class="small muted">' + esc(summary || "") + '</p></div><div class="up-result-head-actions"><button class="btn btn-sm" type="button" data-up-result-copy-log>复制日志</button><button class="icon-btn" type="button" data-up-result-close aria-label="关闭">✕</button></div></div>'
         + '<div class="up-result-summary"><span class="tag tag-ok">成功 ' + okCount + '</span><span class="tag ' + (failCount ? "tag-warn" : "tag-ok") + '">失败 ' + failCount + '</span>' + (cancelCount ? '<span class="tag tag-muted">已停止 ' + cancelCount + '</span>' : "") + '</div>'
         + '<div class="up-result-list">' + results.map((x) => '<div class="up-result-item ' + (x.ok ? "is-ok" : (x.cancelled ? "is-cancel" : "is-fail")) + '"><span class="up-result-mark" aria-hidden="true">' + (x.ok ? "✓" : (x.cancelled ? "–" : "!")) + '</span><div class="up-result-main"><strong>' + esc(x.program) + '</strong><p>' + esc(x.message || (x.ok ? "升级完成" : (x.cancelled ? "已停止，未执行" : "失败"))) + '</p></div></div>').join("") + '</div>'
         + '<div class="up-result-foot"><button class="btn btn-sm btn-signal" type="button" data-up-result-close>关闭</button></div></div>';
@@ -1939,6 +1939,37 @@
       const close = () => { mask.remove(); document.removeEventListener("keydown", onKey); };
       const onKey = (e) => { if (e.key === "Escape") close(); };
       $$("[data-up-result-close]", mask).forEach((b) => { b.onclick = close; });
+      const upLogText = () => {
+        const lines = [];
+        lines.push("StackDeck " + (title || "更新结果"));
+        lines.push("时间：" + new Date().toLocaleString());
+        if (summary) lines.push("摘要：" + summary);
+        lines.push("成功：" + okCount + "　失败：" + failCount + (cancelCount ? "　已停止：" + cancelCount : ""));
+        lines.push("--- 明细 ---");
+        if (!results.length) lines.push("（无明细）");
+        results.forEach((x, i) => {
+          const state = x.ok ? "成功" : (x.cancelled ? "已停止" : "失败");
+          lines.push((i + 1) + ". [" + state + "] " + (x.program || "未知程序"));
+          lines.push("   " + (x.message || (x.ok ? "升级完成" : (x.cancelled ? "已停止，未执行" : "失败"))));
+        });
+        return lines.join("\n");
+      };
+      const copyLogBtn = $("[data-up-result-copy-log]", mask);
+      if (copyLogBtn) copyLogBtn.onclick = async () => {
+        const text = upLogText();
+        let copied = false;
+        try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); copied = true; } } catch (_) {}
+        if (!copied) {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text; ta.style.position = "fixed"; ta.style.left = "-9999px"; ta.style.top = "0"; ta.style.opacity = "0";
+            document.body.appendChild(ta); ta.focus(); ta.select();
+            copied = document.execCommand("copy");
+            ta.remove();
+          } catch (_) { copied = false; }
+        }
+        toast(copied ? "日志已复制到剪贴板" : "复制失败，请手动选择内容复制", !copied);
+      };
       mask.addEventListener("click", (e) => { if (e.target === mask) close(); });
       document.addEventListener("keydown", onKey);
     };

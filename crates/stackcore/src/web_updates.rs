@@ -45,6 +45,18 @@ fn resolve(base: &str, link: &str) -> String {
     if dir.is_empty() { format!("{}/{}", origin, l.trim_start_matches('/')) } else { format!("{}{}", dir, l) }
 }
 
+/// 页面是 www.<host> 时，页面里解析出的同站下载链接若丢了 www 前缀（证书只覆盖 www），补回 www 主机，避免 TLS 主机名不匹配。
+fn prefer_www_host(page_url: &str, download_url: &str) -> String {
+    let host_of = |u: &str| u.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("").to_lowercase();
+    let ph = host_of(page_url); let dh = host_of(download_url);
+    if !ph.starts_with("www.") || dh.is_empty() || ph[4..] != dh { return download_url.to_string(); }
+    if let Some(pos) = download_url.find("://") {
+        let after = &download_url[pos + 3..];
+        if after.to_lowercase().starts_with(&dh) { return format!("{}://{}{}", &download_url[..pos], ph, &after[dh.len()..]); }
+    }
+    download_url.to_string()
+}
+
 fn base_program_name(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     let head = lower.split("版本").next().unwrap_or("").trim().to_string();
@@ -490,7 +502,7 @@ pub fn check_source(src: &WebSource) -> WebSource {
     let download = if !direct_download.is_empty() { direct_download } else if !s.download_regex.trim().is_empty() {
         match Regex::new(&s.download_regex) { Ok(re) => re.captures(&html).and_then(|c| c.get(1).or_else(|| c.get(0))).map(|m| resolve(&s.url, m.as_str())).unwrap_or_default(), Err(e) => { s.status = "error".into(); s.reason = format!("下载链接正则无效：{e}"); return s; } }
     } else if !probed_candidate_url.is_empty() { probed_candidate_url } else { auto_download(&html, &s.url) };
-    s.download_url = download;
+    s.download_url = prefer_www_host(&s.url, &download);
     if s.download_url.is_empty() { s.status = "error".into(); s.reason = "未解析到下载链接：可填写固定版本号 + 安装包直链，或下载链接正则".into(); return s; }
     s.status = "ok".into();
     s.reason = if s.local_version.trim().is_empty() { format!("源上 {} · 未匹配到本机已安装版本", s.latest_version) } else if crate::updates::compare_version(&s.latest_version, &s.local_version) == std::cmp::Ordering::Greater { format!("本地 {} ，源上 {}", s.local_version, s.latest_version) } else { format!("已是最新：本地 {} ，源上 {}", s.local_version, s.latest_version) };
@@ -602,6 +614,12 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prefer_www_host_fixes_missing_www_prefix() {
+        assert_eq!(prefer_www_host("https://www.everauto.net/", "https://everauto.net/down/zTasker_2.3.14_Setup.exe"), "https://www.everauto.net/down/zTasker_2.3.14_Setup.exe");
+        assert_eq!(prefer_www_host("https://www.example.com/", "https://cdn.example.com/app.exe"), "https://cdn.example.com/app.exe");
+        assert_eq!(prefer_www_host("https://example.com/", "https://example.com/app.exe"), "https://example.com/app.exe");
+    }
     #[test]
     fn parses_relative_links_and_versions() {
         assert_eq!(resolve("https://example.com/download/page.html", "/files/app.exe"), "https://example.com/files/app.exe");
