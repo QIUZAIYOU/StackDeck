@@ -2168,7 +2168,11 @@
       const wg = targets.filter((s) => s.__winget);
       const modes = {}; const need = [];
       if (!wg.length) return { modes, need };
-      const plans = await Promise.all(wg.map((s) => invoke("winget_upgrade_plan", { packageId: s.package_id }).catch(() => null)));
+      const plans = await Promise.all(wg.map((s) => {
+        const cached = String(s.upgrade_mode || "");
+        if (cached === "silent" || cached === "uninstall_first" || cached === "interactive") return Promise.resolve({ ok: true, mode: cached, reason: "" });
+        return invoke("winget_upgrade_plan", { packageId: s.package_id }).catch(() => null);
+      }));
       wg.forEach((s, i) => {
         const p = plans[i];
         if (p && p.ok && p.mode && p.mode !== "silent") {
@@ -2226,22 +2230,28 @@
     };
     const startBackendUpdate = async (targets, confirmText, confirmTitle, okText) => {
       if (busy) return;
+      // 先立即弹出确认框，不等待任何 Winget 清单查询。
+      const firstOk = await sdConfirm(confirmText, { title: confirmTitle, okText: okText });
+      if (!firstOk) return;
       busy = true; paint();
+      const hasWinget = targets.some((s) => s.__winget);
       let modes = {}, need = [];
-      try { const pl = await planWingetTargets(targets); modes = pl.modes; need = pl.need; } catch (_) { modes = {}; need = []; }
-      if (need.length) {
-        const extra = "\n\n下面 " + need.length + " 个 Winget 条目不能直接静默升级，确认后由程序接着完成：\n" + describeNeed(need);
-        const ok = await sdConfirm("继续前请确认这些升级方式" + extra, { title: confirmTitle || "更新确认", okText: okText || "开始更新" });
-        if (!ok) { busy = false; paint(); return; }
-      } else {
-        if (!(await sdConfirm(confirmText, { title: confirmTitle, okText: okText }))) { busy = false; paint(); return; }
+      if (hasWinget) {
+        setTopMeta("正在准备更新…");
+        toast("正在检查 Winget 升级方式…");
+        try { const pl = await planWingetTargets(targets); modes = pl.modes; need = pl.need; } catch (_) { modes = {}; need = []; }
+        if (need.length) {
+          const extra = "\n\n下面 " + need.length + " 个 Winget 条目不能直接静默升级，确认后由程序接着完成：\n" + describeNeed(need);
+          const ok = await sdConfirm("继续前请确认这些升级方式" + extra, { title: confirmTitle || "更新确认", okText: okText || "开始更新" });
+          if (!ok) { busy = false; setTopMeta(readyItems.length + " 个待升级"); paint(); return; }
+        }
       }
       summary = ""; lastResults = []; activeTask = null; paint();
       try {
         const out = await invoke("start_update_batch", { items: taskItemsFor(targets, modes) });
-        if (!out || !out.ok) { busy = false; toast((out && out.error) || "启动后台任务失败", true); paint(); return; }
+        if (!out || !out.ok) { busy = false; setTopMeta(readyItems.length + " 个待升级"); toast((out && out.error) || "启动后台任务失败", true); paint(); return; }
         toast("已转入后台任务，切换页面不会中断"); watchTask(out.task_id);
-      } catch (e) { busy = false; toast(String(e), true); paint(); }
+      } catch (e) { busy = false; setTopMeta(readyItems.length + " 个待升级"); toast(String(e), true); paint(); }
     };
     const runSelected = async () => {
       if (busy) return;
