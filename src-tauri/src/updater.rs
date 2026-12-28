@@ -92,7 +92,7 @@ async fn download_locked(app: &AppHandle, rt: &UpdateRuntime, update: &tauri_plu
     view.error = None;
     view.downloaded = 0;
     view.total = None;
-    view.progress = Some(0);
+    view.progress = None;
     rt.publish(app, view);
     let bytes = update.download(
         |chunk_length, total| {

@@ -1275,16 +1275,20 @@
     if (v.phase === "checking") { title = "正在检查更新"; sub = "正在向 GitHub Releases 查询最新版本…"; action = '<button class="btn btn-sm" type="button" disabled>检查中</button>'; }
     else if (v.phase === "upToDate") { title = `已是最新版本 · v${esc(info.version)}`; sub = `当前没有可用更新${checked ? " · 上次检查 " + timeText(Math.floor(checked / 1000)) : ""}。`; action = '<button class="btn btn-sm" data-update-action="check" type="button">重新检查</button>'; }
     else if (v.phase === "available") { title = `发现新版本 v${esc(v.version || "")}`; sub = `当前 v${esc(info.version)}，下载并安装后应用会重启。`; action = '<button class="btn btn-sm btn-signal" data-update-action="install" type="button">下载并安装</button>'; }
-    else if (v.phase === "downloading") { title = `正在下载 v${esc(v.version || "")}`; sub = v.total ? `${(v.downloaded / 1048576).toFixed(1)} / ${(v.total / 1048576).toFixed(1)} MB · ${v.progress ?? 0}%` : `已下载 ${(v.downloaded / 1048576).toFixed(1)} MB…`; action = ""; }
+    else if (v.phase === "downloading") { title = `正在下载 v${esc(v.version || "")}`; sub = v.total ? `${(v.downloaded / 1048576).toFixed(1)} / ${(v.total / 1048576).toFixed(1)} MB · ${v.progress ?? 0}%` : ((v.downloaded || 0) > 0 ? `已下载 ${(v.downloaded / 1048576).toFixed(1)} MB…` : '<i class="sd-spinner" style="display:inline-block;vertical-align:-2px;margin-right:6px" aria-hidden="true"></i>正在连接下载源…'); action = ""; }
     else if (v.phase === "downloaded") { title = `v${esc(v.version || "")} 已下载并通过签名校验`; sub = "点击立即安装，程序会自动重启。"; action = '<button class="btn btn-sm btn-signal" data-update-action="install" type="button">立即安装</button>'; }
     else if (v.phase === "installing") { title = "正在安装，应用会重新启动"; sub = "更新包已通过签名校验，请稍候。"; action = ""; }
     else if (v.phase === "error") { title = "更新没有完成"; sub = esc(v.error || "请稍后重试。"); action = v.version ? '<button class="btn btn-sm btn-signal" data-update-action="install" type="button">重试安装</button>' : '<button class="btn btn-sm" data-update-action="check" type="button">重试</button>'; }
-    if (v.phase === "downloading" || v.phase === "installing") {
-      const pct = v.phase === "installing" ? 100 : (v.progress ?? 0);
-      if (v.phase === "downloading" && !v.total) {
+    if (v.phase === "installing") {
+      bar = '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-label="正在安装更新" style="height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;border-radius:3px;background:var(--signal-deep);width:100%"></i></div>';
+    } else if (v.phase === "downloading") {
+      const dl = Number(v.downloaded || 0);
+      const pct = Math.max(0, Math.min(100, Number(v.progress ?? 0)));
+      if (v.total && (dl > 0 || pct > 0)) {
+        const barPct = Math.max(dl > 0 ? 1 : 0, pct);
+        bar = '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + barPct + '" aria-label="正在下载更新" style="height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;border-radius:3px;background:var(--signal-deep);width:' + barPct + '%"></i></div>';
+      } else if (dl > 0) {
         bar = '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-label="正在下载更新" style="height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;width:35%;border-radius:3px;background:var(--signal-deep);animation:up-indeterminate 1.1s ease-in-out infinite"></i></div>';
-      } else {
-        bar = '<div role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" style="height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;border-radius:3px;background:var(--signal-deep);width:' + pct + '%"></i></div>';
       }
     }
     const toggle = (on, key, label, note) => `<div class="setting-row"><div class="setting-txt"><div class="setting-name">${label}</div><div class="setting-desc">${note}</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" aria-checked="${on}" aria-label="${label}" data-update-pref="${key}"></button></div></div>`;
@@ -1485,7 +1489,7 @@
           paint(); scheduleUpdatePoll();
         } else {
           const cached = view && view.phase === "downloaded";
-          view = { ...(view || {}), phase: cached ? "installing" : "downloading", downloaded: 0, progress: cached ? 100 : 0 }; paint(); scheduleUpdatePoll();
+          view = { ...(view || {}), phase: cached ? "installing" : "downloading", downloaded: 0, total: null, progress: cached ? 100 : null }; paint(); scheduleUpdatePoll();
           try { view = await invoke("install_update"); }
           catch (e) { if (!view || view.phase !== "error") view = { ...(view || {}), phase: "error", error: String(e) }; toast(String(e), true); }
           paint(); scheduleUpdatePoll();
