@@ -377,7 +377,7 @@ async fn assess_migration(program: String, target: String) -> Value {
 #[tauri::command]
 async fn normalize_migration_target(program: String, target: String, use_original_name: Option<bool>) -> Value {
     match tokio::task::spawn_blocking(move || {
-        let folder = if use_original_name.unwrap_or(false) {
+        let folder = if use_original_name.unwrap_or(true) {
             let list = stackcore::inventory::list_programs().map_err(|e| format!("读取程序清单失败：{e}"))?;
             let p = list.iter().find(|x| x.name.eq_ignore_ascii_case(&program)).ok_or_else(|| format!("找不到程序：{program}"))?;
             let src = stackcore::util::norm_path(&p.install_location);

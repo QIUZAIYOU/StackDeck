@@ -2346,7 +2346,7 @@
     setStats(root, [String(progs.length), "—", "—", human(progs.reduce((a, p) => a + Number(p.size_kb || 0) * 1024, 0))], ["有安装目录可评估", "评估后显示高风险项", "MSI、商店应用等会标为不可迁移", "按已登记大小估算"]);
 
     let selectedId = null, results = new Map(), targets = new Map(), busy = false, progressTimer = null;
-    let useOriginalName = !!uiSessionGet("migrate.useOriginalName", false);
+    let useOriginalName = !!uiSessionGet("migrate.useOriginalName", true);
     let keepJunction = !!uiSessionGet("migrate.keepJunction", false);
     onPageLeave(() => { if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; } });
     let targetRoot = uiSessionGet("migrate.root", "");
@@ -2399,12 +2399,37 @@
       if (!mask) {
         mask = document.createElement("div");
         mask.id = "mig-progress-mask"; mask.className = "sd-dialog-mask";
-        mask.innerHTML = '<div class="sd-dialog-card" role="dialog" aria-modal="true" aria-label="迁移进度"><div class="sd-dialog-head"><h3 id="mig-progress-title">正在迁移</h3></div><div class="sd-dialog-body"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong id="mig-progress-stage" style="font-size:13px;color:var(--ink)"></strong><span id="mig-progress-percent" class="mono" style="font-size:13px"></span></div><div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i id="mig-progress-fill" style="display:block;height:100%;width:0%;border-radius:999px;background:var(--signal-deep,var(--signal));transition:width .18s ease"></i></div><p id="mig-progress-detail" class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere"></p><details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">查看步骤日志</summary><div id="mig-progress-log" class="small muted mono" style="margin-top:6px;max-height:150px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></div></details></div><div class="sd-dialog-actions" id="mig-progress-actions"></div></div>';
+        mask.innerHTML = '<div class="sd-dialog-card" role="dialog" aria-modal="true" aria-label="迁移进度"><div class="sd-dialog-head"><h3 id="mig-progress-title">正在迁移</h3></div><div class="sd-dialog-body"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px"><strong id="mig-progress-stage" style="font-size:13px;color:var(--ink)"></strong><span id="mig-progress-percent" class="mono" style="font-size:13px"></span></div><div style="margin-top:10px;height:8px;border-radius:999px;background:var(--surface-2);overflow:hidden"><i id="mig-progress-fill" style="display:block;height:100%;width:0%;border-radius:999px;background:var(--signal-deep,var(--signal));transition:width .18s ease"></i></div><p id="mig-progress-detail" class="small muted" style="margin-top:8px;min-height:18px;overflow-wrap:anywhere"></p><div id="mig-progress-summary" class="mig-summary" hidden></div><details id="mig-progress-details" style="margin-top:10px"><summary class="small muted" style="cursor:pointer">查看步骤日志</summary><div id="mig-progress-log" class="mig-log-list"></div></details></div><div class="sd-dialog-actions" id="mig-progress-actions"></div></div>';
         document.body.appendChild(mask);
       }
       return mask;
     };
-    const paintProgress = (p) => {
+    const renderMigrationLogList = (logs) => {
+      const arr = Array.isArray(logs) ? logs : [];
+      if (!arr.length) return '<div class="mig-log-empty">暂无步骤日志</div>';
+      return arr.map((line) => {
+        const t = String(line || "");
+        let tone = "ok", icon = "check";
+        if (/失败|未完成|错误|无法|回滚存在问题/.test(t)) { tone = "error"; icon = "x"; }
+        else if (/迁移完成|已完成|已恢复|已自动回滚/.test(t)) { tone = "done"; icon = "check"; }
+        else if (/警告|未能更新|不影响迁移/.test(t)) { tone = "warn"; icon = "alert"; }
+        else if (/未创建|跳过/.test(t)) { tone = "info"; icon = "info"; }
+        return '<div class="mig-log-item is-' + tone + '"><span class="mig-log-ico" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-' + icon + '"></use></svg></span><span class="mig-log-text">' + esc(t) + '</span></div>';
+      }).join("");
+    };
+    const renderMigrationSummary = (result, assessment) => {
+      const ud = (assessment && Array.isArray(assessment.user_data)) ? assessment.user_data : [];
+      const udFiles = ud.reduce((sum, u) => sum + Number(u.files || 0), 0);
+      const cards = [
+        ["搬移文件", (Number(result.moved_files) || 0) + " 个", "目录结构与文件内容已核对"],
+        ["改写引用", (Number(result.rewritten) || 0) + " 处", "注册表、快捷方式、环境变量等"],
+        ["用户数据", ud.length ? (ud.length + " 个目录") : "未发现独立目录", ud.length ? (udFiles + " 个文件原地保留") : "随安装目录一起迁移"],
+        ["旧路径目录联结", result.junction_created ? "已保留" : "不保留", result.junction_created ? "旧路径继续指向新位置" : "迁移后旧路径不再保留"]
+      ];
+      if (Array.isArray(result.warnings) && result.warnings.length) cards.push(["警告", result.warnings.length + " 项", "详见下方步骤日志"]);
+      return cards.map(([label, value, note]) => '<div class="mig-summary-card"><span class="mig-summary-label">' + esc(label) + '</span><strong class="mig-summary-value">' + esc(value) + '</strong><span class="mig-summary-note">' + esc(note) + '</span></div>').join("");
+    };
+    const paintProgress = (p, result, assessment) => {
       const mask = ensureProgressUi();
       const pct = Math.max(0, Math.min(100, Number(p && p.percent) || 0));
       $("#mig-progress-title", mask).textContent = p && p.running ? "正在迁移" : (p && p.error ? "迁移未完成" : "迁移完成");
@@ -2413,7 +2438,15 @@
       $("#mig-progress-fill", mask).style.width = pct + "%";
       $("#mig-progress-detail", mask).textContent = (p && p.detail) || "";
       const logs = p && Array.isArray(p.logs) ? p.logs : [];
-      $("#mig-progress-log", mask).textContent = logs.join("\n");
+      const logEl = $("#mig-progress-log", mask);
+      if (logEl) logEl.innerHTML = renderMigrationLogList(logs);
+      const details = $("#mig-progress-details", mask);
+      if (details && p && !p.running) details.open = true;
+      const summaryEl = $("#mig-progress-summary", mask);
+      if (summaryEl) {
+        if (result && result.ok) { summaryEl.hidden = false; summaryEl.innerHTML = renderMigrationSummary(result, assessment); }
+        else { summaryEl.hidden = true; summaryEl.innerHTML = ""; }
+      }
     };
     const closeProgress = () => { const m = $("#mig-progress-mask"); if (m) m.remove(); };
     const copyTextToClipboard = async (text) => {
@@ -2603,7 +2636,7 @@
         let pg = null; try { pg = await invoke("migration_progress"); } catch (_) {}
         const ok = !!(r && r.ok);
         const errText = !ok ? ((r && (r.error || (r.result && r.result.error))) || "迁移失败") : "";
-        paintProgress(pg || { percent: ok ? 100 : 0, stage: ok ? "完成" : "失败", detail: ok ? "" : errText, running: false, error: ok ? null : errText, logs: (r && r.result && r.result.log) || [] });
+        paintProgress(pg || { percent: ok ? 100 : 0, stage: ok ? "完成" : "失败", detail: ok ? "" : errText, running: false, error: ok ? null : errText, logs: (r && r.result && r.result.log) || [] }, (r && r.result) ? r.result : null, done.assessment);
         const actions = $("#mig-progress-actions", mask);
         if (ok) {
           if (actions) actions.innerHTML = '<button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">完成</button>';
@@ -2622,7 +2655,7 @@
       } catch (e) {
         busy = false; if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
         const msg = String(e);
-        paintProgress({ percent: 0, stage: "失败", title: "迁移未完成", detail: msg, running: false, error: msg, logs: [] });
+        paintProgress({ percent: 0, stage: "失败", title: "迁移未完成", detail: msg, running: false, error: msg, logs: [] }, null, done.assessment);
         const actions = $("#mig-progress-actions", mask);
         const fullLog = buildMigrationLog(p, done.target, msg, null, null);
         if (actions) actions.innerHTML = '<button class="btn btn-sm" type="button" id="mig-copy-log">复制日志</button><button class="btn btn-sm btn-signal" type="button" id="mig-progress-ok">关闭</button>';

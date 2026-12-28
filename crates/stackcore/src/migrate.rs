@@ -453,6 +453,18 @@ fn restore_original_file(path: &Path, bytes: &[u8]) -> std::result::Result<(), S
     std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
+fn reference_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "uninstall" => "卸载登记",
+        "app_paths" => "App Paths 路径",
+        "service" => "系统服务",
+        "run" => "开机启动项",
+        "env" => "PATH 环境变量",
+        "shortcut" => "快捷方式",
+        _ => "路径引用",
+    }
+}
+
 fn reg_ref(kind: &str, root: &str, path: &str, name: &str, value: &str) -> Reference {
     Reference {
         kind: kind.into(),
@@ -1376,7 +1388,15 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
             continue;
         };
         let step_pct = 74 + (((idx + 1) as u32 * 11) / total_refs as u32).min(85);
-        let step_detail = format!("{}/{} · {}", idx + 1, a.references.len(), r.kind);
+        let label = reference_kind_label(&r.kind);
+        let detail_hint = if r.kind == "shortcut" {
+            Path::new(&r.location).file_name().and_then(|s| s.to_str()).unwrap_or("").to_string()
+        } else if !r.name.is_empty() {
+            r.name.clone()
+        } else {
+            r.path.rsplit('\\').next().unwrap_or("").to_string()
+        };
+        let step_detail = if detail_hint.is_empty() { format!("{}/{} · 更新{}", idx + 1, a.references.len(), label) } else { format!("{}/{} · 更新{}（{}）", idx + 1, a.references.len(), label, detail_hint) };
         match r.kind.as_str() {
             "uninstall" | "app_paths" | "service" | "run" | "env" => {
                 if r.root.is_empty() || r.path.is_empty() {
@@ -1903,6 +1923,17 @@ mod tests {
         assert_eq!(folder2, "WinShun");
         assert_eq!(t2, util::norm_path(&parent.join("WinShun").to_string_lossy()), "duplicate original folder name must collapse");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn reference_kind_labels_are_localized() {
+        assert_eq!(reference_kind_label("uninstall"), "卸载登记");
+        assert_eq!(reference_kind_label("app_paths"), "App Paths 路径");
+        assert_eq!(reference_kind_label("service"), "系统服务");
+        assert_eq!(reference_kind_label("run"), "开机启动项");
+        assert_eq!(reference_kind_label("env"), "PATH 环境变量");
+        assert_eq!(reference_kind_label("shortcut"), "快捷方式");
+        assert_eq!(reference_kind_label("something_else"), "路径引用");
     }
 
 }

@@ -693,6 +693,27 @@ html.sd-resizing .panel, html.sd-resizing .card, html.sd-resizing .stat, html.sd
 .sd-dialog-input { margin: 0 20px 14px; width: calc(100% - 40px); }
 .sd-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line); }
 
+/* 迁移结果摘要与步骤时间线 */
+.mig-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.mig-summary[hidden] { display: none; }
+.mig-summary-card { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); min-width: 0; }
+.mig-summary-label { font-size: 11px; color: var(--muted); }
+.mig-summary-value { font-family: var(--font-display); font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.mig-summary-note { font-size: 11px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.mig-log-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; max-height: 220px; overflow: auto; }
+.mig-log-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); line-height: 1.5; }
+.mig-log-ico { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px; background: var(--signal-soft, var(--surface-3)); color: var(--signal-ink, var(--signal-deep)); }
+.mig-log-ico .icon { width: 11px; height: 11px; }
+.mig-log-item.is-info .mig-log-ico { background: var(--surface-3); color: var(--muted); }
+.mig-log-item.is-warn { border-color: var(--amber-border, var(--line)); background: var(--amber-soft, var(--surface-2)); }
+.mig-log-item.is-warn .mig-log-ico { background: var(--amber, #d69b2d); color: #fff; }
+.mig-log-item.is-error { border-color: var(--danger, #b33a2e); background: var(--surface-2); }
+.mig-log-item.is-error .mig-log-ico { background: var(--danger, #b33a2e); color: #fff; }
+.mig-log-item.is-done { border-color: var(--signal-border, var(--line)); background: var(--signal-wash, var(--surface-2)); }
+.mig-log-text { min-width: 0; overflow-wrap: anywhere; color: var(--ink-2); font-size: 12px; }
+.mig-log-empty { color: var(--muted); font-size: 12px; padding: 4px 0; }
+@media (max-width: 520px) { .mig-summary { grid-template-columns: minmax(0, 1fr); } }
+
 
 
 /* rail 变高后的节奏收紧，保证 1280×800 一屏放得下 */
