@@ -2215,6 +2215,11 @@ pub fn run() {
         previous_hook(info);
     }));
     tauri::Builder::default()
+        // 同一时间只允许一个实例；再次启动时把已有主窗口叫到前台（登录自启的 --tray 副本静默退出）
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == "--tray") { return; }
+            tray::show_main(app);
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
