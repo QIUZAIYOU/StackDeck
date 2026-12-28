@@ -1795,30 +1795,99 @@ fn app_info() -> Value {
 }
 
 const STARTUP_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_TASK: &str = "StackDeck";
+
+fn startup_task_exists() -> bool {
+    util::quiet_command("schtasks")
+        .args(["/Query", "/TN", STARTUP_TASK])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn create_startup_task(exe: &str) -> Result<(), String> {
+    let tr = format!("\"{}\" --tray", exe);
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    if user.trim().is_empty() { return Err("找不到当前用户名".into()); }
+    let out = util::quiet_command("schtasks")
+        .args(["/Create", "/TN", STARTUP_TASK, "/TR", &tr, "/SC", "ONLOGON", "/RL", "HIGHEST", "/RU", &user, "/F"])
+        .output()
+        .map_err(|e| format!("无法创建登录启动任务：{e}"))?;
+    if out.status.success() && startup_task_exists() { return Ok(()); }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    Err(if !err.is_empty() { err } else if !msg.is_empty() { msg } else { "创建登录启动任务失败".into() })
+}
+
+fn delete_startup_task() -> Result<(), String> {
+    if !startup_task_exists() { return Ok(()); }
+    let out = util::quiet_command("schtasks")
+        .args(["/Delete", "/TN", STARTUP_TASK, "/F"])
+        .output()
+        .map_err(|e| format!("无法删除登录启动任务：{e}"))?;
+    if out.status.success() { return Ok(()); }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+}
+
+fn legacy_run_value_matches(exe: &str) -> bool {
+    stackcore::registry::get_str("HKCU", STARTUP_KEY, "StackDeck")
+        .map(|v| v.to_lowercase().contains(&exe.to_lowercase()))
+        .unwrap_or(false)
+}
+
+/// 旧版本只写 HKCU Run（登录后还要再请求一次 UAC）；升级后打开程序时自动迁移到最高权限登录计划任务。
+fn migrate_legacy_startup_if_needed() {
+    if !store::load().settings.start_with_windows || startup_task_exists() { return; }
+    if let Ok(exe) = std::env::current_exe() {
+        let exe = exe.to_string_lossy().to_string();
+        if legacy_run_value_matches(&exe) && create_startup_task(&exe).is_ok() {
+            let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
+            stackcore::diagnostics::info("startup", "已将旧的登录启动项迁移为最高权限登录计划任务");
+        }
+    }
+}
 
 #[tauri::command]
 fn startup_enabled() -> Value {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    let value = stackcore::registry::get_str("HKCU", STARTUP_KEY, "StackDeck");
-    let enabled = value.as_deref().map(|v| v.to_lowercase().contains(&exe.to_lowercase())).unwrap_or(false);
-    json!({"ok": true, "enabled": enabled, "value": value.unwrap_or_default()})
+    let value = stackcore::registry::get_str("HKCU", STARTUP_KEY, "StackDeck").unwrap_or_default();
+    let task = startup_task_exists();
+    let run_ok = legacy_run_value_matches(&exe);
+    let enabled = task || run_ok;
+    let mode = if task { "task" } else if run_ok { "run" } else { "none" };
+    let display = if task { format!("\"{}\" --tray（登录计划任务，最高权限）", exe) } else { value };
+    json!({"ok": true, "enabled": enabled, "mode": mode, "value": display})
 }
 
 #[tauri::command]
 fn set_startup_enabled(enabled: bool) -> Value {
-    let result = if enabled {
+    let mut mode = "none".to_string();
+    if enabled {
         let exe = match std::env::current_exe() { Ok(p) => p, Err(e) => return json!({"ok": false, "error": format!("找不到程序路径：{e}")}) };
-        stackcore::registry::set_str("HKCU", STARTUP_KEY, "StackDeck", &format!("\"{}\" --tray", exe.to_string_lossy()))
-    } else {
-        match stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck") {
-            Ok(()) => Ok(()),
-            Err(e) if e.to_lowercase().contains("not") || e.to_lowercase().contains("找不到") => Ok(()),
-            Err(e) => Err(e),
+        let exe = exe.to_string_lossy().to_string();
+        if let Err(task_err) = create_startup_task(&exe) {
+            if let Err(e) = stackcore::registry::set_str("HKCU", STARTUP_KEY, "StackDeck", &format!("\"{}\" --tray", exe)) {
+                return json!({"ok": false, "error": format!("创建登录启动任务失败：{task_err}；写入登录启动项也失败：{e}")});
+            }
+            mode = "run".into();
+            stackcore::diagnostics::warn("startup", &format!("登录计划任务创建失败，已回退到 HKCU Run：{task_err}"));
+        } else {
+            let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
+            mode = "task".into();
         }
-    };
-    if let Err(e) = result { return json!({"ok": false, "error": e}); }
+    } else {
+        if let Err(e) = delete_startup_task() { return json!({"ok": false, "error": e}); }
+        if let Err(e) = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck") {
+            if !(e.to_lowercase().contains("not") || e.to_lowercase().contains("找不到")) { return json!({"ok": false, "error": e}); }
+        }
+    }
     let mut db = store::load(); db.settings.start_with_windows = enabled;
-    match store::save(&db) { Ok(()) => json!({"ok": true, "enabled": enabled, "message": if enabled { "已加入当前用户的登录启动项，启动后驻留托盘" } else { "已移除登录启动项" }}), Err(e) => json!({"ok": false, "error": e}) }
+    let message = if enabled {
+        if mode == "task" { "已登记登录计划任务：登录后以最高权限自动启动并驻留托盘" } else { "已加入当前用户的登录启动项（计划任务不可用，已回退），启动后驻留托盘" }
+    } else { "已移除登录启动项" };
+    match store::save(&db) { Ok(()) => json!({"ok": true, "enabled": enabled, "mode": mode, "message": message}), Err(e) => json!({"ok": false, "error": e}) }
 }
 
 /// 关于页只允许打开项目自己的公开页面，不接受任意 URL。
@@ -2050,7 +2119,9 @@ pub fn run() {
                     }
                 }
             });
-            stackcore::diagnostics::info("app", &format!("StackDeck {} 启动 · 日志目录 {}", app.package_info().version, stackcore::diagnostics::log_dir().to_string_lossy()));
+            let start_hidden = std::env::args().any(|a| a == "--tray");
+            migrate_legacy_startup_if_needed();
+            stackcore::diagnostics::info("app", &format!("StackDeck {} 启动{} · 日志目录 {}", app.package_info().version, if start_hidden { "（登录自启，驻留托盘）" } else { "" }, stackcore::diagnostics::log_dir().to_string_lossy()));
             let resume_handle = app.handle().clone();
             std::thread::spawn(move || {
                 let days = store::load().settings.quarantine_days; let _ = stackcore::features::purge_expired_quarantine(days);
@@ -2076,7 +2147,6 @@ pub fn run() {
                 eprintln!("tray build failed: {e}");
             }
             // 窗口建好时先不显示，等页面首帧出来再亮，避免白屏闪一下
-            let start_hidden = std::env::args().any(|a| a == "--tray");
             if let Some(w) = app.get_webview_window("main") {
                 if !start_hidden { let _ = w.show(); let _ = w.set_focus(); }
             }

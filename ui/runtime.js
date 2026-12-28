@@ -1310,6 +1310,35 @@
     const nav = $(".side-nav");
     if (nav && !$("#update")) nav.insertAdjacentHTML("beforeend", '<a class="side-link" href="#update"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>更新</span></a><a class="side-link" href="#about"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg><span>关于</span></a>');
     const col = $(".settings-col");
+    let settingsQuery = "";
+    function applySettingsSearch() {
+      const q = settingsQuery.trim().toLowerCase();
+      const colEl = $(".settings-col");
+      if (!colEl) return;
+      let shown = 0, total = 0;
+      $$(".settings-card", colEl).forEach((card) => {
+        const title = ((card.querySelector("h3") || {}).textContent || "").toLowerCase();
+        const rows = $$(".setting-row", card);
+        if (!rows.length) { card.style.display = q ? "none" : ""; return; }
+        total += rows.length;
+        const titleMatch = !!q && title.includes(q);
+        let cardShown = 0;
+        rows.forEach((row) => {
+          const on = !q || titleMatch || (row.textContent || "").toLowerCase().includes(q);
+          row.style.display = on ? "" : "none";
+          if (on) cardShown++;
+        });
+        card.style.display = (q && !cardShown) ? "none" : "";
+        shown += cardShown;
+      });
+      const count = $("#settings-search-count");
+      if (count) count.textContent = q ? ("显示 " + shown + " / " + total + " 项") : "";
+      const empty = $("#settings-empty");
+      if (empty) {
+        if (q && shown === 0) { empty.hidden = false; empty.innerHTML = emptyHtml("没有匹配的设置项", "换个关键词，或清空搜索。"); }
+        else { empty.hidden = true; empty.innerHTML = ""; }
+      }
+    }
     const generalHtml = '<section class="settings-card" id="runtime-general"><h3>系统与更新源</h3>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载后自动扫描残留</div><div class="setting-desc">关闭后，卸载结束只记录结果，不自动展开残留清单；仍可稍后手动扫描。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="scan_residual_after_uninstall" aria-label="卸载后自动扫描残留"></button></div></div>' +
       '<div class="setting-row"><div class="setting-txt"><div class="setting-name">卸载前创建系统还原点</div><div class="setting-desc">官方卸载程序会改注册表；开启时先调用 Windows 还原点，失败原因会写入历史。</div></div><div class="setting-ctl"><button class="switch" type="button" role="switch" data-gen-bool="restore_point_before_reg" aria-label="卸载前创建系统还原点"></button></div></div>' +
@@ -1410,7 +1439,7 @@
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">项目仓库</div><div class="setting-desc">QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="repo">打开仓库</button><button class="btn btn-sm btn-quiet" type="button" data-project-link="issues">问题反馈</button></div></div>
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">发布说明</div><div class="setting-desc">Windows x64 · 正式版 · 每次发布都附带可校验的更新包。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="releases">查看发布记录</button></div></div>
       </section>`);
-    if (col && !$("#startup")) col.insertAdjacentHTML("beforeend", '<section class="settings-card" id="startup"><h3>启动与托盘</h3><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录 Windows 后自动启动 StackDeck</div><div class="setting-desc">写入当前用户的登录启动项，带 --tray 参数启动并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div></div><div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录启动项状态</div><div class="setting-desc" id="startup-copy">正在读取当前用户的启动项…</div></div></div></section>');
+    if (col && !$("#startup")) col.insertAdjacentHTML("beforeend", '<section class="settings-card" id="startup"><h3>启动与托盘</h3><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录 Windows 后自动启动 StackDeck</div><div class="setting-desc">登记当前用户的登录计划任务，登录后以最高权限自动启动（带 --tray 参数）并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div></div><div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录启动项状态</div><div class="setting-desc" id="startup-copy">正在读取当前用户的启动项…</div></div></div></section>');
     try { const st = await invoke("startup_enabled"); const sw = $("#startup-switch"); if (sw && st && st.ok) { sw.setAttribute("aria-checked", String(st.enabled)); $("#startup-copy").textContent = st.enabled ? ("已登记：" + st.value) : "当前用户没有 StackDeck 登录启动项。"; sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_startup_enabled", { enabled: next }); if (out.ok) { sw.setAttribute("aria-checked", String(out.enabled)); $("#startup-copy").textContent = out.message || (out.enabled ? "已登记登录启动项" : "已移除登录启动项"); toast(out.message || (out.enabled ? "已开启登录启动" : "已关闭登录启动")); } else toast(out.error || "启动项更新失败", true); } finally { sw.disabled = false; } }; } } catch (e) { const c = $("#startup-copy"); if (c) c.textContent = String(e); }
     $$("[data-project-link]").forEach((b) => { b.onclick = async () => { const res = await invoke("open_project_link", { kind: b.dataset.projectLink }); if (!res || !res.ok) toast("没能打开浏览器", true); }; });
 
@@ -1424,7 +1453,7 @@
     let updateLastSig = "";
     let updatePollTimer = null;
     const stopUpdatePoll = () => { if (updatePollTimer) { clearTimeout(updatePollTimer); updatePollTimer = null; } };
-    const paint = () => { if (region) region.innerHTML = updateRegion(view, prefs, info); bindUpdate(); updateLastSig = JSON.stringify(view || {}); };
+    const paint = () => { if (region) region.innerHTML = updateRegion(view, prefs, info); bindUpdate(); updateLastSig = JSON.stringify(view || {}); applySettingsSearch(); };
     const refreshUpdateView = async () => {
       try {
         const v = await invoke("get_update_state");
@@ -1570,6 +1599,12 @@
       links.forEach((link) => link.addEventListener("click", () => { const id = (link.getAttribute("href") || "").replace(/^#/, ""); if (id) { setActive(id); setTimeout(updateScrollSpy, 100); } }));
       updateScrollSpy();
     }
+    const settingsSearch = $("#settings-search");
+    if (settingsSearch) {
+      settingsSearch.value = "";
+      settingsSearch.oninput = () => { settingsQuery = settingsSearch.value; applySettingsSearch(); };
+    }
+    applySettingsSearch();
   }
 
   async function pageInstallers() {

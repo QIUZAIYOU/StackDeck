@@ -27,6 +27,15 @@
           </div>
         </header>
 
+        <div class="toolbar" style="margin-top:16px">
+          <div class="search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" id="settings-search" placeholder="搜索设置项（名称、说明或分组）" aria-label="搜索设置项">
+            <kbd>Ctrl K</kbd>
+          </div>
+          <div class="toolbar-right"><span class="small muted" id="settings-search-count"></span></div>
+        </div>
+
         <div class="settings-layout">
           <nav class="side-nav" aria-label="设置分组">
             <p class="side-label">分组</p>
@@ -306,7 +315,7 @@
               <div class="setting-row">
                 <div class="setting-txt">
                   <div class="setting-name">登录 Windows 后自动启动 StackDeck</div>
-                  <div class="setting-desc">写入当前用户的登录启动项，带 --tray 参数启动并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div>
+                  <div class="setting-desc">登记当前用户的登录计划任务，登录后以最高权限自动启动（带 --tray 参数）并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div>
                 </div>
                 <div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div>
               </div>
@@ -318,6 +327,8 @@
                 <div class="setting-ctl"></div>
               </div>
             </section>
+
+            <div id="settings-empty" hidden></div>
 
           </div>
         </div>
