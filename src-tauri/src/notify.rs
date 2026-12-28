@@ -148,7 +148,22 @@ fn cap_for(caps: &std::collections::HashMap<String, String>, program: &str) -> O
 /// 收集所有来源的待更新软件，并按程序名去重，只保留版本号最高的那个来源。
 fn pending_updates() -> (Vec<String>, usize, usize, usize, usize, usize) {
     let db = stackcore::store::load();
+    let programs = stackcore::inventory::list_programs().unwrap_or_default();
     let caps = stable_caps(&db);
+    // 通知必须和「可更新」页看到的是同一份数据：各更新源里的本地版本可能落后于本机已安装版本
+    // （例如网页源升级后，旧的 Winget 源还留着旧本地版本），按去掉版本号的程序名对照本机程序清单取较高版本。
+    let effective_local = |program: &str, stored: &str| -> String {
+        let key = base_norm(program);
+        let mut best = stored.trim().to_string();
+        if !key.is_empty() {
+            for p in &programs {
+                let v = p.version.trim();
+                if v.is_empty() || base_norm(&p.name) != key { continue; }
+                if best.is_empty() || stackcore::updates::compare_version(v, &best) == std::cmp::Ordering::Greater { best = v.to_string(); }
+            }
+        }
+        best
+    };
     let mut best: std::collections::BTreeMap<String, (String, String, String, &'static str)> = std::collections::BTreeMap::new();
     let mut add = |kind: &'static str, program: &str, local: &str, latest: &str| {
         let prog = program.trim(); let lo = local.trim(); let hi = latest.trim();
@@ -164,10 +179,10 @@ fn pending_updates() -> (Vec<String>, usize, usize, usize, usize, usize) {
     };
     for s in &db.sources {
         if s.repo.eq_ignore_ascii_case("QIUZAIYOU/StackDeck") || s.program.eq_ignore_ascii_case("StackDeck") { continue; }
-        if s.status == "ok" { add("github", &s.program, &s.local_version, &s.latest_version); }
+        if s.status == "ok" { let local = effective_local(&s.program, &s.local_version); add("github", &s.program, &local, &s.latest_version); }
     }
     for w in &db.web_sources {
-        if w.status == "ok" && !w.download_url.trim().is_empty() { add("web", if w.name.trim().is_empty() { &w.program } else { &w.name }, &w.local_version, &w.latest_version); }
+        if w.status == "ok" && !w.download_url.trim().is_empty() { let prog = if w.name.trim().is_empty() { w.program.as_str() } else { w.name.as_str() }; let local = effective_local(prog, &w.local_version); add("web", prog, &local, &w.latest_version); }
     }
     for g in &db.winget_sources {
         if g.status != "ok" { continue; }
@@ -176,17 +191,17 @@ fn pending_updates() -> (Vec<String>, usize, usize, usize, usize, usize) {
         if !db.settings.winget_allow_prerelease {
             if let Some(cap) = cap_for(&caps, &g.program) { if stackcore::updates::compare_version(&g.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
         }
-        add("winget", &g.program, &g.local_version, &g.latest_version);
+        let local = effective_local(&g.program, &g.local_version); add("winget", &g.program, &local, &g.latest_version);
     }
     for c in &db.chocolatey_sources {
         if c.status != "ok" { continue; }
         if let Some(cap) = cap_for(&caps, &c.program) { if stackcore::updates::compare_version(&c.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
-        add("choco", &c.program, &c.local_version, &c.latest_version);
+        let local = effective_local(&c.program, &c.local_version); add("choco", &c.program, &local, &c.latest_version);
     }
     for s in &db.scoop_sources {
         if s.status != "ok" { continue; }
         if let Some(cap) = cap_for(&caps, &s.program) { if stackcore::updates::compare_version(&s.latest_version, &cap) == std::cmp::Ordering::Greater { continue; } }
-        add("scoop", &s.program, &s.local_version, &s.latest_version);
+        let local = effective_local(&s.program, &s.local_version); add("scoop", &s.program, &local, &s.latest_version);
     }
     let mut gh = 0usize; let mut web = 0usize; let mut wg = 0usize; let mut ch = 0usize; let mut sk = 0usize;
     let mut items: Vec<String> = Vec::new();

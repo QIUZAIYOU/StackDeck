@@ -1913,7 +1913,11 @@ async fn notify_close(app: tauri::AppHandle) -> Value {
 async fn notify_open_updates(app: tauri::AppHandle) -> Value {
     tray::show_main(&app);
     // 直接让主窗口跳到可更新页，不依赖前端 event 权限（ACL 可能不允许 event|listen）。
-    if let Some(main) = tauri::Manager::get_webview_window(&app, "main") { let _ = main.eval("window.location.href='updates.html'"); }
+    // 先清掉会话级的只读数据缓存（sd.cache.*），再带时间戳跳转：后台自动核对刚发现的新更新
+    // 可能还没同步进旧缓存，若不清缓存会看到“通知说有更新、页面却是 0”。
+    if let Some(main) = tauri::Manager::get_webview_window(&app, "main") {
+        let _ = main.eval("try{Object.keys(sessionStorage).forEach(function(k){if(k.indexOf('sd.cache.')===0)sessionStorage.removeItem(k);});}catch(e){}; window.location.href='updates.html?from=notify&t='+Date.now();");
+    }
     if let Some(w) = tauri::Manager::get_webview_window(&app, "update-notify") { let _ = w.close(); }
     json!({"ok": true})
 }
