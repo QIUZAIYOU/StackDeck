@@ -74,6 +74,8 @@ fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
         }
     }
 
+    let out = dedupe_programs(out);
+    let mut out = out;
     out.retain(|p| !is_self_program(p));
     // 用真实追踪记录回填「已追踪」：命中安装目录下的新增文件、卸载登记键，或安装包文件名包含程序名。
     let traces = crate::trace::list();
@@ -96,6 +98,68 @@ fn list_programs_uncached() -> std::result::Result<Vec<Program>, String> {
     Ok(out)
 }
 
+fn product_name_key(name: &str) -> String {
+    name.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+fn is_msi_program(p: &Program) -> bool {
+    p.provenance == Some(Provenance::Msi) || p.uninstall_string.to_lowercase().contains("msiexec")
+}
+
+/// 提取程序的有效安装目录：InstallLocation 优先，其次 DisplayIcon / 非 msiexec 的卸载程序所在目录。
+fn effective_install_dir(p: &Program) -> String {
+    let loc = util::norm_path(p.install_location.trim().trim_matches('"')).trim_end_matches(['\\', '/']).to_lowercase();
+    if !loc.is_empty() { return loc; }
+    let mut candidates: Vec<String> = Vec::new();
+    if !p.display_icon.trim().is_empty() {
+        let icon = p.display_icon.trim().trim_matches('"').split(',').next().unwrap_or("").trim().trim_matches('"').to_string();
+        candidates.push(icon);
+    }
+    let un = p.uninstall_string.trim().trim_matches('"');
+    if !un.to_lowercase().contains("msiexec") {
+        if let Some(exe) = uninstall_exe(p) { candidates.push(exe); }
+    }
+    for c in candidates {
+        let c = util::norm_path(&c.trim_matches('"'));
+        let path = std::path::Path::new(&c);
+        let dir = if path.is_file() { path.parent() } else if c.to_lowercase().ends_with(".exe") || c.to_lowercase().ends_with(".dll") { path.parent() } else { None };
+        if let Some(d) = dir {
+            let s = d.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+            if !s.is_empty() { return s; }
+        }
+    }
+    String::new()
+}
+
+/// 同一产品可能在注册表里登记两次（例如 Adobe AIR 同时有 MSI 产品键和厂商 ARP 键）。
+/// 名称和版本相同、并且安装目录一致（或一边是 MSI 一边是厂商登记且缺少目录）时合并为一条，优先保留 MSI 登记。
+fn dedupe_programs(programs: Vec<Program>) -> Vec<Program> {
+    use std::collections::HashMap;
+    let mut keep: Vec<Program> = Vec::with_capacity(programs.len());
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for p in programs {
+        let name_key = product_name_key(&p.name);
+        let ver_key = p.version.trim().to_lowercase();
+        if name_key.is_empty() || ver_key.is_empty() {
+            keep.push(p); continue;
+        }
+        let key = format!("{}|{}", name_key, ver_key);
+        if let Some(&ix) = index.get(&key) {
+            let prev = &keep[ix];
+            let la = effective_install_dir(prev);
+            let lb = effective_install_dir(&p);
+            let same_target = if !la.is_empty() && !lb.is_empty() { la == lb } else { is_msi_program(prev) != is_msi_program(&p) };
+            if same_target {
+                if is_msi_program(&p) && !is_msi_program(prev) { keep[ix] = p; }
+                continue;
+            }
+        }
+        index.insert(key, keep.len());
+        keep.push(p);
+    }
+    keep
+}
+
 /// StackDeck 自身不进入软件清单和可更新队列，更新自己走应用内更新器。
 pub fn is_self_program(p: &Program) -> bool {
     let n = p.name.trim().to_lowercase();
@@ -105,6 +169,22 @@ pub fn is_self_program(p: &Program) -> bool {
 #[cfg(test)]
 mod self_filter_tests {
     use super::*;
+    #[test]
+    fn dedupes_msi_and_arp_entries_for_same_product() {
+        let msi = Program { id: "HKLM::SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{GUID}".into(), name: "Adobe AIR".into(), version: "51.5.1.3".into(), install_location: String::new(), uninstall_string: "MsiExec.exe /X{GUID}".into(), provenance: Some(Provenance::Msi), ..Default::default() };
+        let arp = Program { id: "HKLM::SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Adobe AIR".into(), name: "Adobe AIR".into(), version: "51.5.1.3".into(), install_location: "C:\\Program Files (x86)\\Common Files\\Adobe AIR".into(), uninstall_string: "\"C:\\Program Files (x86)\\Common Files\\Adobe AIR\\Versions\\1.0\\Resources\\Adobe AIR Updater.exe\" -arp:uninstall".into(), provenance: None, ..Default::default() };
+        let merged = dedupe_programs(vec![arp.clone(), msi.clone()]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].provenance, Some(Provenance::Msi));
+        // 不同安装目录的同名同版本程序不合并
+        let mut other = arp.clone();
+        other.install_location = "D:\\Other\\Adobe AIR".into();
+        assert_eq!(dedupe_programs(vec![arp, other]).len(), 2);
+        // 不同版本不合并
+        let mut newer = msi.clone();
+        newer.version = "52.0.0".into();
+        assert_eq!(dedupe_programs(vec![msi, newer]).len(), 2);
+    }
     #[test]
     fn stackdeck_is_excluded_from_program_list() {
         assert!(is_self_program(&Program { name: "StackDeck".into(), ..Default::default() }));
