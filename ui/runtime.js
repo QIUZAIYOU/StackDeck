@@ -2578,6 +2578,13 @@
     const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
     if (!wrap || !st || !go) return;
     bindDraftInput(input, "capture.path");
+    const pick = $("#cap-pick", root);
+    if (pick) pick.onclick = async () => {
+      try {
+        const picked = await invoke("pick_installer_file", { current: input ? input.value.trim() : "" });
+        if (picked && input) { input.value = picked; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); }
+      } catch (e) { toast(String(e), true); }
+    };
     const traces = async () => {
       wrap.innerHTML = skeletonListHtml("正在读取追踪记录…", 3);
       try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
@@ -2652,7 +2659,7 @@
       };
       const openCaptureDialog = () => {
         const ref = sdShowModal({ id: "sd-capture-modal", title: "捕获安装", width: "min(760px,100%)",
-          html: '<div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:10px"></div>',
+          html: '<div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-pick" class="btn btn-sm" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选择文件</span></button><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:10px"></div>',
           actions: '<button class="btn btn-sm" type="button" data-sd-modal-close>关闭</button>' });
         bindCapturePanel(ref.mask, paintInstallStats, (id) => openTraceDialog(id));
       };

@@ -352,6 +352,16 @@ fn migration_default_root() -> String {
 }
 
 #[tauri::command]
+async fn pick_installer_file(current: Option<String>) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择安装程序").add_filter("安装程序", &["exe", "msi", "msix"]);
+    if let Some(path) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let p = std::path::PathBuf::from(path.trim_matches('"'));
+        if let Some(parent) = p.parent().filter(|p| p.is_dir()) { dialog = dialog.set_directory(parent); }
+    }
+    dialog.pick_file().await.map(|h| h.path().to_string_lossy().to_string())
+}
+
+#[tauri::command]
 async fn pick_migration_folder(current: Option<String>) -> Option<String> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("选择迁移目标目录");
     if let Some(dir) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -2321,7 +2331,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
-            assess_migration, normalize_migration_target, run_migration, migration_progress, migration_default_root, pick_migration_folder, check_sources, discover_sources,
+            assess_migration, normalize_migration_target, run_migration, migration_progress, migration_default_root, pick_migration_folder, pick_installer_file, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, clear_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
