@@ -23,7 +23,7 @@ struct ProgressView { percent: u32, stage: String, title: String, caption: Strin
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool }
+struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool, update_flow: bool }
 
 fn default_target() -> String {
     let local = std::env::var_os("LOCALAPPDATA")
@@ -68,7 +68,8 @@ fn probe() -> SetupState {
         None => "install", Some(v) if parts(v) < parts(VERSION) => "update", Some(v) if parts(v) == parts(VERSION) => "repair", _ => "downgrade"
     };
     let target = ui_target(&old);
-    SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst) }
+    let update_flow = std::env::args().any(|a| a.eq_ignore_ascii_case("/UPDATE") || a.eq_ignore_ascii_case("--update"));
+    SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst), update_flow }
 }
 
 fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &str, message: &str) {

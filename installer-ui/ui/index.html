@@ -90,6 +90,8 @@
     $("#go-label").textContent = mode === "install" ? "安装" : mode === "repair" ? "修复安装" : "升级到 " + state.version;
     $("#mode-note").textContent = mode === "downgrade" ? "已安装的 v" + state.installedVersion + " 比这个安装程序更新，不能用它降级。" : state.installedVersion ? "已安装 v" + state.installedVersion + "，将" + (mode === "repair" ? "重新安装 v" : "升级到 v") + state.version + "。" + (state.running ? " StackDeck 正在运行，继续后会先关闭它。" : "") : "这是第一次安装 v" + state.version + "。安装前会核对目标目录和版本。";
     $("#go").disabled = mode === "downgrade";
+    // 自更新由 StackDeck 更新器用 /UPDATE 调起，不需要再点一次确认，直接进入安装进度页。
+    if (state.updateFlow && mode !== "downgrade") { start(); }
   }
   async function probe() {
     state = await T.invoke("probe");
@@ -141,6 +143,12 @@
     if (p && p.state === "complete") {
       clearInterval(timer); timer = null; paintProgress(p);
       $("#done-path").textContent = $("#path").value.trim();
+      // 更新完成直接启动新版 StackDeck 并关闭安装器，不保留“安装完成”界面；首次安装/修复仍显示完成页。
+      if (state && (state.mode === "update" || state.updateFlow)) {
+        try { await T.invoke("launch_app", { target: $("#path").value.trim() }); }
+        catch (e) { $("#error-message").textContent = String(e); show("error"); return; }
+        close(); return;
+      }
       show("finish"); return;
     }
     if (p) paintProgress(p);
