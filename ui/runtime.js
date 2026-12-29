@@ -707,9 +707,36 @@
     s = s.replace(/^git@github\.com:/i, "");
     s = s.replace(/^https?:\/\/(www\.)?github\.com\//i, "");
     s = s.replace(/^github\.com\//i, "");
-    s = s.split(/[?#]/)[0].replace(/\.git$/i, "").replace(/\/+$/, "");
+    s = s.split(/[?#]/)[0].replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
     const parts = s.split("/").filter(Boolean);
     return parts.length >= 2 ? parts[0] + "/" + parts[1] : s;
+  }
+  // 通过仓库名、GitHub 链接或 .git 地址直接添加 GitHub 更新源；已存在则重新核对。
+  async function addGithubSourceByRepo(raw, existingRepos) {
+    const repo = normalizeGithubRepo(raw);
+    if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) { toast("仓库名应为 owner/repo，例如 microsoft/PowerToys，或粘贴 GitHub 仓库链接", true); return { ok: false }; }
+    const existing = (existingRepos || []).some((x) => String(x || "").toLowerCase() === repo.toLowerCase());
+    try {
+      if (!existing) {
+        let progs = [];
+        try { const pr = await invoke("list_programs"); progs = (pr && pr.items) || []; } catch (_) { progs = []; }
+        const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+        const rn = norm(repo.split("/")[1]);
+        let match = null;
+        for (const p of progs) { const pn = norm(p.name); if (!pn || pn.length < 2) continue; if (pn === rn || ((rn.includes(pn) || pn.includes(rn)) && Math.min(pn.length, rn.length) >= 3)) { match = p; break; } }
+        const out = await invoke("add_source", { repo, program: match ? match.name : (repo.split("/")[1] || repo), localVersion: match ? (match.version || "") : "" });
+        if (!out || !out.ok) throw new Error((out && out.error) || "添加失败");
+        toast(match ? ("已添加 " + repo + "，正在核对最新发布…") : ("已添加 " + repo + "；未匹配到本机已安装程序，仅加入更新源"));
+      } else {
+        toast("更新源已存在，正在重新核对…");
+      }
+      const res = await invoke("check_sources", { token: null });
+      if (res && res.ok) { toast((existing ? "已重新核对 " : "已添加并核对 ") + repo); return { ok: true, repo, existing }; }
+      toast("已添加，但核对失败：" + ((res && res.error) || "未知错误"), true);
+      return { ok: false, repo, existing, error: res && res.error };
+    } catch (e) {
+      toast(String(e), true); logDiag("error", "add-update-source", repo + "：" + String(e)); return { ok: false, repo, error: String(e) };
+    }
   }
   function openGuessDialog(items, existing) {
     const seen = new Set(); const rows = (items || []).filter((it) => { const key = (String(it.program || "") + "|" + String(it.repo || "")).toLowerCase(); if (seen.has(key) || existing.has(String(it.repo || "").toLowerCase())) return false; seen.add(key); return true; }).sort((a, b) => (a.confidence === "high" ? 0 : 1) - (b.confidence === "high" ? 0 : 1) || String(a.program).localeCompare(String(b.program))).slice(0, 80);
@@ -919,6 +946,15 @@
     };
     const sort = $(".toolbar-right .icon-btn"); if (sort) sort.style.display = "none";
     paint();
+    const addGithub = $("#add-github-source");
+    if (addGithub) addGithub.onclick = async () => {
+      if (addGithub.disabled) return;
+      const raw = await sdPrompt("输入 GitHub 仓库（owner/repo）或仓库链接：", "", { title: "添加 GitHub 更新源", okText: "添加并核对" });
+      if (raw == null) return;
+      addGithub.disabled = true;
+      try { const out = await addGithubSourceByRepo(raw, srcs.map((s) => s.repo)); if (out && out.ok) await refreshGithubData(true); }
+      finally { addGithub.disabled = false; }
+    };
     const guess = $("#guess-sources");
     if (guess) guess.onclick = async () => {
       if (guess.disabled) return;
@@ -1114,6 +1150,7 @@
     const ghRoot = $("#design-github-view", root);
     const ghParts = ghRoot ? [ghRoot] : $(".stats, .gh-grid, .callout", root);
     const guessBtn = $("#guess-sources", root);
+    const addGithubBtn = $("#add-github-source", root);
     const setTab = (mode) => {
       $$("[data-src-tab]", tabs).forEach((b) => { const on = b.dataset.srcTab === mode; b.classList.toggle("is-on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
       ghParts.forEach((el) => { el.style.display = mode === "github" ? "" : "none"; });
@@ -1124,6 +1161,7 @@
       // 「猜仓库」与 GitHub 使用说明只属于 GitHub 标签，其他标签下不显示
       if (guessBtn) guessBtn.style.display = mode === "github" ? "" : "none";
       const batchBtn = $("#batch-edit-sources", root); if (batchBtn) batchBtn.style.display = mode === "github" ? "" : "none";
+      if (addGithubBtn) addGithubBtn.style.display = mode === "github" ? "" : "none";
       const ghChips = $(".toolbar .chips", root); if (ghChips) ghChips.style.display = mode === "github" ? "" : "none";
       // 只渲染当前标签页内容：其它更新源面板在首次切换到对应标签时才请求列表并构建卡片，减少首屏 DOM 与 IPC。
       const targetPanel = mode === "web" ? webPanel : mode === "winget" ? wingetPanel : mode === "chocolatey" ? chocoPanel : mode === "scoop" ? scoopPanel : null;
