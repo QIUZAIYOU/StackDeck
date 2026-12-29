@@ -1477,8 +1477,25 @@
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">项目仓库</div><div class="setting-desc">QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="repo">打开仓库</button><button class="btn btn-sm btn-quiet" type="button" data-project-link="issues">问题反馈</button></div></div>
         <div class="setting-row"><div class="setting-txt"><div class="setting-name">发布说明</div><div class="setting-desc">Windows x64 · 正式版 · 每次发布都附带可校验的更新包。</div></div><div class="setting-ctl"><button class="btn btn-sm" type="button" data-project-link="releases">查看发布记录</button></div></div>
       </section>`);
-    if (col && !$("#startup")) col.insertAdjacentHTML("beforeend", '<section class="settings-card" id="startup"><h3>启动与托盘</h3><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录 Windows 后自动启动 StackDeck</div><div class="setting-desc">登记当前用户的登录计划任务，登录后以最高权限自动启动（带 --tray 参数）并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div></div><div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录启动项状态</div><div class="setting-desc" id="startup-copy">正在读取当前用户的启动项…</div></div></div></section>');
+    if (col && !$("#startup")) col.insertAdjacentHTML("beforeend", '<section class="settings-card" id="startup"><h3>启动与托盘</h3><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录 Windows 后自动启动 StackDeck</div><div class="setting-desc">登记当前用户的登录计划任务，登录后以最高权限自动启动（带 --tray 参数）并驻留托盘；关闭后不会开机启动，也不影响手动打开。</div></div><div class="setting-ctl"><button class="switch" id="startup-switch" type="button" role="switch" aria-checked="false" aria-label="登录后自动启动"></button></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">登录启动项状态</div><div class="setting-desc" id="startup-copy">正在读取当前用户的启动项…</div></div></div><div class="setting-row"><div class="setting-txt"><div class="setting-name">修复安装登记</div><div class="setting-desc">重建开始菜单快捷方式、卸载登记、应用搜索登记和登录启动项。如果卸载其他副本后系统搜不到 StackDeck 或开机自启失败，点这里修复。</div><div class="small muted" id="repair-install-copy" style="margin-top:4px"></div></div><div class="setting-ctl"><button class="btn btn-sm" id="repair-install" type="button">修复安装登记</button></div></div></section>');
     try { const st = await invoke("startup_enabled"); const sw = $("#startup-switch"); if (sw && st && st.ok) { sw.setAttribute("aria-checked", String(st.enabled)); $("#startup-copy").textContent = st.enabled ? ("已登记：" + st.value) : "当前用户没有 StackDeck 登录启动项。"; sw.onclick = async () => { const next = sw.getAttribute("aria-checked") !== "true"; sw.disabled = true; try { const out = await invoke("set_startup_enabled", { enabled: next }); if (out.ok) { sw.setAttribute("aria-checked", String(out.enabled)); $("#startup-copy").textContent = out.message || (out.enabled ? "已登记登录启动项" : "已移除登录启动项"); toast(out.message || (out.enabled ? "已开启登录启动" : "已关闭登录启动")); } else toast(out.error || "启动项更新失败", true); } finally { sw.disabled = false; } }; } } catch (e) { const c = $("#startup-copy"); if (c) c.textContent = String(e); }
+    const repairBtn = $("#repair-install");
+    if (repairBtn) repairBtn.onclick = async () => {
+      const copyEl = $("#repair-install-copy");
+      repairBtn.disabled = true; if (copyEl) copyEl.textContent = "正在修复安装登记…";
+      try {
+        const out = await invoke("repair_install_registration");
+        if (out && out.ok) {
+          toast(out.message || "安装登记已修复");
+          if (copyEl) copyEl.textContent = out.message || "安装登记已修复";
+          try { const st2 = await invoke("startup_enabled"); const sw2 = $("#startup-switch"); if (st2 && st2.ok && sw2) { sw2.setAttribute("aria-checked", String(st2.enabled)); const c = $("#startup-copy"); if (c) c.textContent = st2.enabled ? ("已登记：" + st2.value) : "当前用户没有 StackDeck 登录启动项。"; } } catch (_) {}
+        } else {
+          const msg = (out && (out.message || out.error)) || "修复失败";
+          toast(msg, true); if (copyEl) copyEl.textContent = msg;
+        }
+      } catch (e) { const msg = String(e); toast(msg, true); if (copyEl) copyEl.textContent = msg; }
+      finally { repairBtn.disabled = false; }
+    };
     $$("[data-project-link]").forEach((b) => { b.onclick = async () => { const res = await invoke("open_project_link", { kind: b.dataset.projectLink }); if (!res || !res.ok) toast("没能打开浏览器", true); }; });
 
     // 更新配置与状态：全部走后端的真实命令，不再从页面样例回填。

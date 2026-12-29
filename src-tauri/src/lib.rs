@@ -1959,7 +1959,11 @@ fn create_startup_task(exe: &str) -> Result<(), String> {
         .args(["/Create", "/TN", STARTUP_TASK, "/TR", &tr, "/SC", "ONLOGON", "/RL", "HIGHEST", "/RU", &user, "/F"])
         .output()
         .map_err(|e| format!("无法创建登录启动任务：{e}"))?;
-    if out.status.success() && startup_task_exists() { return Ok(()); }
+    if out.status.success() && startup_task_exists() {
+        // 计划任务默认会在使用电池时禁止启动并在拔电时停止；这里改成允许。失败不影响任务已创建。
+        let _ = util::quiet_powershell("$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero); Set-ScheduledTask -TaskName 'StackDeck' -Settings $s | Out-Null").output();
+        return Ok(());
+    }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
     let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
     Err(if !err.is_empty() { err } else if !msg.is_empty() { msg } else { "创建登录启动任务失败".into() })
@@ -2040,6 +2044,100 @@ fn set_startup_enabled(enabled: bool) -> Value {
         if mode == "task" { "已登记登录计划任务：登录后以最高权限自动启动并驻留托盘" } else { "已加入当前用户的登录启动项（计划任务不可用，已回退），启动后驻留托盘" }
     } else { "已移除登录启动项" };
     match store::save(&db) { Ok(()) => json!({"ok": true, "enabled": enabled, "mode": mode, "message": message}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+fn ps_quote(v: &str) -> String { format!("'{}'", v.replace('\'', "''")) }
+
+fn create_start_menu_shortcut(exe: &str, dir: &str) -> Result<(), String> {
+    let appdata = std::env::var("APPDATA").map_err(|_| "找不到 APPDATA 目录".to_string())?;
+    let lnk = std::path::PathBuf::from(&appdata).join(r"Microsoft\Windows\Start Menu\Programs\StackDeck.lnk");
+    if let Some(parent) = lnk.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    let ps = format!(
+        "$w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut({}); $s.TargetPath={}; $s.WorkingDirectory={}; $s.IconLocation={}; $s.Description='StackDeck'; $s.Save()",
+        ps_quote(&lnk.to_string_lossy()), ps_quote(exe), ps_quote(dir), ps_quote(&format!("{},0", exe))
+    );
+    let out = util::quiet_powershell(&ps).output().map_err(|e| format!("启动 PowerShell 失败：{e}"))?;
+    if !out.status.success() { return Err(format!("创建开始菜单快捷方式失败：{}", String::from_utf8_lossy(&out.stderr).trim())); }
+    if !lnk.is_file() { return Err("开始菜单快捷方式没有写入".into()); }
+    Ok(())
+}
+
+/// 重建当前用户的外壳登记：开始菜单快捷方式、卸载信息、App Paths 与登录启动项。
+/// 用于两个副本共用同名登记、卸载其中一个后把剩余副本的开始菜单入口与启动项一起清掉的情况。
+fn repair_install_registration_now() -> Value {
+    let exe_path = match std::env::current_exe() { Ok(p) => p, Err(e) => return json!({"ok": false, "error": format!("找不到当前程序路径：{e}")}) };
+    let exe = exe_path.to_string_lossy().to_string();
+    let dir = exe_path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+    let mut fixed: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+
+    match create_start_menu_shortcut(&exe, &dir) {
+        Ok(()) => fixed.push("开始菜单快捷方式".into()),
+        Err(e) => errors.push(e),
+    }
+
+    let uninstaller = std::path::PathBuf::from(&dir).join("uninstall.exe");
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck";
+    let reg_result = (|| -> Result<(), String> {
+        stackcore::registry::set_str("HKCU", key, "MainBinaryName", "stackdeck.exe")?;
+        stackcore::registry::set_str("HKCU", key, "DisplayName", "StackDeck")?;
+        stackcore::registry::set_str("HKCU", key, "DisplayIcon", &format!("\"{}\"", exe))?;
+        stackcore::registry::set_str("HKCU", key, "DisplayVersion", env!("CARGO_PKG_VERSION"))?;
+        stackcore::registry::set_str("HKCU", key, "Publisher", "stackdeck")?;
+        stackcore::registry::set_str("HKCU", key, "InstallLocation", &format!("\"{}\"", dir))?;
+        if uninstaller.is_file() {
+            stackcore::registry::set_str("HKCU", key, "UninstallString", &format!("\"{}\"", uninstaller.to_string_lossy()))?;
+        }
+        stackcore::registry::set_dword("HKCU", key, "NoModify", 1)?;
+        stackcore::registry::set_dword("HKCU", key, "NoRepair", 1)?;
+        let mut size = std::fs::metadata(&exe_path).map(|m| m.len()).unwrap_or(0);
+        if let Ok(m) = std::fs::metadata(&uninstaller) { size += m.len(); }
+        if size > 0 { stackcore::registry::set_dword("HKCU", key, "EstimatedSize", (size / 1024).max(1) as u32)?; }
+        let app_paths = r"Software\Microsoft\Windows\CurrentVersion\App Paths\StackDeck.exe";
+        stackcore::registry::set_str("HKCU", app_paths, "", &exe)?;
+        stackcore::registry::set_str("HKCU", app_paths, "Path", &dir)?;
+        Ok(())
+    })();
+    match reg_result {
+        Ok(()) => {
+            if !uninstaller.is_file() { warnings.push("安装目录缺少 uninstall.exe，卸载入口未写入；其他登记已重建".into()); }
+            fixed.push("卸载与系统搜索登记".into());
+        }
+        Err(e) => errors.push(format!("写入安装登记失败：{e}")),
+    }
+
+    let db = store::load();
+    if db.settings.start_with_windows {
+        match create_startup_task(&exe) {
+            Ok(()) => {
+                let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
+                fixed.push("登录启动计划任务".into());
+            }
+            Err(task_err) => match stackcore::registry::set_str("HKCU", STARTUP_KEY, "StackDeck", &format!("\"{}\" --tray", exe)) {
+                Ok(()) => { warnings.push(format!("登录计划任务创建失败，已改用当前用户的登录启动项：{task_err}")); fixed.push("登录启动项".into()); }
+                Err(e) => errors.push(format!("登录启动项修复失败：{task_err}；{e}")),
+            },
+        }
+    } else {
+        let _ = delete_startup_task();
+        let _ = stackcore::registry::delete_value("HKCU", STARTUP_KEY, "StackDeck");
+    }
+
+    let ok = errors.is_empty();
+    let mut message = if ok { format!("已修复安装登记：{}", fixed.join("、")) } else { format!("部分修复失败：{}", errors.join("；")) };
+    if !ok && !fixed.is_empty() { message.push_str(&format!("；已修复：{}", fixed.join("、"))); }
+    if !warnings.is_empty() { message.push_str(&format!("（{}）", warnings.join("；"))); }
+    if ok { stackcore::diagnostics::info("repair", &message); } else { stackcore::diagnostics::warn("repair", &message); }
+    json!({"ok": ok, "message": message, "fixed": fixed, "errors": errors, "warnings": warnings, "exe": exe, "dir": dir})
+}
+
+#[tauri::command]
+async fn repair_install_registration() -> Value {
+    match tokio::task::spawn_blocking(repair_install_registration_now).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": format!("修复安装登记任务失败：{e}")}),
+    }
 }
 
 /// 关于页只允许打开项目自己的公开页面，不接受任意 URL。
@@ -2227,7 +2325,7 @@ pub fn run() {
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
             verify_repo, import_repo, prune_repo, clear_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
-            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
+            is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, repair_install_registration, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,
             close_behavior, set_close_behavior, data_dir_info, move_data_dir, reset_data_dir,
             log_frontend, diagnostics_info, open_diagnostics_dir, clear_diagnostics,
             updater::get_update_state, updater::check_for_update, updater::install_update, updater::set_update_preferences,
