@@ -775,13 +775,14 @@
         return `<article class="gh-card">
           <div class="gh-top">
             <span class="gh-logo" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-github"></use></svg></span>
-            <div style="flex:1;min-width:0"><div class="gh-repo" title="${esc(s.repo)}">${esc(s.repo)}</div><div class="gh-sub">本地 ${esc(s.program)} ${esc(s.local_version || "")}</div></div>
+            <div style="flex:1;min-width:0"><a class="gh-repo gh-repo-link" href="https://github.com/${esc(s.repo)}" target="_blank" rel="noopener noreferrer" data-open-repo="${esc(s.repo)}" title="在浏览器打开 ${esc(s.repo)}">${esc(s.repo)}</a><div class="gh-sub">本地 ${esc(s.program)} ${esc(s.local_version || "")}</div></div>
             <span class="status-chip">${dot}${esc(info[0])}</span>
           </div>
           <div class="gh-body"><span class="mono">${versions}</span><span class="gh-flag">${s.checked_at ? esc(timeText(s.checked_at)) : "尚未核对"} <button class="btn btn-sm btn-quiet" data-edit-source="${esc(s.id)}" data-repo="${esc(s.repo)}" type="button">${window.__sdLang === "en-US" ? "Edit" : "编辑"}</button><button class="btn btn-sm btn-quiet" data-remove-source="${esc(s.id)}" type="button">${window.__sdLang === "en-US" ? "Remove" : "移除"}</button></span></div>
           ${s.reason ? `<div class="small muted" title="${esc(s.reason)}" style="overflow-wrap:anywhere">${esc(s.reason)}</div>` : ""}
         </article>`;
       }).join("") || emptyHtml(srcs.length ? "没有符合条件的更新源" : "还没有更新源", srcs.length ? "换个筛选条件或清空搜索。" : "点右上角「猜仓库」，从本机程序里找可能的 GitHub 仓库。"));
+      $$("[data-open-repo]", grid).forEach((a) => { a.onclick = async (e) => { e.preventDefault(); const repo = a.dataset.openRepo || ""; if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return; try { const out = await invoke("open_external_url", { url: "https://github.com/" + repo }); if (!out || !out.ok) toast("没能打开浏览器", true); } catch (_) { toast("没能打开浏览器", true); } }; });
       $$("[data-edit-source]", grid).forEach((b) => { b.onclick = async () => {
         const en = window.__sdLang === "en-US";
         const input = await sdPrompt(en ? "GitHub repository (owner/repo) or repository URL:" : "填写正确的 GitHub 仓库（owner/repo）或仓库链接：", b.dataset.repo, { title: en ? "Edit GitHub update source" : "编辑 GitHub 更新源" });
@@ -2032,6 +2033,10 @@
         + '</div></div><div class="detail-body"><div class="block-title">版本差异</div><div class="update-card"><div class="update-top"><span class="label"><span class="live-dot"></span>' + (s.done ? "已更新" : "发现新版本") + '</span><span class="muted small">' + esc(s.release_date || "") + '</span></div><div class="version-compare"><span class="from">' + esc(s.local_version || "?") + '</span><span class="arrow">→</span><span class="to">' + esc(s.latest_version) + '</span></div><div class="release-meta"><span class="tag tag-msi">' + esc(s.asset || "未匹配") + '</span><span>' + (s.__scoop ? "由系统 Scoop 升级" : s.__choco ? "由系统 Chocolatey 静默升级" : s.__winget ? "由系统 Winget 静默升级" : s.__web ? "下载后核对 SHA-256" : "核对 GitHub SHA-256 摘要") + '</span></div><div class="release-note">' + renderReleaseNotes(s.release_notes) + '</div></div><div class="block-title">更新源</div><div class="source-card"><svg class="icon" aria-hidden="true"><use href="icons.svg#' + (s.__web ? "ic-window" : "ic-github") + '"></use></svg><div class="src-main"><div class="src-repo">' + esc(s.repo) + '</div><div class="src-sub">' + esc(s.reason || (s.__web ? "网页更新源" : "GitHub Release 更新源")) + '</div></div><a class="btn btn-sm" href="sources.html">编辑</a></div><div class="block-title">升级计划</div><div class="steps"><span class="step is-done"><span class="step-num"><svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg></span>下载</span><i class="step-line is-done"></i><span class="step is-current"><span class="step-num">2</span>核对 SHA-256</span><i class="step-line"></i><span class="step"><span class="step-num">3</span>静默安装</span><i class="step-line"></i><span class="step"><span class="step-num">4</span>写入追踪</span></div><div class="block-title">当前状态</div><p class="small muted" data-up-detail-state style="overflow-wrap:anywhere">' + esc(states.get(s.id) || "等待操作。") + '</p><div class="block-title">其他操作</div><div class="stack-sm"><a class="link-btn" href="sources.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-external"></use></svg>' + (s.__web ? "打开更新源" : "打开 GitHub 更新源") + '</a><button class="link-btn" type="button" data-up-toggle-one="' + esc(s.id) + '">' + (selected.has(s.id) ? "从批量更新中取消勾选" : "加入批量更新") + '</button></div></div>';
     };
     const paint = () => {
+      const prevSelected = selectedDetail;
+      const prevListScroll = listEl() ? { top: listEl().scrollTop, left: listEl().scrollLeft } : null;
+      const prevDetailBody = $(".library .detail .detail-body", root);
+      const prevDetailScroll = prevDetailBody ? { top: prevDetailBody.scrollTop, left: prevDetailBody.scrollLeft } : null;
       ordered = sortItems(readyItems);
       const visible = ordered.filter(matches);
       if (!selectedDetail || !ordered.some((s) => s.id === selectedDetail)) selectedDetail = visible[0] ? visible[0].id : (ordered[0] ? ordered[0].id : null);
@@ -2068,6 +2073,12 @@
         }).join("") || emptyHtml("没有待升级的程序", "目前没有已核对到更高版本的已安装程序。可以用标题栏的「添加更新」输入 GitHub 仓库，或到「更新源」添加/核对 GitHub、网页与 Winget 更新源。");
       }
       renderDetail();
+      // 轮询重绘时保留列表与详情滚动位置，避免更新过程中每秒被拉回顶部。
+      if (listBody && prevListScroll) { listBody.scrollTop = prevListScroll.top; listBody.scrollLeft = prevListScroll.left; }
+      if (selectedDetail === prevSelected && prevDetailScroll) {
+        const db = $(".library .detail .detail-body", root);
+        if (db) { db.scrollTop = prevDetailScroll.top; db.scrollLeft = prevDetailScroll.left; }
+      }
     };
     const runPipeline = async (s) => {
       if (s.__scoop) {
@@ -2134,7 +2145,7 @@
       let up;
       try { up = await invoke("run_upgrade", { id: s.id, allowUnsigned: true }); } catch (e) { const msg = String(e); setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + " 升级失败：" + msg); return { ok: false, msg }; }
       if (up && up.ok) { const msg = up.message || "升级完成"; setState(s.id, "已更新：" + msg + (up.restart ? "（需重启）" : "")); s.done = true; const ix = readyItems.indexOf(s); if (ix >= 0) readyItems.splice(ix, 1); selected.delete(s.id); if (selectedDetail === s.id) selectedDetail = null; paint(); return { ok: true, msg }; }
-      const msg = (up && (up.message || up.error)) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg };
+      const msg = (up && (up.ok === false ? (up.error || up.message) : (up.message || up.error))) || "升级失败"; setState(s.id, "失败：" + shortMsg(msg)); logDiag("error", "update-pipeline", s.program + "：" + msg); return { ok: false, msg };
     };
     const withBusy = async (fn) => { if (busy) return; busy = true; paint(); try { await fn(); } catch (e) { toast(String(e), true); logDiag("error", "update-action", (e && (e.stack || e.message)) || e); } finally { busy = false; paint(); } };
     const addSourceAction = async () => {

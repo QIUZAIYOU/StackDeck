@@ -288,6 +288,38 @@ pub fn kill_processes_using(dir: &str) -> Vec<String> {
     killed
 }
 
+/// 结束待升级程序自身的进程：按安装目录/图标目录匹配 exe，另外按程序基础名匹配 exe 文件名。
+/// 部分 MSI（例如 ArtCraft 的 WordCraft/VectorCraft）卸载登记的 InstallLocation 为空，
+/// 只按目录匹配会漏杀，导致升级安装时报 1603（文件被占用）。
+pub fn kill_processes_for_update(program_name: &str, dirs: &[String]) -> Vec<String> {
+    let mut killed = Vec::new();
+    let targets: Vec<String> = dirs.iter().map(|d| util::norm_path(d.trim().trim_matches('"')).to_lowercase()).filter(|d| !d.is_empty()).collect();
+    let lower = program_name.to_lowercase();
+    let head = lower.split("版本").next().unwrap_or("").trim();
+    let name_key: String = head.split_whitespace().filter(|t| !t.chars().any(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ").chars().filter(|c| c.is_alphanumeric()).collect();
+    let me = std::process::id();
+    let Ok(mut sys) = sysinfo::System::new() else { return killed; };
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let mut pids = Vec::new();
+    for (pid, proc_) in sys.processes() {
+        if pid.as_u32() == me { continue; }
+        let Some(exe) = proc_.exe() else { continue; };
+        let exe_s = util::norm_path(&exe.to_string_lossy()).to_lowercase();
+        let path_hit = targets.iter().any(|t| util::path_starts_with(&exe_s, t));
+        let stem = exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let stem_key: String = stem.chars().filter(|c| c.is_alphanumeric()).collect();
+        let self_hit = stem_key == "stackdeck";
+        let name_hit = !name_key.is_empty() && name_key.len() >= 4 && !stem_key.is_empty() && (stem_key == name_key || name_key.contains(&stem_key) || stem_key.contains(&name_key));
+        if !self_hit && (path_hit || name_hit) { pids.push(*pid); }
+    }
+    for pid in pids {
+        if let Some(p) = sys.process(pid) {
+            if p.kill_with(sysinfo::Signal::Kill).unwrap_or(false) { killed.push(pid.to_string()); }
+        }
+    }
+    killed
+}
+
 /// 当前占用进程
 pub fn busy_processes(p: &Program) -> Vec<String> {
     let stem = inventory::uninstall_exe(p)

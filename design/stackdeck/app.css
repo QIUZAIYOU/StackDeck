@@ -479,6 +479,8 @@ input + button, input + select, input + .tag, select + button, .input + .btn, .i
 .gh-top { display: flex; align-items: center; gap: 10px; }
 .gh-logo { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--ink); border: 1px solid var(--row-line); }
 .gh-logo .icon { width: 19px; height: 19px; }
+.gh-repo-link { color: inherit; text-decoration: none; cursor: pointer; }
+.gh-repo-link:hover { color: var(--signal-ink); text-decoration: underline; }
 .gh-repo { font-family: var(--font-mono); font-size: 12px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gh-sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
 .gh-body { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 9px; border-top: 1px solid var(--row-line); font-size: 12px; color: var(--muted); }

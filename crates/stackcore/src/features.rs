@@ -728,17 +728,25 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let integrity = if digest_ok { "SHA-256 与仓库一致" } else { "仓库未提供 SHA-256 摘要，跳过 Windows 签名拦截" };
     // 安装前关闭占用该程序安装目录的进程（例如正在运行的 Nomo），否则 NSIS 静默安装会返回非零退出码。
     let mut stop_note = String::new();
+    let mut kill_dirs: Vec<String> = Vec::new();
     if let Ok(programs) = crate::inventory::list_programs() {
         if let Some(inst) = crate::updates::installed_program_for(&src, &programs) {
             let loc = inst.install_location.trim().trim_matches('"').to_string();
-            if !loc.is_empty() {
-                let stopped = crate::uninstall::kill_processes_using(&loc);
-                if !stopped.is_empty() {
-                    stop_note = format!("已结束占用进程 {} 个；", stopped.len());
-                    std::thread::sleep(std::time::Duration::from_millis(800));
+            if !loc.is_empty() { kill_dirs.push(loc); }
+            let icon = inst.display_icon.trim().trim_matches('"').split(',').next().unwrap_or("").trim().to_string();
+            if !icon.is_empty() {
+                if let Some(parent) = std::path::Path::new(&icon).parent() {
+                    let dir = parent.to_string_lossy().to_string();
+                    if !dir.is_empty() { kill_dirs.push(dir); }
                 }
             }
         }
+    }
+    // 有些 MSI 的 InstallLocation 为空（WordCraft/VectorCraft 等），还会按程序名匹配 exe 文件名来结束占用进程。
+    let stopped = crate::uninstall::kill_processes_for_update(&src.program, &kill_dirs);
+    if !stopped.is_empty() {
+        stop_note = format!("已结束占用进程 {} 个；", stopped.len());
+        std::thread::sleep(std::time::Duration::from_millis(1200));
     }
     let old_version = src.local_version.clone();
     let previous_asset = store::index_repo().into_iter().find(|it| !it.version.trim().is_empty() && it.version.trim_start_matches('v').eq_ignore_ascii_case(old_version.trim_start_matches('v')) && (it.program.eq_ignore_ascii_case(&src.program) || it.file == src.asset)).map(|it| it.file).unwrap_or_default();
@@ -766,7 +774,10 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let now = util::now_unix();
     store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，{}退出码 {code}{}。旧安装包保留在仓库 {}；已自动记录追踪 {} 条变化（{}）", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, stop_note, if wait_restart { "（等待重启）" } else { "" }, src.asset, events.len(), trace_note), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;
-    Ok(json!({"ok":success,"code":code,"restart":wait_restart,"message":if wait_restart { "升级完成，需要重启" } else if success { "升级安装程序已正常退出" } else { "安装程序返回非零退出码" }}))
+    let fail_detail = format!("安装程序退出码 {code}（{}）", if installer_note.trim().is_empty() { "静默安装失败" } else { installer_note.trim() });
+    Ok(json!({"ok":success,"code":code,"restart":wait_restart,
+        "message":if wait_restart { "升级完成，需要重启".to_string() } else if success { "升级安装程序已正常退出".to_string() } else { fail_detail.clone() },
+        "error": if success { String::new() } else { fail_detail }}))
 }
 
 /// 把用户选中的文件/目录残留移入隔离区，并将可逆项写入历史存根。

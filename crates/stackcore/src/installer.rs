@@ -73,6 +73,34 @@ fn visible_command(path: &Path) -> std::process::Command {
     c
 }
 
+fn read_log_text(path: &Path) -> String {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let u16s: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&u16s)
+    } else { String::from_utf8_lossy(&bytes).into_owned() }
+}
+
+/// 从 MSI 详细日志里摘出失败附近的有效行，避免结果弹窗只显示笼统的 1603。
+fn msi_log_hint(path: &Path) -> String {
+    let text = read_log_text(path);
+    if text.trim().is_empty() { return String::new(); }
+    let lines: Vec<&str> = text.lines().collect();
+    let noisy = |l: &str| l.contains("Note: 1: 2205") || l.contains("Note: 1: 2228") || l.contains("Note: 1: 1402") || l.contains("Note: 1: 2265") || l.trim().is_empty();
+    let idx = lines.iter().rposition(|l| l.contains("Return value 3") || l.contains("MainEngineThread is returning")).unwrap_or(lines.len().saturating_sub(1));
+    let mut picked: Vec<String> = Vec::new();
+    for l in lines[..=idx].iter().rev() {
+        if noisy(l) { continue; }
+        let t = l.trim();
+        if t.starts_with("MSI (") || t.starts_with("Action ended") || t.starts_with("Note:") || t.starts_with("Error") || t.starts_with("Product:") || t.starts_with("=== ") {
+            picked.push(t.chars().take(220).collect());
+            if picked.len() >= 3 { break; }
+        }
+    }
+    picked.reverse();
+    if picked.is_empty() { String::new() } else { format!("；MSI 日志线索：{}", picked.join(" | ")) }
+}
+
 /// 执行安装包：能给静默参数就静默，否则显示窗口等用户走完。
 /// 返回 (是否静默完成, 退出码, 说明)。
 pub fn run(path: &Path, prefer_silent: bool) -> Result<(bool, i32, String), String> {
@@ -81,9 +109,25 @@ pub fn run(path: &Path, prefer_silent: bool) -> Result<(bool, i32, String), Stri
     let silent = c.is_some();
     if c.is_none() { c = Some(visible_command(path)); }
     let mut cmd = c.unwrap_or_else(|| visible_command(path));
+    let mut msi_log: Option<std::path::PathBuf> = None;
+    if silent && matches!(kind, Kind::Msi) {
+        let dir = crate::paths::data_dir().join("logs");
+        let _ = std::fs::create_dir_all(&dir);
+        let log_path = dir.join(format!("msi-{}-{}.log", crate::util::now_unix(), std::process::id()));
+        cmd.arg("/l*v").arg(&log_path);
+        msi_log = Some(log_path);
+    }
     let status = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
     let code = status.code().unwrap_or(-1);
-    let note = if silent { format!("{} 静默安装", kind.label()) } else { format!("{} 不能静默安装，已显示安装器窗口由你确认", kind.label()) };
+    let mut note = if silent { format!("{} 静默安装", kind.label()) } else { format!("{} 不能静默安装，已显示安装器窗口由你确认", kind.label()) };
+    if let Some(log_path) = &msi_log {
+        if code != 0 {
+            note.push_str(&format!("；MSI 日志：{}", log_path.display()));
+            note.push_str(&msi_log_hint(log_path));
+        } else {
+            let _ = std::fs::remove_file(log_path);
+        }
+    }
     Ok((silent, code, note))
 }
 
