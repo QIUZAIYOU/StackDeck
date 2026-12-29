@@ -2449,13 +2449,14 @@
     render();
   }
 
-  async function bindCapturePanel(root) {
+  async function bindCapturePanel(root, onTraces) {
     const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
     if (!wrap || !st || !go) return;
     bindDraftInput(input, "capture.path");
     const traces = async () => {
       wrap.innerHTML = skeletonListHtml("正在读取追踪记录…", 3);
       try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
+        if (typeof onTraces === "function") { try { onTraces(arr); } catch (_) {} }
         wrap.innerHTML = arr.map((t) => { const name = String(t.installer || "").split(/[\\/]/).pop(); const when = t.created ? new Date(t.created * 1000).toLocaleString() : "—"; return '<div class="trace-row"><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="trace-main"><strong>' + esc(name) + '</strong><span class="small muted" style="display:block">' + esc(when) + ' · ' + ((t.events && t.events.length) || 0) + ' 条变化 · ' + esc(t.note || "") + '</span></span><button class="btn btn-sm" data-trace="' + esc(t.id) + '" type="button">查看清单</button></div>'; }).join("") || emptyHtml("还没有追踪记录", "录制一次安装后，新增、改写和删除项会出现在这里。");
         $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr.ok) return toast(rr.error || "读取失败", true); st.innerHTML = '<div class="small muted" style="padding:8px 0">追踪 ' + esc(rr.trace.id) + ' · ' + (rr.trace.events || []).length + ' 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:280px;overflow:auto">' + esc(JSON.stringify(rr.trace.events || [], null, 2)) + '</pre>'; }; });
       } catch (e) { wrap.innerHTML = emptyHtml("追踪记录读取失败", String(e)); }
@@ -2488,7 +2489,28 @@
     const reinstall = async (file) => { const info = await invoke("app_info"); const path = (info.repo_dir || "").replace(/[\\/]+$/, "") + "\\" + file; if (!(await sdConfirm("运行 " + file + " 并捕获安装前后变化？", { title: "带追踪安装" }))) return; toast("正在录制安装，请在安装器里完成操作…"); const bar = document.createElement("div"); bar.className = "panel"; bar.style.marginTop = "10px"; const host = $("#repo-progress", root) || root; host.appendChild(bar); const r = await runTrackedCapture(path, bar, null); toast(r && r.id ? "安装完成，追踪已保存" : ((r && r.error) || "未完成"), !(r && r.id)); if (r && r.id) setTimeout(() => reloadFresh(), 800); };
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (center) {
-      setStats(root, [String(items.length), String(items.length), "开启", "—"], ["本地仓库中待安装的包", "断网也能装，哈希可核对", "装完自动比对，写入追踪记录", "捕获记录见右侧卡片"]);
+      let centerTraces = [];
+      try { const tr = await invoke("list_traces"); centerTraces = (tr && tr.items) || []; } catch (_) { centerTraces = []; }
+      const paintInstallStats = (arr) => {
+        const list = (arr || centerTraces || []).slice().sort((a, b) => Number(b.created || 0) - Number(a.created || 0));
+        centerTraces = list;
+        const latest = list[0];
+        let recent = "—", recentFoot = "还没有安装追踪记录";
+        if (latest) {
+          const d = new Date(Number(latest.created || 0) * 1000);
+          const pad = (n) => String(n).padStart(2, "0");
+          recent = pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+          const installer = String(latest.installer || "未知安装程序").split(/[\\/]/).pop();
+          recentFoot = installer + " · " + ((latest.events && latest.events.length) || 0) + " 条变化";
+        }
+        setStats(root, [String(items.length), String(items.length), "开启", recent], [
+          "本地仓库中待安装的包",
+          "断网也能装，哈希可核对",
+          list.length ? ("已有 " + list.length + " 条追踪记录，含自动更新") : "装完自动比对，写入追踪记录",
+          recentFoot
+        ]);
+      };
+      paintInstallStats(centerTraces);
       let selectedFile = items[0] ? items[0].file : null;
       let instQuery = "";
       const headingActions = $(".page-heading .heading-actions", root);
@@ -2503,6 +2525,11 @@
         const panel = $(".panel", left);
         if (panel) panel.innerHTML = '<div class="panel-head"><h2>待安装的包</h2><span class="small muted">共 ' + items.length + ' 个 · 点击一行选中</span></div><div class="panel-body" style="max-height:none"><div style="padding:12px 14px 10px"><div class="search" style="max-width:none;min-width:0;width:100%"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg><input id="install-search" type="search" placeholder="按名称、版本或文件名搜索安装包" aria-label="搜索安装包"></div></div><div id="install-package-body"></div></div><div class="panel-foot"><span class="small muted">带追踪安装：拍快照 → 安装 → 比对并写入追踪记录</span><a class="link-btn" href="installers.html">去仓库挑<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a></div>';
       }
+      if (right) {
+        right.innerHTML = '<section class="card" id="install-plan-card"></section>'
+          + '<section class="card" id="install-capture-card"><div class="card-head"><h2>捕获安装</h2><span class="card-note">顶部「捕获安装」按钮可快速打开</span></div><div class="card-body"><div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\\\Downloads\\\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:8px"></div></div></section>'
+          + '<section class="card"><div class="card-head"><h2>安装时要做的事</h2><span class="card-note">每一项都写日志</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div></div></section>';
+      }
       const paintCenter = () => {
         const body = $("#install-package-body", root);
         const vis = items.filter((it) => !instQuery || (String(it.program || "") + " " + String(it.version || "") + " " + String(it.file || "")).toLowerCase().includes(instQuery));
@@ -2514,15 +2541,16 @@
         }
         if (right) {
           const it = vis.find((x) => x.file === selectedFile) || vis[0] || null;
-          right.innerHTML = '<section class="card" id="install-plan-card"><div class="card-head"><h2>这次怎么装</h2><span class="card-note">' + esc(it ? it.program : "未选择安装包") + '</span></div><div class="card-body">' + (it ? '<dl class="kv"><dt>安装包</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.file) + '</dd><dt>版本</dt><dd>' + esc(it.version || "未识别") + '</dd><dt>大小</dt><dd>' + human(it.size) + '</dd><dt>SHA-256</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.sha256 || "") + '</dd><dt>安装方式</dt><dd>带追踪安装：安装前后各拍快照并比对，失败按记录回滚</dd></dl><div class="inline mt-2"><button class="btn btn-signal" id="install-selected-go" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪安装选中包</span></button></div>' : '<p class="small muted">先在左侧选中一个待安装的包。</p>') + '</div></section>'
-            + '<section class="card" id="install-capture-card"><div class="card-head"><h2>捕获安装</h2><span class="card-note">顶部「捕获安装」按钮可快速打开</span></div><div class="card-body"><div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\\\Downloads\\\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:8px"></div></div></section>'
-            + '<section class="card"><div class="card-head"><h2>安装时要做的事</h2><span class="card-note">每一项都写日志</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div></div></section>';
-          const go = $("#install-selected-go", right); if (go && it) go.onclick = () => reinstall(it.file);
+          const planCard = $("#install-plan-card", right);
+          if (planCard) {
+            planCard.innerHTML = '<div class="card-head"><h2>这次怎么装</h2><span class="card-note">' + esc(it ? it.program : "未选择安装包") + '</span></div><div class="card-body">' + (it ? '<dl class="kv"><dt>安装包</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.file) + '</dd><dt>版本</dt><dd>' + esc(it.version || "未识别") + '</dd><dt>大小</dt><dd>' + human(it.size) + '</dd><dt>SHA-256</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(it.sha256 || "") + '</dd><dt>安装方式</dt><dd>带追踪安装：安装前后各拍快照并比对，失败按记录回滚</dd></dl><div class="inline mt-2"><button class="btn btn-signal" id="install-selected-go" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪安装选中包</span></button></div>' : '<p class="small muted">先在左侧选中一个待安装的包。</p>') + '</div>';
+            const go = $("#install-selected-go", planCard); if (go && it) go.onclick = () => reinstall(it.file);
+          }
         }
       };
       const instSearch = $("#install-search", root); if (instSearch) instSearch.oninput = () => { instQuery = instSearch.value.trim().toLowerCase(); paintCenter(); };
       paintCenter();
-      await bindCapturePanel(root);
+      await bindCapturePanel(root, paintInstallStats);
       return;
     }
     setStats(root, [human(total), String(items.length), "—", String(items.length)], ["共 " + items.length + " 个安装包", "断网也能重装", "点「校验全部」检查哈希与 Windows 签名", "按保留策略清理旧版本"]);
