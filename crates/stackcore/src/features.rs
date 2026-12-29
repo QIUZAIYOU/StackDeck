@@ -729,8 +729,12 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     // 安装前关闭占用该程序安装目录的进程（例如正在运行的 Nomo），否则 NSIS 静默安装会返回非零退出码。
     let mut stop_note = String::new();
     let mut kill_dirs: Vec<String> = Vec::new();
+    let mut install_scope: Option<&str> = None;
     if let Ok(programs) = crate::inventory::list_programs() {
         if let Some(inst) = crate::updates::installed_program_for(&src, &programs) {
+            let rk = inst.registry_key.to_uppercase();
+            if rk.starts_with("HKLM::") { install_scope = Some("machine"); }
+            else if rk.starts_with("HKCU::") { install_scope = Some("user"); }
             let loc = inst.install_location.trim().trim_matches('"').to_string();
             if !loc.is_empty() { kill_dirs.push(loc); }
             let icon = inst.display_icon.trim().trim_matches('"').split(',').next().unwrap_or("").trim().to_string();
@@ -759,7 +763,7 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let started = util::now_unix();
     let trace_id = format!("tr-{}", started);
     let installer_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    let (_silent, code, installer_note) = crate::installer::run(&path, true)?;
+    let (_silent, code, installer_note) = crate::installer::run_with_scope(&path, true, install_scope)?;
     crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
     let success = code == 0 || wait_restart;

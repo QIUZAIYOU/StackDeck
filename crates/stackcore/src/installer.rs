@@ -81,51 +81,99 @@ fn read_log_text(path: &Path) -> String {
     } else { String::from_utf8_lossy(&bytes).into_owned() }
 }
 
-/// 从 MSI 详细日志里摘出失败附近的有效行，避免结果弹窗只显示笼统的 1603。
+/// 从 MSI 详细日志里摘出真正有用的失败行（错误码、安装范围提示、失败动作）。
 fn msi_log_hint(path: &Path) -> String {
     let text = read_log_text(path);
     if text.trim().is_empty() { return String::new(); }
-    let lines: Vec<&str> = text.lines().collect();
-    let noisy = |l: &str| l.contains("Note: 1: 2205") || l.contains("Note: 1: 2228") || l.contains("Note: 1: 1402") || l.contains("Note: 1: 2265") || l.trim().is_empty();
-    let idx = lines.iter().rposition(|l| l.contains("Return value 3") || l.contains("MainEngineThread is returning")).unwrap_or(lines.len().saturating_sub(1));
     let mut picked: Vec<String> = Vec::new();
-    for l in lines[..=idx].iter().rev() {
-        if noisy(l) { continue; }
+    for l in text.lines().rev() {
         let t = l.trim();
-        if t.starts_with("MSI (") || t.starts_with("Action ended") || t.starts_with("Note:") || t.starts_with("Error") || t.starts_with("Product:") || t.starts_with("=== ") {
-            picked.push(t.chars().take(220).collect());
-            if picked.len() >= 3 { break; }
+        if t.is_empty() || t.contains("Decrementing counter") || t.contains("Incrementing counter") || t.starts_with("Note: 1: 2205") || t.starts_with("Note: 1: 2228") || t.starts_with("Note: 1: 1402") || t.starts_with("Note: 1: 2265") { continue; }
+        let keep = t.contains("Installation success or error status:") || t.contains("already installed for everyone") || t.contains("already installed for your account") || t.contains("ALLUSERS=1") || t.contains("MSIINSTALLPERUSER") || t.contains("Return value 3") || (t.starts_with("Product:") && t.contains("Error")) || t.starts_with("Error ");
+        if keep {
+            let short: String = t.chars().take(240).collect();
+            if !picked.contains(&short) { picked.push(short); }
+            if picked.len() >= 5 { break; }
         }
     }
     picked.reverse();
     if picked.is_empty() { String::new() } else { format!("；MSI 日志线索：{}", picked.join(" | ")) }
 }
 
+fn msi_command(path: &Path, scope: Option<&str>, log_path: &Path) -> std::process::Command {
+    let mut c = crate::util::quiet_command("msiexec");
+    c.arg("/i").arg(path).args(["/qn", "/norestart"]);
+    match scope {
+        Some("machine") => { c.arg("ALLUSERS=1"); }
+        Some("user") => { c.args(["ALLUSERS=2", "MSIINSTALLPERUSER=1"]); }
+        _ => {}
+    }
+    c.arg("/l*v").arg(log_path);
+    c
+}
+
+fn new_msi_log(prefix: &str) -> std::path::PathBuf {
+    let dir = crate::paths::data_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join(format!("{}-{}-{}.log", prefix, crate::util::now_unix(), std::process::id()))
+}
+
 /// 执行安装包：能给静默参数就静默，否则显示窗口等用户走完。
 /// 返回 (是否静默完成, 退出码, 说明)。
 pub fn run(path: &Path, prefer_silent: bool) -> Result<(bool, i32, String), String> {
+    run_with_scope(path, prefer_silent, None)
+}
+
+/// scope: "machine" = 旧版按全员安装（传 ALLUSERS=1）；"user" = 旧版按当前用户安装（传 ALLUSERS=2 MSIINSTALLPERUSER=1）。
+/// 部分 MSI（ArtCraft 系列）发现旧版属于另一安装范围时，会以 1603 拒绝升级；这里按旧安装范围传参并在 1603 时按日志自动重试。
+pub fn run_with_scope(path: &Path, prefer_silent: bool, scope: Option<&str>) -> Result<(bool, i32, String), String> {
     let kind = sniff(path);
-    let mut c = if prefer_silent { silent_command(path, &kind) } else { None };
-    let silent = c.is_some();
-    if c.is_none() { c = Some(visible_command(path)); }
-    let mut cmd = c.unwrap_or_else(|| visible_command(path));
-    let mut msi_log: Option<std::path::PathBuf> = None;
-    if silent && matches!(kind, Kind::Msi) {
-        let dir = crate::paths::data_dir().join("logs");
-        let _ = std::fs::create_dir_all(&dir);
-        let log_path = dir.join(format!("msi-{}-{}.log", crate::util::now_unix(), std::process::id()));
-        cmd.arg("/l*v").arg(&log_path);
-        msi_log = Some(log_path);
-    }
-    let status = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
-    let code = status.code().unwrap_or(-1);
+    let is_msi = matches!(kind, Kind::Msi);
+    let silent = prefer_silent && (is_msi || kind.silent());
     let mut note = if silent { format!("{} 静默安装", kind.label()) } else { format!("{} 不能静默安装，已显示安装器窗口由你确认", kind.label()) };
-    if let Some(log_path) = &msi_log {
+    let mut log_path: Option<std::path::PathBuf> = None;
+    let mut cmd = if silent && is_msi {
+        let lp = new_msi_log("msi");
+        log_path = Some(lp.clone());
+        msi_command(path, scope, &lp)
+    } else if silent {
+        silent_command(path, &kind).unwrap_or_else(|| visible_command(path))
+    } else {
+        visible_command(path)
+    };
+    let status = cmd.status().map_err(|e| format!("无法启动安装包：{e}"))?;
+    let mut code = status.code().unwrap_or(-1);
+    let mut retried_scope: Option<&str> = None;
+    if is_msi && silent && code == 1603 {
+        let text = log_path.as_ref().map(|p| read_log_text(p)).unwrap_or_default();
+        let lower = text.to_lowercase();
+        let wants_machine = scope != Some("machine") && (lower.contains("already installed for everyone") || lower.contains("allusers=1") || lower.contains("installed for all users"));
+        let wants_user = scope != Some("user") && (lower.contains("installed for your account") || lower.contains("msiinstallperuser") || lower.contains("per-user"));
+        let retry = if wants_machine { Some("machine") } else if wants_user { Some("user") } else { None };
+        if let Some(rs) = retry {
+            retried_scope = Some(rs);
+            let lp2 = new_msi_log("msi-retry");
+            let mut cmd2 = msi_command(path, Some(rs), &lp2);
+            match cmd2.status() {
+                Ok(st2) => {
+                    let code2 = st2.code().unwrap_or(-1);
+                    if let Some(old) = log_path.take() { let _ = std::fs::remove_file(old); }
+                    log_path = Some(lp2);
+                    code = code2;
+                    if code2 == 0 { note = format!("{} 静默安装（按{}范围重试成功）", kind.label(), if rs == "machine" { "全员" } else { "当前用户" }); }
+                }
+                Err(e) => { note.push_str(&format!("；按范围重试启动失败：{e}")); }
+            }
+        }
+    }
+    if let Some(lp) = &log_path {
         if code != 0 {
-            note.push_str(&format!("；MSI 日志：{}", log_path.display()));
-            note.push_str(&msi_log_hint(log_path));
+            let scope_note = if let Some(rs) = retried_scope { format!("；已按{}范围重试仍失败", if rs == "machine" { "全员" } else { "当前用户" }) } else { String::new() };
+            if scope_note.is_empty() || retried_scope.is_some() { note.push_str(&scope_note); }
+            note.push_str(&format!("；MSI 日志：{}", lp.display()));
+            note.push_str(&msi_log_hint(lp));
         } else {
-            let _ = std::fs::remove_file(log_path);
+            let _ = std::fs::remove_file(lp);
         }
     }
     Ok((silent, code, note))
@@ -143,5 +191,26 @@ mod tests {
         assert!(silent_command(t, &Kind::Msi).is_some());
         assert!(silent_command(Path::new("z.exe"), &Kind::Unknown).is_none());
         assert!(silent_command(Path::new("i.exe"), &Kind::Inno).is_some());
+    }
+    #[test]
+    fn msi_command_passes_install_scope_properties() {
+        let args = |scope: Option<&str>| msi_command(Path::new("x.msi"), scope, Path::new("log.txt")).get_args().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>();
+        let machine = args(Some("machine"));
+        assert!(machine.iter().any(|a| a == "ALLUSERS=1"));
+        let user = args(Some("user"));
+        assert!(user.iter().any(|a| a == "ALLUSERS=2"));
+        assert!(user.iter().any(|a| a == "MSIINSTALLPERUSER=1"));
+        let auto = args(None);
+        assert!(!auto.iter().any(|a| a.starts_with("ALLUSERS=")));
+    }
+    #[test]
+    fn msi_log_hint_surfaces_scope_conflict_message() {
+        let p = std::env::temp_dir().join(format!("stackdeck-msi-hint-{}.log", std::process::id()));
+        std::fs::write(&p, "MSI (s) (01:02): Decrementing counter to disable shutdown\r\nAction ended 9: LaunchConditions. Return value 3.\r\nProduct: WordCraft -- This app is already installed for everyone. Choose Everyone to update it, or pass ALLUSERS=1 to msiexec.\r\nInstallation success or error status: 1603.\r\n").unwrap();
+        let hint = msi_log_hint(&p);
+        let _ = std::fs::remove_file(&p);
+        assert!(hint.contains("already installed for everyone"), "hint was: {hint}");
+        assert!(hint.contains("ALLUSERS=1"), "hint was: {hint}");
+        assert!(!hint.contains("Decrementing counter"), "hint was: {hint}");
     }
 }
