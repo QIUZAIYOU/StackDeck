@@ -157,11 +157,12 @@ html.is-admin .admin-chip { display: inline-flex; }
 
 /* ── Page heading ──────────────────────────────────── */
 .page-inner { padding: 22px 30px 26px; }
-.page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.eyebrow { margin-bottom: 3px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .15em; }
-.page-heading h1 { font-family: var(--font-display); font-size: 25px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
-.page-lede { margin-top: 7px; max-width: 56ch; color: var(--muted); font-size: 13px; }
-.heading-actions { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 4px; }
+.page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; align-items: start; }
+.page-heading > div:first-child { display: contents; }
+.page-heading > div:first-child > .eyebrow { grid-column: 1; grid-row: 1; margin-bottom: 3px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .15em; }
+.page-heading h1 { grid-column: 1; grid-row: 2; font-family: var(--font-display); font-size: 25px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.page-lede { grid-column: 1 / -1; grid-row: 3; margin-top: 7px; max-width: none; width: 100%; color: var(--muted); font-size: 13px; }
+.heading-actions { grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; display: flex; align-items: center; gap: 8px; flex: none; padding-top: 4px; }
 .heading-actions .btn { min-height: 34px; }
 
 /* ── Buttons ───────────────────────────────────────── */
@@ -232,6 +233,10 @@ html.is-admin .admin-chip { display: inline-flex; }
 .stat-value { margin-top: 3px; font-family: var(--font-display); font-size: 25px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .stat-value small { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 2px; }
 .stat-foot { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.stat.is-clickable { cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.stat.is-clickable:hover { border-color: var(--btn-hover-border); background: var(--surface-2); }
+.stat.is-clickable:active { transform: translateY(1px); }
+.stat.is-clickable:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .stat.is-signal { border-color: var(--signal-border); background: linear-gradient(180deg, var(--signal-wash-top) 0%, var(--signal-wash-end) 80%); }
 .stat.is-signal .stat-value { color: var(--signal-ink); }
 
@@ -243,6 +248,12 @@ html.is-admin .admin-chip { display: inline-flex; }
 .search input::placeholder { color: var(--muted-2); }
 .search input:focus { outline: none; border-color: var(--signal); box-shadow: 0 0 0 3px var(--focus-ring); }
 .search kbd { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); font-family: var(--font-mono); font-size: 11px; color: var(--muted); background: var(--surface-3); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.search.is-focused input { padding-right: 38px; }
+.search.is-focused kbd { display: none; }
+.search .sd-search-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; display: none; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+.search.is-focused .sd-search-clear { display: inline-flex; }
+.search .sd-search-clear:hover { background: var(--surface-3); color: var(--ink); }
+.search .sd-search-clear .icon { position: static; transform: none; width: 14px; height: 14px; pointer-events: none; }
 .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 500; }
 .chip:hover { background: var(--surface-2); color: var(--ink-2); }

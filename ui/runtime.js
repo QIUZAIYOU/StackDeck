@@ -340,6 +340,65 @@
   function sdConfirm(message, opts) { return sdOpenDialog(Object.assign({ title: "请确认", message: String(message == null ? "" : message) }, opts || {}, { input: false })); }
   function sdAlert(message, opts) { return sdOpenDialog(Object.assign({ title: "提示", message: String(message == null ? "" : message), cancel: false }, opts || {}, { input: false })); }
   function sdPrompt(message, defaultValue, opts) { return sdOpenDialog(Object.assign({ title: "请输入", message: String(message == null ? "" : message), defaultValue: defaultValue == null ? "" : String(defaultValue) }, opts || {}, { input: true })); }
+  // 通用弹窗：带标题、可滚动正文、关闭按钮与自定义操作区，供捕获安装、追踪清单、更新提示与驱动统计复用。
+  function sdShowModal(opts) {
+    const o = opts || {};
+    const id = o.id || "sd-modal";
+    const old = document.getElementById(id); if (old) old.remove();
+    const mask = document.createElement("div");
+    mask.id = id; mask.className = "sd-dialog-mask";
+    mask.setAttribute("role", "dialog"); mask.setAttribute("aria-modal", "true"); mask.setAttribute("aria-label", o.title || "对话框");
+    mask.innerHTML = '<div class="sd-dialog-card"' + (o.width ? ' style="width:' + o.width + '"' : "") + '><div class="sd-dialog-head" style="display:flex;align-items:center;gap:12px"><h3 style="flex:1;min-width:0;margin:0">' + esc(o.title || "") + '</h3>' + (o.closable === false ? "" : '<button class="icon-btn" type="button" data-sd-modal-close aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg></button>') + '</div><div class="sd-dialog-body">' + (o.html || "") + '</div>' + (o.actions ? '<div class="sd-dialog-actions">' + o.actions + '</div>' : "") + '</div>';
+    document.body.appendChild(mask);
+    let closed = false;
+    let onKey = null;
+    const close = () => {
+      if (closed) return; closed = true;
+      if (onKey) document.removeEventListener("keydown", onKey, true);
+      mask.remove();
+      if (typeof o.onClose === "function") { try { o.onClose(); } catch (_) {} }
+    };
+    onKey = (e) => {
+      if (e.key !== "Escape") return;
+      const top = Array.prototype.slice.call(document.querySelectorAll(".sd-dialog-mask")).pop();
+      if (top !== mask) return;
+      e.preventDefault(); e.stopPropagation(); close();
+    };
+    document.addEventListener("keydown", onKey, true);
+    $$("[data-sd-modal-close]", mask).forEach((b) => { b.onclick = close; });
+    mask.addEventListener("mousedown", (e) => { if (e.target === mask) close(); });
+    setTimeout(() => { const first = $("input, select, textarea, button", mask); if (first && first.offsetParent !== null) { try { first.focus(); } catch (_) {} } }, 0);
+    return { mask, body: $(".sd-dialog-body", mask), actions: $(".sd-dialog-actions", mask), close };
+  }
+  /* ── 所有搜索框聚焦时在右侧显示清空按钮，清空后重新触发页面筛选 ── */
+  const ensureSearchClear = (target) => {
+    const inp = target && target.closest ? target.closest(".search input") : null;
+    if (!inp) return;
+    const box = inp.closest(".search"); if (!box) return;
+    let btn = box.querySelector(".sd-search-clear");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button"; btn.className = "sd-search-clear"; btn.setAttribute("aria-label", "清空搜索"); btn.title = "清空搜索";
+      btn.innerHTML = '<svg class="icon" aria-hidden="true"><use href="icons.svg#ic-x"></use></svg>';
+      box.appendChild(btn);
+    }
+    box.classList.add("is-focused");
+  };
+  document.addEventListener("focusin", (e) => ensureSearchClear(e.target));
+  document.addEventListener("focus", (e) => ensureSearchClear(e.target), true);
+  document.addEventListener("pointerdown", (e) => ensureSearchClear(e.target));
+  document.addEventListener("focusout", (e) => {
+    const box = e.target && e.target.closest ? e.target.closest(".search") : null; if (!box) return;
+    setTimeout(() => { if (!box.contains(document.activeElement)) box.classList.remove("is-focused"); }, 0);
+  });
+  document.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".sd-search-clear") : null;
+    if (!btn) return;
+    const box = btn.closest(".search"); const inp = box ? box.querySelector("input") : null;
+    if (!inp) return;
+    if (inp.value !== "") { inp.value = ""; inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); }
+    inp.focus();
+  });
 
   // 屏蔽 WebView2 原生右键菜单（刷新、另存为、打印、更多工具等），输入框仍可用 Ctrl+C / Ctrl+V。
   document.addEventListener("contextmenu", (e) => { e.preventDefault(); }, true);
@@ -1867,6 +1926,66 @@
     if (inList) html += "</ul>";
     return html;
   }
+  // 点击版本号检查到新版本时直接弹出下载安装提示，不再跳转设置页。
+  async function openUpdateDialog(initialView, currentVersion) {
+    let view = initialView || {};
+    let busy = false;
+    let timer = null;
+    const stop = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    const ref = sdShowModal({
+      id: "sd-update-modal",
+      title: "StackDeck 更新",
+      width: "min(620px,100%)",
+      html: '<div id="sd-upd-summary"></div><div id="sd-upd-notes" style="margin-top:10px"></div><div id="sd-upd-status" class="small muted" role="status" style="margin-top:10px;line-height:1.6"></div><div id="sd-upd-bar" style="display:none;height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:8px"><i style="display:block;height:100%;width:0%;border-radius:3px;background:var(--signal-deep)"></i></div>',
+      actions: '<button class="btn btn-sm" type="button" id="sd-upd-later">稍后</button><button class="btn btn-sm btn-signal" type="button" id="sd-upd-install">下载并安装</button>',
+      onClose: () => { busy = false; stop(); }
+    });
+    const summary = $("#sd-upd-summary", ref.mask); const notes = $("#sd-upd-notes", ref.mask); const status = $("#sd-upd-status", ref.mask); const bar = $("#sd-upd-bar", ref.mask); const fill = bar ? bar.querySelector("i") : null; const later = $("#sd-upd-later", ref.mask); const install = $("#sd-upd-install", ref.mask);
+    if (notes && view.notes) notes.innerHTML = '<div class="card" style="padding:10px 12px;max-height:200px;overflow:auto"><div class="small muted" style="margin-bottom:6px">更新说明</div>' + renderReleaseNotes(view.notes) + '</div>';
+    const paint = () => {
+      const phase = view.phase || "available";
+      const ver = view.version ? String(view.version) : "";
+      let head = "发现新版本";
+      if (phase === "downloaded") head = "新版本已就绪";
+      else if (phase === "downloading") head = "正在下载更新";
+      else if (phase === "installing") head = "正在安装更新";
+      else if (phase === "error") head = "更新没有完成";
+      if (summary) summary.innerHTML = '<div style="font-size:15px;font-weight:600">' + head + (ver ? " v" + esc(ver) : "") + '</div><div class="small muted" style="margin-top:4px">当前版本 v' + esc(currentVersion || view.currentVersion || "—") + (ver ? ' → v' + esc(ver) : '') + '</div>';
+      if (status) {
+        if (phase === "downloading") status.textContent = view.total ? ("正在下载更新包：" + (Number(view.downloaded || 0) / 1048576).toFixed(1) + " / " + (Number(view.total) / 1048576).toFixed(1) + " MB · " + (view.progress ?? 0) + "%") : (Number(view.downloaded || 0) > 0 ? ("已下载 " + (Number(view.downloaded) / 1048576).toFixed(1) + " MB…") : "正在连接下载源…");
+        else if (phase === "installing") status.textContent = "更新包已下载并通过签名校验，正在启动安装程序；StackDeck 会自动重启。";
+        else if (phase === "downloaded") status.textContent = "更新包已下载并通过签名校验，点击立即安装即可重启更新。";
+        else if (phase === "error") status.textContent = "更新没有完成：" + (view.error || "请稍后重试。");
+        else status.textContent = "下载并安装后会自动重启 StackDeck，安装过程不需要再手动确认。";
+      }
+      const active = phase === "downloading" || phase === "installing";
+      if (bar) { bar.style.display = phase === "downloading" ? "" : "none"; if (fill) { const pct = Math.max(0, Math.min(100, Number(view.progress ?? 0))); fill.style.width = (view.total && Number(view.total) > 0 ? Math.max(1, pct) : 35) + "%"; } }
+      if (install) { install.disabled = active; install.textContent = phase === "downloading" ? "正在下载…" : phase === "installing" ? "正在安装…" : phase === "downloaded" ? "立即安装" : phase === "error" ? "重试下载" : "下载并安装"; }
+      if (later) later.textContent = active ? "后台继续" : "稍后";
+    };
+    const poll = async () => {
+      if (!busy) return;
+      try { const v = await invoke("get_update_state"); if (v && v.phase) { view = v; paint(); } } catch (_) {}
+      if (busy) timer = setTimeout(poll, 350);
+    };
+    const runInstall = async () => {
+      if (busy) return;
+      busy = true;
+      const cached = view.phase === "downloaded";
+      view = Object.assign({}, view, { phase: cached ? "installing" : "downloading", downloaded: 0, total: null, progress: cached ? 100 : null, error: null });
+      paint(); timer = setTimeout(poll, 300);
+      try { const v = await invoke("install_update"); if (v && v.phase) view = v; }
+      catch (e) {
+        let v = null; try { v = await invoke("get_update_state"); } catch (_) {}
+        if (v && v.phase === "error") view = v; else view = Object.assign({}, view, { phase: "error", error: String(e || "更新没有完成") });
+      }
+      busy = false; stop(); paint();
+    };
+    if (install) install.onclick = runInstall;
+    if (later) later.onclick = () => ref.close();
+    paint();
+  }
+
   async function renderUpdates() {
     const root = $(".page-inner");
     // 先保留设计稿的标题、工具栏与卡片布局，仅把列表区换成行内骨架。
@@ -2381,6 +2500,7 @@
     const hashId = decodeURIComponent((location.hash || "").replace(/^#/, ""));
     const wantedId = (pendingTarget && pendingTarget.id) || hashId; const wantedName = (pendingTarget && pendingTarget.name) || "";
     let filter = "all", query = "", activeId = (progs.find((p) => p.id === wantedId) || progs.find((p) => wantedName && p.name === wantedName) || null)?.id || null, residualItems = [];
+    let pendingScroll = !!(wantedId || wantedName);
     const chipsEl = $(".toolbar .chips", root); const list = $(".library .soft-list", root); const detail = $(".library .detail", root); const ltb = $(".library .list-toolbar", root);
     const paintChips = () => { if (!chipsEl) return; const defs = [["all", "全部", progs.length], ["uninstall", "有卸载器", withUn], ["traced", "已追踪", traced], ["untraced", "未追踪", progs.length - traced]]; chipsEl.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-un-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join(""); };
     const showDetail = async (p) => {
@@ -2438,6 +2558,11 @@
       if (ltb) ltb.innerHTML = '<span>共 <strong>' + progs.length + '</strong> 个程序，显示 <strong>' + visible.length + '</strong> 个</span><span class="inline"><span class="muted">按名称排序</span></span>';
       if (!activeId || !visible.some((p) => p.id === activeId)) activeId = visible[0] ? visible[0].id : null;
       showDetail(visible.find((p) => p.id === activeId) || null);
+      if (pendingScroll) {
+        pendingScroll = false;
+        const row = list && list.querySelector(".soft.is-active");
+        if (row && typeof row.scrollIntoView === "function") setTimeout(() => { try { row.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) { row.scrollIntoView(); } }, 0);
+      }
     };
     const search = $(".toolbar .search input", root); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); render(); };
     paintChips(); if (chipsEl) chipsEl.onclick = (e) => { const b = e.target.closest("[data-un-chip]"); if (!b) return; filter = b.dataset.unChip; paintChips(); render(); };
@@ -2449,7 +2574,7 @@
     render();
   }
 
-  async function bindCapturePanel(root, onTraces) {
+  async function bindCapturePanel(root, onTraces, onViewTrace) {
     const input = $("#cap-path", root); const st = $("#cap-status", root); const go = $("#cap-go", root); const wrap = $("#cap-list", root);
     if (!wrap || !st || !go) return;
     bindDraftInput(input, "capture.path");
@@ -2458,7 +2583,10 @@
       try { const rr = await invoke("list_traces"); const arr = (rr && rr.items) || [];
         if (typeof onTraces === "function") { try { onTraces(arr); } catch (_) {} }
         wrap.innerHTML = arr.map((t) => { const name = String(t.installer || "").split(/[\\/]/).pop(); const when = t.created ? new Date(t.created * 1000).toLocaleString() : "—"; return '<div class="trace-row"><span class="log-i is-ok"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span class="trace-main"><strong>' + esc(name) + '</strong><span class="small muted" style="display:block">' + esc(when) + ' · ' + ((t.events && t.events.length) || 0) + ' 条变化 · ' + esc(t.note || "") + '</span></span><button class="btn btn-sm" data-trace="' + esc(t.id) + '" type="button">查看清单</button></div>'; }).join("") || emptyHtml("还没有追踪记录", "录制一次安装后，新增、改写和删除项会出现在这里。");
-        $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr.ok) return toast(rr.error || "读取失败", true); st.innerHTML = '<div class="small muted" style="padding:8px 0">追踪 ' + esc(rr.trace.id) + ' · ' + (rr.trace.events || []).length + ' 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:280px;overflow:auto">' + esc(JSON.stringify(rr.trace.events || [], null, 2)) + '</pre>'; }; });
+        $$("[data-trace]", wrap).forEach((b) => { b.onclick = async () => {
+          if (typeof onViewTrace === "function") { await onViewTrace(b.dataset.trace); return; }
+          try { const rr = await invoke("load_trace", { id: b.dataset.trace }); if (!rr || !rr.ok) return toast((rr && rr.error) || "读取失败", true); st.innerHTML = '<div class="small muted" style="padding:8px 0">追踪 ' + esc(rr.trace.id) + ' · ' + (rr.trace.events || []).length + ' 条事件</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:280px;overflow:auto">' + esc(JSON.stringify(rr.trace.events || [], null, 2)) + '</pre>'; } catch (e) { toast(String(e), true); }
+        }; });
       } catch (e) { wrap.innerHTML = emptyHtml("追踪记录读取失败", String(e)); }
     };
     go.onclick = async () => {
@@ -2511,13 +2639,30 @@
         ]);
       };
       paintInstallStats(centerTraces);
+      const openTraceDialog = async (id) => {
+        try {
+          const rr = await invoke("load_trace", { id });
+          if (!rr || !rr.ok) return toast((rr && rr.error) || "读取失败", true);
+          const tr = rr.trace || {}; const ev = tr.events || [];
+          const when = tr.created ? new Date(Number(tr.created) * 1000).toLocaleString() : "—";
+          const html = '<div class="small muted" style="margin-bottom:8px">' + esc(when) + ' · ' + ev.length + ' 条事件' + (tr.installer ? ' · ' + esc(String(tr.installer).split(/[\\/]/).pop()) : '') + (tr.note ? ' · ' + esc(tr.note) : '') + '</div>'
+            + '<pre style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:380px;overflow:auto;margin:0">' + esc(JSON.stringify(ev, null, 2)) + '</pre>';
+          sdShowModal({ id: "sd-trace-modal", title: "追踪记录 · " + (tr.id || id), width: "min(760px,100%)", html, actions: '<button class="btn btn-sm" type="button" data-sd-modal-close>关闭</button>' });
+        } catch (e) { toast(String(e), true); }
+      };
+      const openCaptureDialog = () => {
+        const ref = sdShowModal({ id: "sd-capture-modal", title: "捕获安装", width: "min(760px,100%)",
+          html: '<div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\Downloads\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:10px"></div>',
+          actions: '<button class="btn btn-sm" type="button" data-sd-modal-close>关闭</button>' });
+        bindCapturePanel(ref.mask, paintInstallStats, (id) => openTraceDialog(id));
+      };
       let selectedFile = items[0] ? items[0].file : null;
       let instQuery = "";
       const headingActions = $(".page-heading .heading-actions", root);
       if (headingActions) {
         headingActions.innerHTML = '<button class="btn" type="button" id="install-import"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选本地安装包</span></button><button class="btn" type="button" id="install-capture"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>捕获安装</span></button>';
         const ib = $("#install-import", root); if (ib) ib.onclick = importPkg;
-        const cb = $("#install-capture", root); if (cb) cb.onclick = () => { const card = $("#install-capture-card", root); if (card) card.scrollIntoView({ behavior: "smooth", block: "center" }); const inp = $("#cap-path", root); if (inp) inp.focus(); };
+        const cb = $("#install-capture", root); if (cb) cb.onclick = openCaptureDialog;
       }
       const w = $(".wizard", root);
       const left = w ? w.children[0] : null; const right = w ? w.children[1] : null;
@@ -2527,7 +2672,6 @@
       }
       if (right) {
         right.innerHTML = '<section class="card" id="install-plan-card"></section>'
-          + '<section class="card" id="install-capture-card"><div class="card-head"><h2>捕获安装</h2><span class="card-note">顶部「捕获安装」按钮可快速打开</span></div><div class="card-body"><div class="inline" style="flex-wrap:wrap;margin-bottom:10px"><input id="cap-path" class="input code-field" style="flex:1;min-width:220px" placeholder="本地安装程序完整路径，例如 D:\\\\Downloads\\\\AppSetup.exe" spellcheck="false"><button id="cap-go" class="btn btn-sm btn-signal" type="button">开始录制</button></div><div id="cap-status" class="small muted">选择任意本地安装程序，录制安装前后变化；追踪记录保存在本机。</div><div id="cap-list" style="margin-top:8px"></div></div></section>'
           + '<section class="card"><div class="card-head"><h2>安装时要做的事</h2><span class="card-note">每一项都写日志</span></div><div class="card-body"><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div><div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div><div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div></div></section>';
       }
       const paintCenter = () => {
@@ -2550,7 +2694,6 @@
       };
       const instSearch = $("#install-search", root); if (instSearch) instSearch.oninput = () => { instQuery = instSearch.value.trim().toLowerCase(); paintCenter(); };
       paintCenter();
-      await bindCapturePanel(root, paintInstallStats);
       return;
     }
     setStats(root, [human(total), String(items.length), "—", String(items.length)], ["共 " + items.length + " 个安装包", "断网也能重装", "点「校验全部」检查哈希与 Windows 签名", "按保留策略清理旧版本"]);
@@ -2596,37 +2739,93 @@
     const results = await Promise.all([invoke("scan_drivers", { force: false }), invoke("driver_packages").catch((e) => ({ ok: false, error: String(e) }))]);
     const r = results[0]; const pk = results[1];
     if (!r || !r.ok) throw new Error((r && r.error) || "驱动扫描失败");
-    const data = r.data || {}; const drivers = data.drivers || []; const problems = data.problems || [];
+    const data = r.data || {}; const drivers = Array.isArray(data.drivers) ? data.drivers : []; const problems = Array.isArray(data.problems) ? data.problems : [];
     const drvBadge = $(".n-drivers .nav-count"); if (drvBadge) drvBadge.textContent = String(problems.length);
-    const d = pk && pk.ok ? pk.data : {}; const packs = d.packages || []; const fw = d.firmware || [];
+    const d = pk && pk.ok ? (pk.data || {}) : {}; const packs = Array.isArray(d.packages) ? d.packages : []; const fw = Array.isArray(d.firmware) ? d.firmware : [];
     root.innerHTML = PAGE_TEMPLATE;
-    const signed = drivers.filter((x) => x.signed).length;
-    setTopMeta(drivers.length + " 个驱动 · " + problems.length + " 个设备需要处理");
-    setStats(root, [String(drivers.length), String(drivers.length - signed), String(problems.length), String(packs.length)], ["Windows PnP 驱动", "仅通过目录签名的系统驱动会显示为未内嵌", "设备状态不是 OK", "第三方驱动包可在此管理"]);
+    const signed = drivers.filter((x) => x.signed).length; const unsigned = drivers.length - signed;
+    setTopMeta(drivers.length + " 个驱动 · " + problems.length + " 个设备需要处理 · " + fw.length + " 个固件");
+    setStats(root, [String(drivers.length), String(unsigned), String(problems.length), String(packs.length)], ["Windows PnP 驱动", "仅通过目录签名的系统驱动会显示为未内嵌", "设备状态不是 OK", "固件设备 " + fw.length + " 个 · 点击查看清单"]);
     const callout = $(".callout", root); if (callout) callout.style.display = "none";
     const acts = $$(".page-heading .heading-actions .btn", root);
     if (acts[0]) acts[0].onclick = () => reloadFresh();
     if (acts[1]) acts[1].onclick = async () => { acts[1].disabled = true; try { const out = await invoke("create_restore_point", { description: "StackDeck 驱动操作前备份" }); toast(out && out.ok ? "已创建系统还原点" : ((out && out.error) || "还原点创建失败"), !(out && out.ok)); } catch (e) { toast(String(e), true); } finally { acts[1].disabled = false; } };
-    let query = "", active = 0;
     const list = $(".library .soft-list", root); const detail = $(".library .detail", root); const ltb = $(".library .list-toolbar", root);
-    const showDetail = () => {
-      const dr = drivers[active]; if (!detail) return;
-      if (!dr) { detail.innerHTML = emptyHtml("没有驱动", "Windows 没有返回可列出的驱动。"); return; }
-      const prob = problems.length ? problems.map((x) => esc(x.name || x.instance) + "（" + esc(x.status) + "）").join("、") : "没有发现异常设备";
-      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div><h2 class="detail-name">' + esc(dr.name || "未命名设备") + '</h2><p class="detail-pub">' + esc(dr.provider || "未登记") + ' · ' + esc(dr.version || "—") + '</p><div class="detail-tags"><span class="tag ' + (dr.signed ? "tag-ok" : "tag-warn") + '">' + (dr.signed ? "内嵌签名有效" : "未内嵌签名") + '</span><span class="tag tag-muted">' + esc(dr.class || "") + '</span></div></div></div><div class="detail-actions"><button class="btn btn-sm" data-drv-install type="button">从本地安装或更新驱动</button><button class="btn btn-sm" data-drv-update type="button">打开 Windows 更新</button></div></div><div class="detail-body"><div class="block-title">驱动信息</div><dl class="kv"><dt>设备</dt><dd>' + esc(dr.name || "—") + '</dd><dt>厂商</dt><dd>' + esc(dr.provider || "—") + '</dd><dt>版本</dt><dd class="mono">' + esc(dr.version || "—") + '</dd><dt>INF</dt><dd class="mono">' + esc(dr.inf || "—") + '</dd><dt>签名</dt><dd>' + esc(dr.signer || "—") + '</dd></dl><div class="block-title">问题设备</div><p class="small muted">' + prob + '</p><div class="block-title">第三方驱动包（' + packs.length + '）</div><div class="small">' + (packs.map((x) => '<div class="inline" style="justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)"><span class="mono">' + esc(x.published) + ' · ' + esc(x.original || x.provider || "") + '</span><button class="btn btn-sm btn-danger" data-drv-remove="' + esc(x.published) + '" type="button">卸载</button></div>').join("") || '<span class="muted">没有第三方驱动包</span>') + '</div><div class="block-title">固件设备（' + fw.length + '）</div><p class="small muted">' + (fw.map((x) => esc(x.name || "未命名固件") + "（" + esc(x.status || "未知") + "）").join("、") || "没有发现固件设备") + '</p></div>';
+    let filter = "all", query = "";
+    const entries = [];
+    drivers.forEach((dr, i) => entries.push({ key: "driver:" + i, kind: "driver", dr, i }));
+    problems.forEach((x, i) => entries.push({ key: "problem:" + i, kind: "problem", prob: x, i }));
+    packs.forEach((x, i) => entries.push({ key: "package:" + i, kind: "package", pkg: x, i }));
+    fw.forEach((x, i) => entries.push({ key: "firmware:" + i, kind: "firmware", fw: x, i }));
+    let activeKey = entries[0] ? entries[0].key : null;
+    const textOf = (e) => {
+      if (e.kind === "driver") { const x = e.dr; return [x.name, x.provider, x.inf, x.version, x.class, x.signer].filter(Boolean).join(" "); }
+      if (e.kind === "problem") { const x = e.prob; return [x.name, x.status, x.class, x.instance].filter(Boolean).join(" "); }
+      if (e.kind === "package") { const x = e.pkg; return [x.published, x.original, x.provider, x.class, x.version, x.signer].filter(Boolean).join(" "); }
+      const x = e.fw || {}; return [x.name, x.status, x.instance].filter(Boolean).join(" ");
+    };
+    const bindDetailActions = () => {
       const ib = $("[data-drv-install]", detail); if (ib) ib.onclick = async () => { const path = await sdPrompt("输入驱动 INF 文件的完整路径，或包含 INF 的驱动解压目录：", "", { title: "安装或更新驱动" }); if (!path) return; if (!(await sdConfirm("先创建系统还原点，再用 pnputil /add-driver /install 安装或更新驱动。部分设备需要重启后生效。继续吗？", { title: "安装驱动" }))) return; try { const out = await invoke("install_driver_package", { path }); toast(out.ok ? "驱动安装或更新完成" : (out.error || "驱动安装失败"), !out.ok); if (out.ok) await sdAlert(out.output || out.message || "完成", { title: "驱动安装结果" }); } catch (e) { toast(String(e), true); } };
       const ub = $("[data-drv-update]", detail); if (ub) ub.onclick = async () => { const out = await invoke("open_system_page", { kind: "windows_update" }); if (!out || !out.ok) toast("系统没有打开 Windows 更新", true); };
       $$("[data-drv-remove]", detail).forEach((b) => { b.onclick = async () => { const pub = b.dataset.drvRemove; if (!(await sdConfirm("卸载驱动包 " + pub + "？\n这会从系统驱动存储删除它并卸载绑定设备，相关硬件可能停止工作，直到重启或重新安装驱动。继续前会创建系统还原点。", { title: "卸载驱动包", danger: true }))) return; b.disabled = true; try { const out = await invoke("uninstall_driver_package", { published: pub }); toast(out && out.ok ? "驱动包已卸载" : ((out && out.error) || "卸载失败"), !(out && out.ok)); if (out && out.ok) await sdAlert(out.output || out.message || "完成", { title: "驱动卸载结果" }); } catch (e) { toast(String(e), true); } finally { b.disabled = false; } }; });
     };
-    const paint = () => {
-      if (ltb) ltb.innerHTML = '<span>驱动清单 <strong>' + drivers.length + '</strong> 条</span><span class="small muted">全部列出' + (data.scanned_at ? " · 读取于 " + new Date(data.scanned_at * 1000).toLocaleTimeString() : "") + '</span>';
-      const visible = drivers.map((dr, i) => ({ dr, i })).filter(({ dr }) => !query || (String(dr.name || "") + " " + String(dr.provider || "") + " " + String(dr.inf || "")).toLowerCase().includes(query));
-      if (list) list.innerHTML = visible.map(({ dr, i }) => '<article class="soft' + (i === active ? " is-active" : "") + '" data-driver-index="' + i + '"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(dr.name || "未命名设备") + '</span><span class="tag ' + (dr.signed ? "tag-ok" : "tag-warn") + '">' + (dr.signed ? "有效" : "未内嵌") + '</span><span class="tag tag-muted">' + esc(dr.class || "") + '</span></div><div class="soft-sub"><span>' + esc(dr.provider || "未登记厂商") + '</span><span class="dot"></span><span class="mono">' + esc(dr.version || "—") + '</span><span class="dot"></span><span class="mono">' + esc(dr.inf || "") + '</span></div></div><div class="soft-side"><span class="version-chip">' + esc(dr.version || "—") + '</span></div><svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>').join("") || emptyHtml("没有匹配的驱动", "换个搜索条件。");
-      showDetail();
+    const showDetail = (entry) => {
+      if (!detail) return;
+      if (!entry) { detail.innerHTML = emptyHtml("没有匹配的项目", "换个筛选条件或清空搜索。"); return; }
+      if (entry.kind === "driver") {
+        const dr = entry.dr;
+      const prob = problems.length ? problems.map((x) => esc(x.name || x.instance) + "（" + esc(x.status) + "）").join("、") : "没有发现异常设备";
+      detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div><h2 class="detail-name">' + esc(dr.name || "未命名设备") + '</h2><p class="detail-pub">' + esc(dr.provider || "未登记") + ' · ' + esc(dr.version || "—") + '</p><div class="detail-tags"><span class="tag ' + (dr.signed ? "tag-ok" : "tag-warn") + '">' + (dr.signed ? "内嵌签名有效" : "未内嵌签名") + '</span><span class="tag tag-muted">' + esc(dr.class || "") + '</span></div></div></div><div class="detail-actions"><button class="btn btn-sm" data-drv-install type="button">从本地安装或更新驱动</button><button class="btn btn-sm" data-drv-update type="button">打开 Windows 更新</button></div></div><div class="detail-body"><div class="block-title">驱动信息</div><dl class="kv"><dt>设备</dt><dd>' + esc(dr.name || "—") + '</dd><dt>厂商</dt><dd>' + esc(dr.provider || "—") + '</dd><dt>版本</dt><dd class="mono">' + esc(dr.version || "—") + '</dd><dt>INF</dt><dd class="mono">' + esc(dr.inf || "—") + '</dd><dt>签名</dt><dd>' + esc(dr.signer || "—") + '</dd></dl><div class="block-title">问题设备</div><p class="small muted">' + prob + '</p><div class="block-title">第三方驱动包（' + packs.length + '）</div><div class="small">' + (packs.map((x) => '<div class="inline" style="justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)"><span class="mono">' + esc(x.published) + ' · ' + esc(x.original || x.provider || "") + '</span><button class="btn btn-sm btn-danger" data-drv-remove="' + esc(x.published) + '" type="button">卸载</button></div>').join("") || '<span class="muted">没有第三方驱动包</span>') + '</div><div class="block-title">固件设备（' + fw.length + '）</div><p class="small muted">' + (fw.map((x) => esc(x.name || "未命名固件") + "（" + esc(x.status || "未知") + "）").join("、") || "没有发现固件设备") + '</p></div>';
+      } else if (entry.kind === "firmware") {
+        const x = entry.fw || {};
+        detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div><h2 class="detail-name">' + esc(x.name || "未命名固件") + '</h2><p class="detail-pub">' + esc(x.status || "未知状态") + '</p><div class="detail-tags"><span class="tag tag-muted">固件设备</span></div></div></div></div><div class="detail-body"><div class="block-title">固件信息</div><dl class="kv"><dt>设备</dt><dd>' + esc(x.name || "—") + '</dd><dt>状态</dt><dd>' + esc(x.status || "—") + '</dd><dt>实例 ID</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(x.instance || "—") + '</dd></dl><p class="small muted" style="margin-top:10px">这里只读取 Windows 的固件设备清单，不附带在线升级信息；需要更新固件时请使用设备厂商的工具。</p></div>';
+      } else if (entry.kind === "package") {
+        const x = entry.pkg || {};
+        detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span><div><h2 class="detail-name">' + esc(x.original || x.published || "驱动包") + '</h2><p class="detail-pub">' + esc(x.provider || "未登记厂商") + ' · ' + esc(x.version || "—") + '</p><div class="detail-tags"><span class="tag tag-ok">第三方驱动包</span><span class="tag tag-muted">' + esc(x.class || "") + '</span></div></div></div><div class="detail-actions"><button class="btn btn-sm btn-danger" data-drv-remove="' + esc(x.published || "") + '" type="button">卸载驱动包</button></div></div><div class="detail-body"><div class="block-title">驱动包信息</div><dl class="kv"><dt>发布名称</dt><dd class="mono">' + esc(x.published || "—") + '</dd><dt>原始名称</dt><dd class="mono">' + esc(x.original || "—") + '</dd><dt>厂商</dt><dd>' + esc(x.provider || "—") + '</dd><dt>类别</dt><dd>' + esc(x.class || "—") + '</dd><dt>版本</dt><dd class="mono">' + esc(x.version || "—") + '</dd><dt>签名</dt><dd>' + esc(x.signer || "—") + '</dd></dl></div>';
+      } else {
+        const x = entry.prob || {};
+        detail.innerHTML = '<div class="detail-head"><div class="detail-id"><span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><div><h2 class="detail-name">' + esc(x.name || x.instance || "未命名设备") + '</h2><p class="detail-pub">' + esc(x.status || "异常") + '</p><div class="detail-tags"><span class="tag tag-danger">缺驱动或设备异常</span><span class="tag tag-muted">' + esc(x.class || "") + '</span></div></div></div><div class="detail-actions"><button class="btn btn-sm" data-drv-update type="button">打开 Windows 更新</button></div></div><div class="detail-body"><div class="block-title">设备信息</div><dl class="kv"><dt>设备</dt><dd>' + esc(x.name || "—") + '</dd><dt>状态</dt><dd>' + esc(x.status || "—") + '</dd><dt>类别</dt><dd>' + esc(x.class || "—") + '</dd><dt>实例 ID</dt><dd class="mono" style="overflow-wrap:anywhere">' + esc(x.instance || "—") + '</dd></dl></div>';
+      }
+      bindDetailActions();
     };
+    const rowHtml = (e) => {
+      const activeClass = e.key === activeKey ? " is-active" : "";
+      if (e.kind === "driver") { const dr = e.dr; return '<article class="soft' + activeClass + '" data-driver-key="' + esc(e.key) + '"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(dr.name || "未命名设备") + '</span><span class="tag ' + (dr.signed ? "tag-ok" : "tag-warn") + '">' + (dr.signed ? "内嵌签名" : "未内嵌") + '</span><span class="tag tag-muted">' + esc(dr.class || "") + '</span></div><div class="soft-sub"><span>' + esc(dr.provider || "未登记厂商") + '</span><span class="dot"></span><span class="mono">' + esc(dr.version || "—") + '</span><span class="dot"></span><span class="mono">' + esc(dr.inf || "") + '</span></div></div><div class="soft-side"><span class="version-chip">' + esc(dr.version || "—") + '</span></div><svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>'; }
+      if (e.kind === "firmware") { const x = e.fw || {}; return '<article class="soft' + activeClass + '" data-driver-key="' + esc(e.key) + '"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(x.name || "未命名固件") + '</span><span class="tag tag-muted">固件</span></div><div class="soft-sub"><span>' + esc(x.status || "未知状态") + '</span><span class="dot"></span><span class="mono" style="overflow-wrap:anywhere">' + esc(x.instance || "") + '</span></div></div><div class="soft-side"><span class="version-chip">固件</span></div><svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>'; }
+      if (e.kind === "package") { const x = e.pkg || {}; return '<article class="soft' + activeClass + '" data-driver-key="' + esc(e.key) + '"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-shield"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(x.original || x.published || "驱动包") + '</span><span class="tag tag-muted">驱动包</span></div><div class="soft-sub"><span>' + esc(x.provider || "未登记厂商") + '</span><span class="dot"></span><span class="mono">' + esc(x.published || "") + '</span></div></div><div class="soft-side"><span class="version-chip">' + esc(x.version || "—") + '</span></div><svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>'; }
+      const x = e.prob || {}; return '<article class="soft' + activeClass + '" data-driver-key="' + esc(e.key) + '"><span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-alert"></use></svg></span><div class="soft-main"><div class="soft-title"><span class="soft-name">' + esc(x.name || x.instance || "未命名设备") + '</span><span class="tag tag-danger">' + esc(x.status || "异常") + '</span><span class="tag tag-muted">' + esc(x.class || "") + '</span></div><div class="soft-sub"><span class="mono" style="overflow-wrap:anywhere">' + esc(x.instance || "") + '</span></div></div><div class="soft-side"><span class="version-chip">异常</span></div><svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg></article>';
+    };
+    const paint = () => {
+      const visible = entries.filter((e) => {
+        if (filter === "unsigned") { if (e.kind !== "driver" || e.dr.signed) return false; }
+        else if (filter !== "all" && e.kind !== filter) return false;
+        if (query && !textOf(e).toLowerCase().includes(query)) return false;
+        return true;
+      });
+      if (!visible.some((e) => e.key === activeKey)) activeKey = visible[0] ? visible[0].key : null;
+      if (ltb) ltb.innerHTML = '<span>共 <strong>' + entries.length + '</strong> 项，显示 <strong>' + visible.length + '</strong> 项</span><span class="small muted">' + (data.scanned_at ? "驱动读取于 " + new Date(data.scanned_at * 1000).toLocaleTimeString() : "") + '</span>';
+      if (list) list.innerHTML = visible.map(rowHtml).join("") || emptyHtml("没有匹配的项目", "换个筛选条件或清空搜索。");
+      showDetail(visible.find((e) => e.key === activeKey) || null);
+    };
+    if (list) list.onclick = (e) => { const row = e.target.closest("[data-driver-key]"); if (!row) return; activeKey = row.dataset.driverKey; paint(); };
     const search = $(".toolbar .search input", root); if (search) search.oninput = () => { query = search.value.trim().toLowerCase(); paint(); };
-    const chips = $(".toolbar .chips", root); if (chips) chips.innerHTML = '<button class="chip is-on" type="button">全部<span class="count">' + drivers.length + '</span></button><button class="chip" type="button">有内嵌签名<span class="count">' + signed + '</span></button>';
-    if (list) list.onclick = (e) => { const row = e.target.closest("[data-driver-index]"); if (!row) return; active = Number(row.dataset.driverIndex); paint(); };
+    const chips = $(".toolbar .chips", root);
+    const paintChips = () => { if (!chips) return; const defs = [["all", "全部", entries.length], ["driver", "驱动", drivers.length], ["firmware", "固件", fw.length], ["package", "驱动包", packs.length], ["problem", "缺驱动", problems.length], ["unsigned", "未内嵌签名", unsigned]]; chips.innerHTML = defs.map(([k, l, n]) => '<button class="chip' + (filter === k ? " is-on" : "") + '" data-drv-chip="' + k + '" type="button">' + l + '<span class="count">' + n + '</span></button>').join(""); };
+    if (chips) chips.onclick = (e) => { const b = e.target.closest("[data-drv-chip]"); if (!b) return; filter = b.dataset.drvChip; paintChips(); paint(); };
+    const statCards = $$(".stats .stat", root);
+    const itemRow = (title, meta, tag) => '<div style="padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);overflow-wrap:anywhere"><div class="inline" style="justify-content:space-between;gap:8px"><strong style="font-size:12.5px">' + esc(title) + '</strong>' + (tag || "") + '</div>' + (meta ? '<div class="small muted mono" style="margin-top:2px">' + esc(meta) + '</div>' : "") + '</div>';
+    const openList = (title, rows) => sdOpenDialog({ title, html: rows.length ? '<div class="small" style="display:flex;flex-direction:column;gap:6px">' + rows.join("") + '</div>' : '<p class="small muted" style="margin:0">没有符合条件的条目。</p>', cancel: false, okText: "关闭" });
+    const bindStat = (card, handler) => { if (!card) return; card.classList.add("is-clickable"); card.setAttribute("role", "button"); card.setAttribute("tabindex", "0"); card.onclick = handler; card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handler(); } }; };
+    bindStat(statCards[0], () => openList("已安装驱动（" + drivers.length + "）", drivers.map((dr) => itemRow(dr.name || "未命名设备", [dr.provider || "未登记厂商", dr.version || "—", dr.inf || ""].filter(Boolean).join(" · "), '<span class="tag ' + (dr.signed ? "tag-ok" : "tag-warn") + '">' + (dr.signed ? "内嵌签名" : "未内嵌") + '</span>'))));
+    bindStat(statCards[1], () => openList("未内嵌签名（" + unsigned + "）", drivers.filter((dr) => !dr.signed).map((dr) => itemRow(dr.name || "未命名设备", [dr.provider || "未登记厂商", dr.version || "—", dr.inf || ""].filter(Boolean).join(" · "), '<span class="tag tag-warn">未内嵌</span>'))));
+    bindStat(statCards[2], () => openList("设备异常（" + problems.length + "）", problems.map((x) => itemRow(x.name || x.instance || "未命名设备", [x.status || "未知状态", x.class || "", x.instance || ""].filter(Boolean).join(" · "), '<span class="tag tag-danger">' + esc(x.status || "异常") + '</span>'))));
+    bindStat(statCards[3], () => {
+      const rows = [];
+      packs.forEach((x) => rows.push(itemRow(x.original || x.published || "驱动包", [x.provider || "", x.version || "", x.published || ""].filter(Boolean).join(" · "), '<span class="tag tag-muted">驱动包</span>')));
+      fw.forEach((x) => rows.push(itemRow(x.name || "未命名固件", [x.status || "", x.instance || ""].filter(Boolean).join(" · "), '<span class="tag tag-muted">固件</span>')));
+      openList("驱动包与固件（" + packs.length + " 个包 · " + fw.length + " 个固件）", rows);
+    });
+    paintChips();
     paint();
   }
 
@@ -3022,7 +3221,7 @@
     saveNavCounts();
     runPageCleanups();
     if (updateStateUnlisten) { try { updateStateUnlisten(); } catch (_) {} updateStateUnlisten = null; }
-    $$("#sd-dialog-mask, #web-edit-dialog, #up-result-mask, #mig-progress-mask").forEach((el) => el.remove());
+    $$("#sd-dialog-mask, #web-edit-dialog, #up-result-mask, #mig-progress-mask, #sd-capture-modal, #sd-trace-modal, #sd-update-modal").forEach((el) => el.remove());
     const rail = $(".rail"); const newRail = doc.querySelector(".rail");
     if (rail && newRail) { const act = newRail.getAttribute("data-active"); if (act != null) rail.setAttribute("data-active", act); }
     const crumb = $(".topbar .crumb-current"); const newCrumb = doc.querySelector(".topbar .crumb-current");
@@ -3109,10 +3308,8 @@
             try {
               const v = await invoke("check_for_update", { manual: true });
               const ver = v && v.version ? String(v.version) : "";
-              if (v && (v.phase === "available" || v.phase === "downloaded")) {
-                toast("发现新版本" + (ver ? " v" + ver : "") + "，正在打开更新设置…");
-                await goPage("settings.html");
-                setTimeout(() => { const sec = document.querySelector("#update"); if (sec) sec.scrollIntoView({ block: "start" }); }, 350);
+              if (v && (v.phase === "available" || v.phase === "downloaded" || v.phase === "downloading" || v.phase === "installing")) {
+                openUpdateDialog(v, version);
               } else if (v && v.phase === "upToDate") {
                 toast("已是最新版本 v" + version);
               } else if (v && v.phase === "checking") {
