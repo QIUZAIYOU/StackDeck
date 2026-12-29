@@ -3025,11 +3025,53 @@
           if (ls.settings.language === "en-US") window.__sdLang = "en-US";
         }
       } catch (_) {}
+      const bindRailVersionCheck = (version) => {
+        let checking = false;
+        $$(".rail-version").forEach((el) => {
+          el.textContent = "v" + version;
+          el.setAttribute("role", "button");
+          el.setAttribute("tabindex", "0");
+          el.setAttribute("title", "点击检查 StackDeck 更新");
+          el.setAttribute("aria-label", "当前版本 v" + version + "，点击检查更新");
+          el.classList.add("is-checkable");
+          const run = async () => {
+            if (checking) return;
+            checking = true;
+            const original = el.textContent;
+            el.textContent = "检查中…";
+            toast("正在检查 StackDeck 更新…");
+            try {
+              const v = await invoke("check_for_update", { manual: true });
+              const ver = v && v.version ? String(v.version) : "";
+              if (v && (v.phase === "available" || v.phase === "downloaded")) {
+                toast("发现新版本" + (ver ? " v" + ver : "") + "，正在打开更新设置…");
+                await goPage("settings.html");
+                setTimeout(() => { const sec = document.querySelector("#update"); if (sec) sec.scrollIntoView({ block: "start" }); }, 350);
+              } else if (v && v.phase === "upToDate") {
+                toast("已是最新版本 v" + version);
+              } else if (v && v.phase === "checking") {
+                toast("正在检查更新…");
+              } else if (v && v.phase === "error") {
+                toast("检查更新失败：" + (v.error || "请稍后重试"), true);
+              } else {
+                toast("检查更新完成");
+              }
+            } catch (e) {
+              toast("检查更新失败：" + String(e || "请稍后重试"), true);
+            } finally {
+              checking = false;
+              el.textContent = original;
+            }
+          };
+          el.onclick = run;
+          el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } };
+        });
+      };
       try {
         const ai = await invoke("app_info");
         if (ai && ai.ok && ai.version) {
           const version = String(ai.version);
-          $$(".rail-version").forEach((el) => { el.textContent = "v" + version; });
+          bindRailVersionCheck(version);
           const aboutVer = $("#about .version-chip"); if (aboutVer) aboutVer.textContent = "v" + version;
           $$(".footer-bar .mono").forEach((el) => { if (el.textContent.startsWith("StackDeck v")) el.textContent = el.textContent.replace(/StackDeck v\S+/, "StackDeck v" + version); });
         }

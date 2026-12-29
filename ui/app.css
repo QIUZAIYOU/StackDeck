@@ -83,6 +83,9 @@ h1, h2, h3, h4, p { margin: 0; }
 .rail-link span { display: inline-flex; align-items: center; line-height: 1; transform: translateY(-1px); }
 .rail-link:hover { color: #F1FAF6; }
 .rail-version { color: var(--rail-muted); font-size: 11px; font-family: var(--font-mono); }
+.rail-version.is-checkable { cursor: pointer; border-radius: 4px; padding: 2px 4px; margin: -2px -4px; transition: color var(--dur-fast) var(--ease); }
+.rail-version.is-checkable:hover { color: #F1FAF6; text-decoration: underline; }
+.rail-version.is-checkable:focus-visible { outline: 2px solid var(--signal-bright); outline-offset: 1px; }
 
 /* ── Topbar ────────────────────────────────────────── */
 /* 顶栏兼作自绘标题栏：整条可拖动窗口，右侧自绘最小化/最大化/关闭 */
