@@ -12,11 +12,14 @@ pub struct SettingsState {
     pub section: usize,
     pub scroll_to: Option<usize>,
     pub query: String,
+    pub data_dir_input: String,
+    pub repo_dir_input: String,
+    pub dirs_ready: bool,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
-        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new() }
+        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false }
     }
 }
 
@@ -44,6 +47,10 @@ thread_local! {
 }
 
 fn setting_row(ui: &mut Ui<'_>, name: &str, desc: &str, f: impl FnOnce(&mut Ui<'_>)) {
+    setting_row_ctl(ui, name, desc, 260.0, f);
+}
+
+fn setting_row_ctl(ui: &mut Ui<'_>, name: &str, desc: &str, ctl_w: f32, f: impl FnOnce(&mut Ui<'_>)) {
     let t = ui.theme();
     let first = SETTING_ROW_SEQ.with(|c| { let v = c.get(); c.set(v + 1); v == 0 });
     // 设计稿 .setting-row：第一行无上边线，其余行以 row-line 分隔
@@ -57,7 +64,7 @@ fn setting_row(ui: &mut Ui<'_>, name: &str, desc: &str, f: impl FnOnce(&mut Ui<'
                 });
             }
         });
-        ui.column().w(260.0).items_end().children(f);
+        ui.column().w(ctl_w).items_end().children(f);
     });
 }
 
@@ -131,6 +138,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     ui.text("改动即时生效").text_sm();
                 });
         });
+    if !app.settings_page.dirs_ready {
+        app.settings_page.data_dir_input = stackcore::paths::data_dir().to_string_lossy().to_string();
+        app.settings_page.repo_dir_input = stackcore::paths::repo_dir().to_string_lossy().to_string();
+        app.settings_page.dirs_ready = true;
+    }
     let q = app.settings_page.query.trim().to_lowercase();
     let card_vis: [bool; 14] = std::array::from_fn(|i| q.is_empty() || CARD_KEYS[i].to_lowercase().contains(&q));
     let group_vis: [bool; 12] = std::array::from_fn(|i| group_cards(i).iter().any(|&c| card_vis[c]));

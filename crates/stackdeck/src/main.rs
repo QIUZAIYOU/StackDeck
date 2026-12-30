@@ -69,6 +69,9 @@ pub enum Msg {
     BgChecked(usize),
     SelfUpdateChecked(Result<Option<updater::UpdateInfo>, String>, bool),
     SelfUpdateReady(Result<std::path::PathBuf, String>),
+    UpgradeProgress { key: String, done: usize, total: usize, label: String, ok: bool, text: String, running: bool },
+    UpgradeBatchDone { summary: String, cancelled: bool },
+    SourceGuesses(Vec<(String, String, String)>),
 }
 
 pub struct AppState {
@@ -221,6 +224,8 @@ impl AppState {
                 }
             }
             Msg::Done(r) => {
+                let was_settings_busy = self.settings_page.busy;
+                if was_settings_busy { self.settings_page.dirs_ready = false; }
                 self.install.busy = false;
                 self.uninstall.busy = false;
                 self.updates.busy = false;
@@ -236,6 +241,29 @@ impl AppState {
                     Err(e) => self.notify(e, true),
                 }
                 self.need_reload = true;
+            }
+            Msg::UpgradeProgress { key, done, total, label, ok, text, running } => {
+                let u = &mut self.updates;
+                u.batch_done = done;
+                u.batch_total = total;
+                u.batch_current = label;
+                if running { u.running_key = Some(key); }
+                else { u.running_key = None; u.row_progress.insert(key, (ok, text)); }
+            }
+            Msg::UpgradeBatchDone { summary, cancelled } => {
+                let u = &mut self.updates;
+                u.batch_running = false;
+                u.batch_cancel = None;
+                u.running_key = None;
+                u.last_summary = Some(summary.clone());
+                if !summary.is_empty() { self.notify(summary, cancelled); }
+                self.need_reload = true;
+            }
+            Msg::SourceGuesses(list) => {
+                self.sources.busy = false;
+                let n = list.len();
+                self.sources.guesses = list;
+                if n == 0 { self.notify("没有猜出可用的更新源".to_string(), false); } else { self.notify(format!("猜出 {} 条候选更新源", n), false); }
             }
             Msg::Refresh(r) => match r {
                 Ok(text) => self.notify(text, false),

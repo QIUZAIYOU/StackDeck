@@ -9,6 +9,7 @@ use super::{Tone, page_header, stats_row, panel, card, empty_state, callout, chi
 pub struct SourcesState {
     pub tab: u8,
     pub filter: u8,
+    pub guesses: Vec<(String, String, String)>,
     pub query: String,
     pub busy: bool,
     pub show_add: bool,
@@ -121,6 +122,18 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         "统一管理 GitHub、Winget、Chocolatey、Scoop 和网页更新源。GitHub 源可直接粘贴仓库名或链接添加；同一程序多源有更新时取最高版本，并以更新日志里的稳定版约束灰度版本。",
         |ui| {
             if ui.button("添加").primary().icon(IconName::Plus).clicked() { app.sources.show_add = !app.sources.show_add; }
+            if ui.button("猜仓库").outline().icon(IconName::Link).disabled(app.sources.busy).clicked() {
+                app.sources.busy = true;
+                crate::spawn_job(ui, &app.tx, || {
+                    let programs = stackcore::inventory::list_programs().unwrap_or_default();
+                    let mut out: Vec<(String, String, String)> = Vec::new();
+                    for p in &programs {
+                        if let Some(repo) = updates::lookup_known(&p.name) { out.push((p.name.clone(), repo, "已知清单命中".into())); }
+                        else { for (repo, why) in updates::guess_repo(p) { out.push((p.name.clone(), repo, why)); } }
+                    }
+                    Msg::SourceGuesses(out)
+                });
+            }
             if ui.button("全部核对").outline().icon(IconName::Sync).disabled(app.sources.busy).loading(app.sources.busy).clicked() {
                 app.sources.busy = true;
                 crate::spawn_job(ui, &app.tx, || match super::inventory::check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
@@ -161,6 +174,35 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         if app.sources.busy { let _ = ui.spinner(); ui.text("正在核对更新源…").text_sm().muted(); }
     });
     if app.sources.show_add { add_panels(app, ui); }
+    if !app.sources.guesses.is_empty() {
+        let guesses = app.sources.guesses.clone();
+        let mut add_pick: Option<(String, String)> = None;
+        let mut dismiss = false;
+        card(ui, "猜仓库结果", &format!("{} 条候选 · 核对后自动登记", guesses.len()), |ui| {
+            ui.row().w_fill().items_center().children(|ui| {
+                let _ = ui.text("按程序名/发布者/安装信息推测可能的 GitHub 仓库；低置信度结果请先确认再添加。").text_size(12.0).muted();
+                ui.spacer();
+                if ui.button("收起").ghost().small().clicked() { dismiss = true; }
+            });
+            ui.scroll().w_fill().max_h(240.0).children(|ui| {
+                ui.column().w_fill().gap(0.0).children(|ui| {
+                    for (program, repo, why) in guesses.iter().take(80) {
+                        ui.row().w_fill().gap(8.0).items_center().px(8.0).py(6.0).children(|ui| {
+                            let _ = ui.text(program).text_size(12.0).w_fill().truncate();
+                            let _ = ui.text(repo).text_size(12.0).mono().w(220.0).truncate();
+                            let _ = ui.text(why).text_size(11.0).muted().w(180.0).truncate();
+                            if ui.button("添加并核对").small().outline().disabled(app.sources.busy).clicked() { add_pick = Some((program.clone(), repo.clone())); }
+                        });
+                    }
+                });
+            });
+        });
+        if dismiss { app.sources.guesses.clear(); }
+        if let Some((program, repo)) = add_pick {
+            app.sources.busy = true;
+            crate::spawn_job(ui, &app.tx, move || match add_github(&repo, &program) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+        }
+    }
     let q = app.sources.query.trim().to_lowercase();
     match app.sources.tab {
         0 => github_tab(app, ui, &q),

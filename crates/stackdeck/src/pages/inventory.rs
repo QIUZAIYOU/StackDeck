@@ -9,7 +9,26 @@ use super::{Tone, panel, card, list_panel, list_toolbar_panel, detail_panel, kv,
 #[derive(Default)]
 pub struct SoftwareState { pub query: String, pub selected: Option<String>, pub filter: u8 }
 #[derive(Default)]
-pub struct UpdatesState { pub query: String, pub show_all: bool, pub busy: bool, pub kind_filter: u8 }
+pub struct UpdatesState {
+    pub query: String,
+    pub show_all: bool,
+    pub busy: bool,
+    pub kind_filter: u8,
+    pub selected: std::collections::HashSet<String>,
+    pub manual_order: Vec<String>,
+    pub selection_ready: bool,
+    pub sort: u8,
+    pub detail_key: Option<String>,
+    pub batch_request: bool,
+    pub batch_running: bool,
+    pub batch_done: usize,
+    pub batch_total: usize,
+    pub batch_current: String,
+    pub batch_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub row_progress: std::collections::HashMap<String, (bool, String)>,
+    pub running_key: Option<String>,
+    pub last_summary: Option<String>,
+}
 #[derive(Default)]
 pub struct HistoryState { pub query: String, pub selected: Option<String>, pub filter: u8 }
 #[derive(Default)]
@@ -86,6 +105,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             registry: p.registry_key.clone(), size: p.size_kb * 1024, install_date: p.install_date.clone(), repo: p.repo.clone(),
         });
     }
+    rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     let cat_count = |f: u8| app.programs.iter().filter(|p| super::app_category(p) == f).count();
     let recent_n = app.programs.iter().filter(|p| super::is_recent_install(p)).count();
     let chips: [(&str, u8, usize); 5] = [
@@ -323,20 +343,90 @@ fn kind_filter_num(kind: &str) -> u8 {
     match kind { "GitHub" => 1, "网页" => 2, "Winget" => 3, "Chocolatey" => 4, "Scoop" => 5, _ => 0 }
 }
 
+fn update_row(
+    ui: &mut Ui<'_>, key: &str, program: &str, tags: &[(&str, Tone)], sub: &str, ver: &str,
+    checked: &mut bool, order: Option<usize>, active: bool, running: bool, result: Option<&(bool, String)>,
+) -> (bool, bool) {
+    let t = ui.theme();
+    let row_bg = if active { if t.is_dark() { cpui::Color::hex(0x122C23) } else { cpui::Color::hex(0xEFF8F4) } } else { t.surface };
+    let hover_bg = if t.is_dark() { cpui::Color::hex(0x14211C) } else { cpui::Color::hex(0xF8FBFA) };
+    let mut toggled = false;
+    let clicked = ui.key(key, |ui| {
+        let (_, resp) = ui.container(cpui::Style::row().w_fill().gap(10.0).items_center().pl(12.0).pr(14.0).py(9.0).bg(row_bg))
+            .hover(move |s| s.bg(if active { row_bg } else { hover_bg }))
+            .children_with_response(|ui| {
+                let before = *checked;
+                let mut display = *checked;
+                ui.checkbox(&mut display, "");
+                if !running && display != before { *checked = display; toggled = true; }
+                if let Some(n) = order { let _ = ui.text(format!("#{}", n)).text_size(11.0).mono().muted(); }
+                ui.container(cpui::Style::row().w(32.0).h(32.0).center().rounded(8.0)
+                    .bg(if active { super::signal_soft(&t) } else { super::surface3(&t) })
+                    .border(1.0, if active { super::signal_border_soft(&t) } else { super::row_line(&t) }))
+                    .children(|ui| { let _ = ui.icon(IconName::Package).size(18.0).text_color(if active { super::signal_ink(&t) } else { super::ink2(&t) }); });
+                ui.column().w_fill().gap(0.0).children(|ui| {
+                    ui.row().w_fill().gap(7.0).items_center().children(|ui| {
+                        let _ = ui.text(program).font_semibold().text_size(13.0).truncate();
+                        for (text, tone) in tags { super::tag(ui, *text, *tone); }
+                    });
+                    if !sub.is_empty() {
+                        ui.container(cpui::Style::row().w_fill().pt(2.0)).children(|ui| {
+                            ui.text(sub).text_size(12.0).muted().truncate();
+                        });
+                    }
+                });
+                ui.column().gap(4.0).items_end().children(|ui| {
+                    super::version_chip(ui, ver, true);
+                    if running {
+                        super::tag(ui, "正在升级…", Tone::Warn);
+                    } else if let Some((ok, text)) = result {
+                        super::tag(ui, if *ok { "升级成功" } else { "升级失败" }, if *ok { Tone::Ok } else { Tone::Danger });
+                        if !text.is_empty() { let _ = ui.text(text.chars().take(28).collect::<String>()).text_size(11.0).muted().truncate(); }
+                    } else {
+                        super::tag(ui, if *checked { "已选中" } else { "待升级" }, if *checked { Tone::Ok } else { Tone::Neutral });
+                    }
+                });
+                let _ = ui.icon(IconName::ChevronRight).size(14.0).text_color(t.border_strong);
+            });
+        resp.clicked()
+    });
+    ui.container(cpui::Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+    (clicked, toggled)
+}
+
 pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "更新队列", "可更新",
         "列出核对到更高版本的已安装程序。GitHub 源优先核对 SHA-256 摘要，Windows 签名仅作参考；其余来源通过各自包管理器升级。",
         |ui| {
-            if ui.button("添加更新").outline().icon(IconName::Plus).clicked() { app.page = crate::Page::Sources; }
-            if ui.button("重新核对").primary().icon(IconName::Refresh).loading(app.updates.busy).clicked() {
+            let running = app.updates.batch_running;
+            let sel_n = app.updates.selected.len();
+            if ui.button("添加更新").outline().icon(IconName::Plus).disabled(running).clicked() { app.page = crate::Page::Sources; }
+            if ui.button("重新核对").outline().icon(IconName::Refresh).loading(app.updates.busy).disabled(app.updates.busy || running).clicked() {
                 app.updates.busy = true;
                 crate::spawn_job(ui, &app.tx, || match check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
+            }
+            let label = if sel_n > 0 { format!("一键更新选中 ({})", sel_n) } else { "一键更新选中".to_string() };
+            if ui.button(label).primary().icon(IconName::Download).disabled(sel_n == 0 || running || app.updates.busy).clicked() {
+                app.updates.batch_request = true;
             }
         });
     let rows_all = collect_updates(app);
     if (app.loading || app.updates.busy) && rows_all.is_empty() {
         super::loading_skeleton(ui, "正在核对更新源…", 8);
         return;
+    }
+    let available_keys: Vec<String> = rows_all.iter().filter(|r| r.available).map(|r| format!("{}-{}", r.kind, r.id)).collect();
+    if !app.updates.selection_ready {
+        app.updates.selection_ready = true;
+        app.updates.selected = available_keys.iter().cloned().collect();
+        app.updates.manual_order = available_keys.clone();
+    } else {
+        let keep: std::collections::HashSet<&String> = available_keys.iter().collect();
+        app.updates.selected.retain(|k| keep.contains(k));
+        app.updates.manual_order.retain(|k| app.updates.selected.contains(k));
+        for k in &available_keys {
+            if app.updates.selected.contains(k) && !app.updates.manual_order.contains(k) { app.updates.manual_order.push(k.clone()); }
+        }
     }
     let (gh, web, wg, ch, sk) = crate::update_counts(&app.db);
     let available = gh + web + wg + ch + sk;
@@ -358,16 +448,125 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     });
 
     let q = app.updates.query.trim().to_lowercase();
-    let rows: Vec<&UpRow> = rows_all.iter()
+    let key_of = |r: &UpRow| format!("{}-{}", r.kind, r.id);
+    let mut rows: Vec<&UpRow> = rows_all.iter()
         .filter(|r| r.available
             && match app.updates.kind_filter { 1 => !r.prerelease, 2 => r.prerelease, 3 => r.downloaded, 4 => !r.downloaded, _ => true }
             && (q.is_empty() || r.program.to_lowercase().contains(&q) || r.package_id.to_lowercase().contains(&q) || r.kind.to_lowercase().contains(&q)))
         .collect();
+    match app.updates.sort {
+        1 => rows.sort_by(|a, b| a.program.to_lowercase().cmp(&b.program.to_lowercase())),
+        2 => rows.sort_by(|a, b| b.program.to_lowercase().cmp(&a.program.to_lowercase())),
+        3 => rows.sort_by(|a, b| b.downloaded.cmp(&a.downloaded).then_with(|| a.program.to_lowercase().cmp(&b.program.to_lowercase()))),
+        4 => rows.sort_by(|a, b| a.downloaded.cmp(&b.downloaded).then_with(|| a.program.to_lowercase().cmp(&b.program.to_lowercase()))),
+        _ => rows.sort_by_key(|r| app.updates.manual_order.iter().position(|k| k == &key_of(r)).unwrap_or(usize::MAX)),
+    }
+
+    // 启动一键更新（顺序：手动顺序或当前排序）
+    if app.updates.batch_request {
+        app.updates.batch_request = false;
+        if !app.updates.batch_running {
+            let keys: Vec<String> = if app.updates.sort == 0 {
+                app.updates.manual_order.clone()
+            } else {
+                rows.iter().map(|r| key_of(r)).collect()
+            };
+            let mut items: Vec<(String, String, String, String, String)> = Vec::new();
+            for k in keys {
+                if !app.updates.selected.contains(&k) { continue; }
+                if let Some(r) = rows_all.iter().find(|r| r.available && key_of(r) == k) {
+                    items.push((k, r.kind.to_string(), r.id.clone(), r.package_id.clone(), r.program.clone()));
+                }
+            }
+            if !items.is_empty() {
+                app.updates.batch_running = true;
+                app.updates.batch_total = items.len();
+                app.updates.batch_done = 0;
+                app.updates.batch_current.clear();
+                app.updates.row_progress.clear();
+                app.updates.running_key = None;
+                app.updates.last_summary = None;
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                app.updates.batch_cancel = Some(cancel.clone());
+                let tx = app.tx.clone();
+                let waker = ui.waker();
+                std::thread::spawn(move || {
+                    use std::sync::atomic::Ordering;
+                    let total = items.len();
+                    let (mut done, mut ok_n, mut fail_n) = (0usize, 0usize, 0usize);
+                    let mut cancelled = false;
+                    for (key, kind, id, package_id, program) in items {
+                        if cancel.load(Ordering::SeqCst) { cancelled = true; break; }
+                        let _ = tx.send(Msg::UpgradeProgress { key: key.clone(), done, total, label: program.clone(), ok: true, text: String::new(), running: true });
+                        waker.wake();
+                        let r = upgrade_row(&kind, &id, &package_id);
+                        done += 1;
+                        let (ok, text) = match r { Ok(t) => { ok_n += 1; (true, t) }, Err(e) => { fail_n += 1; (false, e) } };
+                        let _ = tx.send(Msg::UpgradeProgress { key, done, total, label: program, ok, text, running: false });
+                        waker.wake();
+                    }
+                    let summary = if cancelled {
+                        format!("一键更新已中止：完成 {} / {}，成功 {}，失败 {}", done, total, ok_n, fail_n)
+                    } else if fail_n == 0 {
+                        format!("一键更新完成：共 {} 个，全部成功", total)
+                    } else {
+                        format!("一键更新完成：共 {} 个，成功 {}，失败 {}", total, ok_n, fail_n)
+                    };
+                    let _ = tx.send(Msg::UpgradeBatchDone { summary, cancelled });
+                    waker.wake();
+                });
+            }
+        }
+    }
+
+    // 批量升级进度 / 结果卡片
+    let mut cancel_now = false;
+    if app.updates.batch_running || app.updates.batch_done > 0 || app.updates.last_summary.is_some() {
+        let t = ui.theme();
+        let u = &app.updates;
+        let ratio = if u.batch_total > 0 { (u.batch_done as f32 / u.batch_total as f32).clamp(0.0, 1.0) } else { 0.0 };
+        let title = if u.batch_running {
+            if u.running_key.is_some() { format!("正在升级 {}/{}：{}", (u.batch_done + 1).min(u.batch_total), u.batch_total, u.batch_current) }
+            else { format!("正在准备一键更新：共 {} 个", u.batch_total) }
+        } else { u.last_summary.clone().unwrap_or_else(|| format!("已完成 {}/{}", u.batch_done, u.batch_total)) };
+        let style = cpui::Style::column().w_fill().gap(8.0).px(14.0).py(12.0).bg(t.surface).border(1.0, t.border).rounded(10.0);
+        ui.container(style).children(|ui| {
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if u.batch_running { let _ = ui.spinner(); } else { let _ = ui.icon(IconName::Check).text_color(t.muted_foreground); }
+                let _ = ui.text(title).text_size(12.0).font_medium().w_fill().truncate();
+                if u.batch_running && ui.button("中止更新").danger().small().icon(IconName::Close).clicked() { cancel_now = true; }
+            });
+            ui.container(cpui::Style::row().w_fill().h(6.0).rounded(3.0).bg(t.muted)).children(|ui| {
+                ui.container(cpui::Style::row().w(cpui::Sizing::Percent(ratio)).h(6.0).rounded(3.0).bg(t.accent));
+            });
+            ui.row().w_fill().items_center().children(|ui| {
+                let _ = ui.text(format!("{:.0}%", ratio * 100.0)).text_size(11.0).mono().muted();
+                ui.spacer();
+                let _ = ui.text(format!("{} / {}", u.batch_done, u.batch_total)).text_size(11.0).mono().muted();
+            });
+        });
+    }
+    if cancel_now { if let Some(c) = &app.updates.batch_cancel { c.store(true, std::sync::atomic::Ordering::SeqCst); } }
+
+    let mut selected_idx: usize = app.updates.detail_key.as_ref().and_then(|k| rows.iter().position(|r| &key_of(r) == k)).unwrap_or(0);
+    if selected_idx >= rows.len() { selected_idx = 0; }
     let mut upgrade: Option<(String, String, String)> = None;
-    let mut selected_idx: usize = 0;
+    let mut toggle_key: Option<(String, bool)> = None;
+    let mut toggle_all = false;
+    let mut new_detail: Option<String> = None;
+    let running_batch = app.updates.batch_running;
+    let sel_count = app.updates.selected.len();
+    let all_sel = !rows.is_empty() && rows.iter().all(|r| app.updates.selected.contains(&key_of(r)));
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
-            list_toolbar_panel(ui, &format!("待升级 {} 个，共 {} 个更新源", available, rows_all.len()), "更新列表", |ui| {
+            list_toolbar_panel(ui, &format!("待升级 {} 个，已选中 {} 个", available, sel_count), "更新列表", |ui| {
+                ui.row().w_fill().gap(10.0).items_center().px(14.0).py(8.0).children(|ui| {
+                    let _ = ui.text("排序安装").text_size(12.0).muted();
+                    ui.select(&mut app.updates.sort, &[(0u8, "手动顺序"), (1, "名称 A → Z"), (2, "名称 Z → A"), (3, "已下载优先"), (4, "未下载优先")]).w(140.0);
+                    if ui.button(if all_sel { "清空" } else { "全选 / 清空" }).ghost().small().disabled(running_batch).clicked() { toggle_all = true; }
+                    ui.spacer();
+                });
+                ui.container(cpui::Style::row().w_fill().h(1.0).bg(super::row_line(&ui.theme())));
                 if rows.is_empty() {
                     empty_state(ui, if available == 0 { "目前没有可更新的软件" } else { "没有匹配的更新" }, "点右上角「重新核对」查询各更新源，或调整筛选条件。");
                     return;
@@ -375,19 +574,36 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 ui.scroll().w_fill().max_h(560.0).children(|ui| {
                     ui.column().w_fill().gap(0.0).children(|ui| {
                         for (i, r) in rows.iter().enumerate() {
-                            let tags = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
+                            let key = key_of(r);
+                            let checked = app.updates.selected.contains(&key);
+                            let order = app.updates.manual_order.iter().position(|k| k == &key).map(|p| p + 1);
+                            let running_this = app.updates.running_key.as_deref() == Some(key.as_str());
+                            let result = app.updates.row_progress.get(&key);
+                            let mut cb = checked;
+                            let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
                             let dl = if r.kind == "GitHub" { if r.downloaded { " · 已下载" } else { " · 未下载" } } else { "" };
                             let sub = format!("{}{}", if r.reason.is_empty() { format!("{} → {}", r.local, r.latest) } else { format!("{} · 本地 {} → 源上 {}", r.reason, r.local, r.latest) }, dl);
                             let ver = format!("{} → {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest });
-                            let side = if r.available { Some(("可更新", Tone::Ok)) } else { Some(("已是最新", Tone::Neutral)) };
-                            let action: Option<&str> = None;
-                            let (clicked, act) = soft_row_action(ui, format!("{}-{}", r.kind, r.id), IconName::Package, &r.program, &tags, &sub, &ver, r.available, side, action, selected_idx == i);
-                            if clicked { selected_idx = i; }
-                            if act { upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone())); }
+                            let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, result);
+                            if toggled { toggle_key = Some((key.clone(), cb)); }
+                            if clicked { new_detail = Some(key.clone()); }
                         }
                     });
                 });
             });
+            if let Some((key, checked)) = toggle_key {
+                if checked { app.updates.selected.insert(key.clone()); if !app.updates.manual_order.contains(&key) { app.updates.manual_order.push(key); } }
+                else { app.updates.selected.remove(&key); app.updates.manual_order.retain(|k| k != &key); }
+            }
+            if toggle_all {
+                if all_sel {
+                    for r in &rows { app.updates.selected.remove(&key_of(r)); }
+                    app.updates.manual_order.retain(|k| app.updates.selected.contains(k));
+                } else {
+                    for r in &rows { let k = key_of(r); if app.updates.selected.insert(k.clone()) { app.updates.manual_order.push(k); } }
+                }
+            }
+            if let Some(k) = new_detail { app.updates.detail_key = Some(k); }
         });
         ui.column().w(408.0).children(|ui| {
             if let Some(r) = rows.get(selected_idx) {
@@ -395,7 +611,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 let status_tag = if r.available { ("可更新", Tone::Ok) } else { ("已是最新", Tone::Neutral) };
                 let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), status_tag];
                 detail_panel(ui, IconName::Package, &r.program, &pub_line, &tags, |ui| {
-                    if r.available && !app.updates.busy {
+                    if r.available && !app.updates.busy && !app.updates.batch_running {
                         if ui.button("升级").primary().icon(IconName::Download).clicked() {
                             upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone()));
                         }
@@ -404,6 +620,8 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     kv(ui, "当前版本", if r.local.is_empty() { "未知" } else { &r.local });
                     kv(ui, "最新版本", if r.latest.is_empty() { "—" } else { &r.latest });
                     kv(ui, "更新源", r.kind);
+                    kv(ui, "发布通道", if r.prerelease { "预发布" } else { "稳定版" });
+                    kv(ui, "下载状态", if r.kind == "GitHub" { if r.downloaded { "已下载" } else { "未下载" } } else { "由包管理器处理" });
                     kv(ui, "状态", &r.reason);
                 });
             } else {
