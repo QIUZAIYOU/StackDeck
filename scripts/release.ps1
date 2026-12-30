@@ -9,58 +9,41 @@ $Repo = 'QIUZAIYOU/StackDeck'
 
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Version must be x.y.z' }
 $rootCargo = (Select-String -LiteralPath 'Cargo.toml' -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-$appConf = (Get-Content -Raw -Encoding UTF8 'src-tauri/tauri.conf.json' | ConvertFrom-Json).version
-$setupCargo = (Select-String -LiteralPath 'installer-ui/Cargo.toml' -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
-$setupConf = (Get-Content -Raw -Encoding UTF8 'installer-ui/tauri.conf.json' | ConvertFrom-Json).version
-if (@($rootCargo,$appConf,$setupCargo,$setupConf) | Where-Object { $_ -ne $Version }) { throw "Version mismatch: want $Version; Cargo=$rootCargo appConf=$appConf setupCargo=$setupCargo setupConf=$setupConf" }
+if ($rootCargo -ne $Version) { throw "Version mismatch: Cargo.toml=$rootCargo want $Version" }
 $notesPath = Join-Path $Root "docs/releases/v$Version.md"
 if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) { throw "Write release notes first: $notesPath" }
 
-node --check ui/runtime.js
-if ($LASTEXITCODE -ne 0) { throw 'runtime.js syntax failed' }
 node scripts/check-no-flash.mjs
 if ($LASTEXITCODE -ne 0) { throw 'bare Command::new without CREATE_NO_WINDOW found' }
-node scripts/inline-installer.cjs
-node --check installer-ui/ui/app.js
-if ($LASTEXITCODE -ne 0) { throw 'installer script syntax failed' }
 cargo test -p stackcore --lib
 if ($LASTEXITCODE -ne 0) { throw 'core tests failed' }
+cargo test -p stackdeck --bin stackdeck
+if ($LASTEXITCODE -ne 0) { throw 'stackdeck tests failed' }
 
-if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw 'TAURI_SIGNING_PRIVATE_KEY is required to sign the custom installer' }
-if (-not $SkipBuild) {
-  cargo tauri build
-  if ($LASTEXITCODE -ne 0) { throw 'Tauri release build failed' }
-}
-$inner = "target/release/bundle/nsis/StackDeck_${Version}_x64-setup.exe"
-if (-not (Test-Path -LiteralPath $inner -PathType Leaf)) { throw "Missing inner installer payload: $inner" }
-if (-not $SkipBuild) { Copy-Item -LiteralPath $inner -Destination 'installer-ui/assets/payload.exe' -Force }
+$key = if (-not [string]::IsNullOrWhiteSpace($env:STACKDECK_SIGNING_PRIVATE_KEY)) { $env:STACKDECK_SIGNING_PRIVATE_KEY } else { $env:TAURI_SIGNING_PRIVATE_KEY }
+if ([string]::IsNullOrWhiteSpace($key)) { throw 'STACKDECK_SIGNING_PRIVATE_KEY (or TAURI_SIGNING_PRIVATE_KEY) is required to sign the installer' }
 
 if (-not $SkipBuild) {
-  cargo build --release --manifest-path installer-ui/Cargo.toml
-  if ($LASTEXITCODE -ne 0) { throw 'Branded installer build failed' }
+  cargo build --release -p stackdeck
+  if ($LASTEXITCODE -ne 0) { throw 'StackDeck CPUI release build failed' }
+  Copy-Item -LiteralPath 'target/release/stackdeck.exe' -Destination 'installer-ui/assets/payload.exe' -Force
+  cargo build --release -p stackdeck-setup
+  if ($LASTEXITCODE -ne 0) { throw 'StackDeck CPUI installer build failed' }
 }
-$outer = 'installer-ui/target/release/stackdeck-setup.exe'
-if (-not (Test-Path -LiteralPath $outer -PathType Leaf)) { throw 'Missing branded setup binary' }
-
+$setup = 'target/release/stackdeck-setup.exe'
+if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Missing setup binary: $setup" }
 $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $setupName = "StackDeck_${Version}_x64-setup.exe"
 $setupOut = Join-Path $dist $setupName
-Copy-Item -LiteralPath $outer -Destination $setupOut -Force
-
-# The updater must receive the custom-UI installer itself, not the stock inner NSIS package.
+Copy-Item -LiteralPath $setup -Destination $setupOut -Force
 $setupSig = "$setupOut.sig"
 if (Test-Path -LiteralPath $setupSig) { Remove-Item -LiteralPath $setupSig -Force }
-$signPassword = if ($null -eq $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { '' } else { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD }
-if ([string]::IsNullOrEmpty($signPassword)) {
-  & cargo tauri signer sign -k $env:TAURI_SIGNING_PRIVATE_KEY --app-version $Version $setupOut
-} else {
-  & cargo tauri signer sign -k $env:TAURI_SIGNING_PRIVATE_KEY -p $signPassword --app-version $Version $setupOut
-}
-if ($LASTEXITCODE -ne 0) { throw 'Custom installer signing failed' }
-if (-not (Test-Path -LiteralPath $setupSig -PathType Leaf)) { throw 'Missing custom installer signature' }
+cargo run --release -p stackdeck-sign -- $setupOut $Version
+if ($LASTEXITCODE -ne 0) { throw 'Installer signing failed' }
+if (-not (Test-Path -LiteralPath $setupSig -PathType Leaf)) { throw 'Missing installer signature' }
 $signature = (Get-Content -Raw -Encoding UTF8 $setupSig).Trim()
-if ($signature.Length -lt 100) { throw 'Custom installer signature looks empty' }
+if ($signature.Length -lt 100) { throw 'Installer signature looks empty' }
 
 $url = "https://github.com/$Repo/releases/download/v$Version/$setupName"
 $manifest = [ordered]@{
@@ -82,10 +65,6 @@ $ErrorActionPreference = 'Continue'
 if ($LASTEXITCODE -eq 0) { $exists = $true }
 $ErrorActionPreference = $previous
 if ($exists) {
-  $oldAssets = & gh release view $tag --repo $Repo --json assets --jq '.assets[].name' 2>$null
-  foreach ($old in @("StackDeck_${Version}_x64-update.exe", "StackDeck_${Version}_x64-update.exe.sig")) {
-    if ($oldAssets -contains $old) { & gh release delete-asset $tag $old --repo $Repo --yes }
-  }
   & gh release upload $tag $setupOut $setupSig $latest --repo $Repo --clobber
   if ($LASTEXITCODE -ne 0) { throw 'Upload failed' }
   & gh release edit $tag --repo $Repo --notes-file $notesPath --latest
@@ -93,4 +72,4 @@ if ($exists) {
   & gh release create $tag $setupOut $setupSig $latest --repo $Repo --title "StackDeck v$Version" --notes-file $notesPath --latest
 }
 if ($LASTEXITCODE -ne 0) { throw 'GitHub release publish failed' }
-Write-Host "Published custom installer: https://github.com/$Repo/releases/tag/$tag"
+Write-Host "Published StackDeck installer: https://github.com/$Repo/releases/tag/$tag"

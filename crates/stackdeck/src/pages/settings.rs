@@ -1,0 +1,424 @@
+use cpui::{Color, IconName, Style, Ui};
+use stackcore::store::{self, Settings};
+
+use crate::{AppState, Msg};
+use super::{Tone, page_header, tag, kv, live_dot};
+
+pub struct SettingsState {
+    pub draft: Settings,
+    pub synced: bool,
+    pub busy: bool,
+    pub token: String,
+    pub section: usize,
+    pub scroll_to: Option<usize>,
+    pub query: String,
+}
+
+impl Default for SettingsState {
+    fn default() -> Self {
+        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new() }
+    }
+}
+
+impl SettingsState {
+    pub fn sync(&mut self, s: &Settings) { if !self.synced { self.draft = s.clone(); self.synced = true; } }
+}
+
+const GROUPS: &[(&str, &str)] = &[
+    ("常规", "关闭窗口时 · 退回托盘"),
+    ("外观", "主题 · 浅色 / 深色"),
+    ("卸载与残留", "残留扫描 · 还原点 · 隔离区"),
+    ("更新源与核对", "检查间隔 · 预发布 · GitHub 令牌"),
+    ("安装包仓库", "保留版本 · 容量上限"),
+    ("权限与安全", "数字签名 · 管理员权限"),
+    ("网络", "HTTP 代理 · 下载镜像"),
+    ("桌面通知", "系统通知 · 提醒位置与时长"),
+    ("更新", "StackDeck 自动更新"),
+    ("关于", "版本 · 数据目录 · 程序数量"),
+    ("诊断日志", "日志位置 · 清理日志"),
+    ("启动与托盘", "开机自启 · 登录计划任务"),
+];
+
+thread_local! {
+    static SETTING_ROW_SEQ: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
+
+fn setting_row(ui: &mut Ui<'_>, name: &str, desc: &str, f: impl FnOnce(&mut Ui<'_>)) {
+    let t = ui.theme();
+    let first = SETTING_ROW_SEQ.with(|c| { let v = c.get(); c.set(v + 1); v == 0 });
+    // 设计稿 .setting-row：第一行无上边线，其余行以 row-line 分隔
+    if !first { ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t))); }
+    ui.row().w_fill().gap(14.0).items_center().px(16.0).py(12.0).children(|ui| {
+        ui.column().w_fill().gap(0.0).children(|ui| {
+            let _ = ui.text(name).font_medium().text_size(13.0).w_fill();
+            if !desc.is_empty() {
+                ui.container(Style::row().w_fill().pt(2.0)).children(|ui| {
+                    ui.text(super::wrap_long(desc)).text_size(12.0).muted().w_fill();
+                });
+            }
+        });
+        ui.column().w(260.0).items_end().children(f);
+    });
+}
+
+/// 原设计稿 .switch：38×24 胶囊开关，18px 滑块，开启时信号色。
+fn switch(ui: &mut Ui<'_>, value: &mut bool) -> bool {
+    let t = ui.theme();
+    let on = *value;
+    let track = if on { if t.is_dark() { Color::hex(0x1CA17B) } else { Color::hex(0x0F9B6E) } } else { t.border_strong };
+    let thumb = if t.is_dark() { Color::hex(0xF4FBF8) } else { Color::hex(0xFFFFFF) };
+    let style = Style::row().w(38.0).h(24.0).rounded(12.0).bg(track).items_center()
+        .pl(if on { 18.0 } else { 2.0 }).pr(if on { 2.0 } else { 18.0 });
+    let (_, resp) = ui.container(style).children_with_response(|ui| {
+        ui.container(Style::row().w(18.0).h(18.0).rounded(9.0).bg(thumb));
+    });
+    if resp.clicked() { *value = !*value; true } else { false }
+}
+/// 原设计稿 .settings-card：h3 padding 14 16 10，内容行全宽（每行自带 16 左右内边距）。
+fn anchor_card(ui: &mut Ui<'_>, _target: Option<usize>, idx: usize, positions: &mut Vec<(usize, f32)>, visible: bool, title: &str, note: &str, f: impl FnOnce(&mut Ui<'_>)) {
+    if !visible { return; }
+    let t = ui.theme();
+    SETTING_ROW_SEQ.with(|c| c.set(0));
+    let card = Style::column().w_fill().gap(0.0).bg(t.surface).border(1.0, t.border).rounded(12.0)
+        .shadow(8.0, 2.0, Color::hex(0x0D1E18).alpha(if t.is_dark() { 0.35 } else { 0.06 }));
+    let (_, resp) = ui.container(card).children_with_response(|ui| {
+        ui.row().w_fill().gap(12.0).items_center().px(16.0).pt(14.0).pb(10.0).children(|ui| {
+            ui.text(title).font_semibold().text_size(13.0);
+            ui.spacer();
+            if !note.is_empty() { ui.text(note).text_size(12.0).muted(); }
+        });
+        ui.column().w_fill().gap(0.0).children(f);
+    });
+    positions.push((idx, resp.rect().y));
+}
+
+const GROUP_ICONS: [IconName; 12] = [
+    IconName::Gear, IconName::WindowMaximize, IconName::Trash, IconName::Globe, IconName::Database, IconName::Shield,
+    IconName::Link, IconName::Bell, IconName::Refresh, IconName::Info, IconName::Terminal, IconName::WindowMaximize,
+];
+
+const CARD_KEYS: [&str; 14] = [
+    "常规 关闭窗口 托盘 界面语言",
+    "外观 主题 浅色 深色",
+    "卸载与残留 残留扫描 还原点 隔离区 迁移 用户数据 捕获安装",
+    "更新源与核对 自动核对 预发布 winget 自动发现",
+    "GitHub 令牌 github token dpapi 凭据",
+    "安装包仓库 保留版本 容量 仓库位置",
+    "权限与安全 数字签名 未签名 管理员",
+    "网络 http 代理 下载镜像",
+    "桌面通知 通知 提醒位置 时长",
+    "更新 自动检查 stackdeck",
+    "StackDeck 更新 新版本 下载并安装 发布说明",
+    "关于 版本 数据目录 程序数量 许可",
+    "诊断日志 日志目录 日志文件 打开日志 清空日志",
+    "启动与托盘 开机自启 计划任务 托盘 启动",
+];
+
+fn group_cards(i: usize) -> &'static [usize] {
+    match i { 0 => &[0], 1 => &[1], 2 => &[2], 3 => &[3, 4], 4 => &[5], 5 => &[6], 6 => &[7], 7 => &[8], 8 => &[9, 10], 9 => &[11], 10 => &[12], _ => &[13] }
+}
+
+const CARD_ANCHORS: [usize; 12] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13];
+
+
+pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
+    page_header(ui, "首选项", "设置",
+        "更新检查、卸载后残留扫描、数据与安装包目录、GitHub 连接和界面外观都在这里调整，改动即时生效。",
+        |ui| {
+            ui.container(Style::row().px(12.0).py(5.0).gap(6.0).items_center().rounded(999.0).bg(ui.theme().muted).border(1.0, ui.theme().border))
+                .children(|ui| {
+                    live_dot(ui, Tone::Ok);
+                    ui.text("改动即时生效").text_sm();
+                });
+        });
+    let q = app.settings_page.query.trim().to_lowercase();
+    let card_vis: [bool; 14] = std::array::from_fn(|i| q.is_empty() || CARD_KEYS[i].to_lowercase().contains(&q));
+    let group_vis: [bool; 12] = std::array::from_fn(|i| group_cards(i).iter().any(|&c| card_vis[c]));
+    // 工具栏：搜索框（flex，max 420）
+    ui.row().w_fill().gap(10.0).items_center().pt(16.0).children(|ui| {
+        ui.container(Style::row().w_fill().min_w(220.0).max_w(420.0)).children(|ui| {
+            ui.text_input(&mut app.settings_page.query).w_fill().placeholder("搜索设置项（名称、说明或分组）").icon(IconName::Search).clearable();
+        });
+        ui.spacer();
+        let visible_terms = if q.is_empty() { GROUPS.len() } else { group_vis.iter().filter(|v| **v).count() };
+        if q.is_empty() { ui.text(format!("{} 个设置分组", visible_terms)).text_sm().muted(); } else { ui.text(format!("{} 个匹配分组", visible_terms)).text_sm().muted(); }
+    });
+    // 原设计稿 .settings-layout：196px + 1fr，gap 24，margin-top 20
+    ui.row().w_fill().h_fill().gap(24.0).items_start().pt(20.0).children(|ui| {
+        ui.column().w(196.0).h_fill().gap(2.0).children(|ui| {
+            ui.container(Style::row().w_fill().pl(10.0).pb(6.0)).children(|ui| {
+                let group_color = super::muted2(&ui.theme());
+                ui.text("分组").text_size(11.0).font_semibold().text_color(group_color).letter_spacing(1.32);
+            });
+            for (i, (name, _desc)) in GROUPS.iter().enumerate() {
+                if !group_vis[i] { continue; }
+                let on = app.settings_page.section == i;
+                let t = ui.theme();
+                let (bg, fg, border) = if on {
+                    (t.surface, t.foreground, t.border)
+                } else { (Color::hex(0xFFFFFF).alpha(0.0), super::ink2(&t), Color::hex(0xFFFFFF).alpha(0.0)) };
+                let mut style = Style::row().w_fill().min_h(32.0).px(10.0).gap(9.0).rounded(8.0).bg(bg).border(1.0, border).items_center();
+                if on { style = style.shadow(4.0, 1.0, Color::hex(0x0D1E18).alpha(0.08)); }
+                let hover_bg = if on { bg } else { t.surface };
+                let (_, resp) = ui.container(style).hover(move |s| s.bg(hover_bg)).children_with_response(|ui| {
+                    let _ = ui.icon(GROUP_ICONS[i]).size(16.0).text_color(if on { super::signal_ink(&t) } else { t.muted_foreground });
+                    let txt = ui.text(*name).text_size(13.0).text_color(fg);
+                    if on { txt.font_semibold(); }
+                });
+                if resp.clicked() { app.settings_page.section = i; app.settings_page.scroll_to = Some(group_cards(i).iter().copied().find(|&c| card_vis[c]).unwrap_or(CARD_ANCHORS[i])); }
+            }
+        });
+        // 右侧设置卡片列：独立滚动，左侧分组固定（设计稿 .side-nav sticky）
+        ui.column().w_fill().h_fill().children(|ui| {
+            let target = app.settings_page.scroll_to;
+            let mut positions: Vec<(usize, f32)> = Vec::new();
+            let (_, area) = ui.scroll().w_fill().h_fill().children_with_response(|ui| {
+            ui.column().w_fill().gap(14.0).pr(12.0).pb(26.0).children(|ui| {
+
+                    anchor_card(ui, target, 0, &mut positions, card_vis[0], "常规", "", |ui| {
+                        setting_row(ui, "关闭窗口时", "正在升级或卸载时不会退出，会等操作结束。", |ui| {
+                            let opts = [(true, "退回托盘"), (false, "直接退出")];
+                            ui.select(&mut app.settings_page.draft.autostart_tray, &opts).w(160.0);
+                        });
+                        setting_row(ui, "界面语言", "CPUI 原生界面当前为简体中文；English 界面将在后续版本提供。", |ui| {
+                            let opts = [("zh-CN".to_string(), "简体中文"), ("en-US".to_string(), "English")];
+                            ui.select(&mut app.settings_page.draft.language, &opts).w(160.0).disabled(true);
+                        });
+                    });
+                    anchor_card(ui, target, 1, &mut positions, card_vis[1], "外观", "", |ui| {
+                        setting_row(ui, "主题", "深色界面适合夜间和长时间使用；跟随系统会沿用 Windows 的浅色或深色设置。", |ui| {
+                            let opts = [("system".to_string(), "跟随系统"), ("light".to_string(), "浅色"), ("dark".to_string(), "深色")];
+                            let before = app.settings_page.draft.theme.clone();
+                            ui.select(&mut app.settings_page.draft.theme, &opts).w(180.0);
+                            if app.settings_page.draft.theme != before { ui.set_appearance(crate::theme::appearance(&app.settings_page.draft.theme)); }
+                        });
+                    });
+                    anchor_card(ui, target, 2, &mut positions, card_vis[2], "卸载与残留", "", |ui| {
+                        setting_row(ui, "卸载后自动扫描残留", "关闭后，卸载结束只记录结果，不自动展开残留清单；仍可稍后手动扫描。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.scan_residual_after_uninstall);
+                        });
+                        setting_row(ui, "卸载前创建系统还原点", "官方卸载程序会改注册表；开启时先调用 Windows 还原点，失败原因会写入历史。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.restore_point_before_reg);
+                        });
+                        setting_row(ui, "隔离区保留天数", "超过天数的残留隔离目录会在下次启动时删除，用于恢复的原始文件也随之清除。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.quarantine_days, 1..=365).w(120.0);
+                        });
+                        setting_row(ui, "迁移时保留用户数据", "迁移程序时用户数据原地保留，仅改写文本配置里的旧路径引用。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.keep_user_data);
+                        });
+                        setting_row(ui, "捕获安装默认开启", "安装仓库里的安装包时默认记录安装前后快照。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.capture_default_on);
+                        });
+                    });
+                    anchor_card(ui, target, 3, &mut positions, card_vis[3], "更新源与核对", "", |ui| {
+                        setting_row(ui, "自动核对间隔（小时）", "后台每隔多少小时核对一遍到期的更新源。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.check_interval_hours, 1..=168).w(120.0);
+                        });
+                        setting_row(ui, "预发布版本", "仅稳定版时只采用正式发布；采用最新预发布时按仓库最新发布选取，包括预发布。", |ui| {
+                            let opts = [("show".to_string(), "仅稳定版"), ("allow".to_string(), "采用最新预发布")];
+                            ui.select(&mut app.settings_page.draft.prerelease_policy, &opts).w(180.0);
+                        });
+                        setting_row(ui, "允许 Winget 灰度 / 预发布版本", "Winget 给出的最新版高于更新日志里的稳定版时（通常是灰度或预发布），默认以稳定版为准。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.winget_allow_prerelease);
+                        });
+                        setting_row(ui, "启动时自动发现更新源", "根据内置官方仓库映射自动登记高置信更新源。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.auto_discover);
+                        });
+                    });
+                    anchor_card(ui, target, 4, &mut positions, card_vis[4], "GitHub 令牌", "使用 Windows DPAPI 按当前用户加密保存，明文不写入数据库", |ui| {
+                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if app.settings_page.draft.github_token_set || app.db.settings.github_token_set { tag(ui, "已保存令牌", Tone::Ok); }
+                            else { tag(ui, "未保存令牌（匿名额度 60 次/小时）", Tone::Neutral); }
+                            ui.spacer();
+                            if ui.button("打开 GitHub 令牌页面").small().link().icon(IconName::ExternalLink).clicked() {
+                                stackcore::util::open_url("https://github.com/settings/tokens");
+                            }
+                        });
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            ui.text_input(&mut app.settings_page.token).w_fill().placeholder("粘贴 Personal Access Token（ghp_ 或 github_pat_ 开头）").password().icon(IconName::Key);
+                            if ui.button("保存令牌").primary().disabled(app.settings_page.busy || app.settings_page.token.trim().is_empty()).clicked() {
+                                let token = app.settings_page.token.trim().to_string();
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, move || match stackcore::features::save_github_token(&token) {
+                                    Ok(()) => Msg::Done(Ok("GitHub 令牌已用 DPAPI 加密保存".into())), Err(e) => Msg::Done(Err(e)),
+                                });
+                            }
+                            if ui.button("清除令牌").outline().danger().disabled(app.settings_page.busy || !app.db.settings.github_token_set).clicked() {
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, || match stackcore::features::clear_github_token() {
+                                    Ok(_) => Msg::Done(Ok("已清除保存的 GitHub 令牌".into())), Err(e) => Msg::Done(Err(e)),
+                                });
+                            }
+                        });
+                        });
+                    });
+                    anchor_card(ui, target, 5, &mut positions, card_vis[5], "安装包仓库", "", |ui| {
+                        setting_row(ui, "每个软件保留版本数", "清理旧版本时，每个软件只保留最近 N 个版本的安装包。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.repo_keep, 1..=20).w(120.0);
+                        });
+                        setting_row(ui, "仓库容量上限（MB）", "仓库超过容量上限时按旧版本清理安装包。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.repo_max_mb, 64..=16384).w(150.0);
+                        });
+                        setting_row(ui, "仓库位置", "以路径层记录的安装包仓库目录为准。", |ui| {
+                            ui.text(stackcore::paths::repo_dir().to_string_lossy()).text_sm().muted();
+                        });
+                    });
+                    anchor_card(ui, target, 6, &mut positions, card_vis[6], "权限与安全", "", |ui| {
+                        setting_row(ui, "安装前校验数字签名", "安装包优先校验 SHA-256 摘要与 Windows 代码签名。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.verify_signature);
+                        });
+                        setting_row(ui, "未签名安装包策略", "如何处理没有有效 Authenticode 签名的安装包。", |ui| {
+                            let opts = [("block".to_string(), "阻止安装"), ("confirm".to_string(), "每次询问"), ("allow".to_string(), "允许安装")];
+                            ui.select(&mut app.settings_page.draft.unsigned_policy, &opts).w(170.0);
+                        });
+                        setting_row(ui, "当前权限", "部分安装、驱动与卸载操作需要管理员权限。", |ui| {
+                            if stackcore::elevation::is_elevated() {
+                                tag(ui, "管理员", Tone::Ok);
+                            } else {
+                                if ui.button("以管理员身份重启").outline().icon(IconName::Shield).clicked() {
+                                    if let Ok(exe) = std::env::current_exe() {
+                                        if stackcore::util::run_as_admin(&exe.to_string_lossy()) { ui.quit(); }
+                                        else { app.notify("未能请求管理员权限", true); }
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    anchor_card(ui, target, 7, &mut positions, card_vis[7], "网络", "下载镜像只改写 github.com 资产地址，令牌不会发给第三方镜像", |ui| {
+                        setting_row(ui, "HTTP 代理", "例如 http://127.0.0.1:7890；留空表示直连。", |ui| {
+                            ui.text_input(&mut app.settings_page.draft.proxy_url).w(260.0).placeholder("http://127.0.0.1:7890");
+                        });
+                        setting_row(ui, "GitHub 下载镜像前缀", "只替换 github.com 的资源地址；镜像失败自动回落直连。", |ui| {
+                            ui.text_input(&mut app.settings_page.draft.mirror_url).w(260.0).placeholder("https://mirror.example.com");
+                        });
+                    });
+                    anchor_card(ui, target, 8, &mut positions, card_vis[8], "桌面通知", "", |ui| {
+                        setting_row(ui, "发现新版本时在桌面提醒", "后台核对发现软件更新或 StackDeck 新版本时发送 Windows 系统通知。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.desktop_notify);
+                        });
+                        setting_row(ui, "提醒位置", "通知的停靠位置（系统通知样式由 Windows 决定）。", |ui| {
+                            let opts = [("top-right".to_string(), "右上"), ("top-left".to_string(), "左上"), ("bottom-right".to_string(), "右下"), ("bottom-left".to_string(), "左下"), ("top-center".to_string(), "顶部居中"), ("bottom-center".to_string(), "底部居中")];
+                            ui.select(&mut app.settings_page.draft.notify_position, &opts).w(150.0);
+                        });
+                        setting_row(ui, "提醒自动消失（秒）", "0 表示不自动消失。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.notify_duration_secs, 0..=120).w(120.0);
+                        });
+                    });
+                    anchor_card(ui, target, 9, &mut positions, card_vis[9], "更新", "", |ui| {
+                        setting_row(ui, "启动时自动检查 StackDeck 更新", "按设置的间隔检查 GitHub Release 的 latest.json。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.update.auto_check);
+                        });
+                        setting_row(ui, "自动检查间隔（小时）", "两次自更新检查之间的最短间隔。", |ui| {
+                            ui.number_input(&mut app.settings_page.draft.update.interval_hours, 1..=720).w(120.0);
+                        });
+                    });
+                    anchor_card(ui, target, 10, &mut positions, card_vis[10], "StackDeck 更新", &format!("当前版本 v{}", env!("CARGO_PKG_VERSION")), |ui| {
+                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
+                        let avail = app.self_update.available.clone();
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if let Some(info) = &avail { tag(ui, format!("新版本 v{}", info.version), Tone::Ok); } else { tag(ui, "GitHub Release 自动更新", Tone::Neutral); }
+                            ui.spacer();
+                            if ui.button("检查更新").outline().icon(IconName::Refresh).disabled(app.self_update.busy).loading(app.self_update.checking).clicked() {
+                                crate::start_self_update_check(ui, app, true);
+                            }
+                        });
+                        if !app.self_update.status.is_empty() { ui.text(&app.self_update.status).text_sm(); }
+                        if app.self_update.downloading { ui.progress(app.self_update.progress.map(|p| p as f64)); ui.text("下载完成后会用内置 minisign 公钥校验签名，再启动安装器替换程序。").text_sm().muted(); }
+                        if let Some(info) = avail {
+                            kv(ui, "新版本", &info.version);
+                            if !info.pub_date.is_empty() { kv(ui, "发布时间", &info.pub_date); }
+                            if !info.notes.is_empty() { let notes: String = info.notes.chars().take(700).collect(); ui.text(super::wrap_long(&notes)).text_size(12.0).muted().selectable().w_fill(); }
+                            if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
+                                app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
+                            }
+                        }
+                        if !app.self_update.error.is_empty() { ui.alert(&app.self_update.error).danger().title("StackDeck 更新失败"); }
+                        ui.text("更新包来自 GitHub Latest Release 的 latest.json，下载后必须通过 minisign 签名校验才会安装。").text_sm().muted();
+                        });
+                    });
+                    anchor_card(ui, target, 11, &mut positions, card_vis[11], "关于", "", |ui| {
+                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
+                        kv(ui, "应用版本", env!("CARGO_PKG_VERSION"));
+                        kv(ui, "数据目录", &stackcore::paths::data_dir().to_string_lossy());
+                        kv(ui, "安装包仓库", &stackcore::paths::repo_dir().to_string_lossy());
+                        kv(ui, "程序数量", &app.programs.len().to_string());
+                        kv(ui, "界面框架", "CPUI 0.4.3 原生 CPU 渲染");
+                        kv(ui, "许可", "Apache-2.0 / StackDeck");
+                        });
+                    });
+                    anchor_card(ui, target, 12, &mut positions, card_vis[12], "诊断日志", "", |ui| {
+                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
+                        kv(ui, "日志目录", &stackcore::diagnostics::log_dir().to_string_lossy());
+                        kv(ui, "日志文件", &stackcore::diagnostics::log_path().to_string_lossy());
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if ui.button("打开日志目录").outline().icon(IconName::FolderOpen).clicked() {
+                                stackcore::util::open_url(&stackcore::diagnostics::log_dir().to_string_lossy());
+                            }
+                            if ui.button("清空诊断日志").outline().danger().icon(IconName::Trash).clicked() {
+                                crate::spawn_job(ui, &app.tx, || match stackcore::diagnostics::clear() {
+                                    Ok(()) => Msg::Done(Ok("诊断日志已清空".into())), Err(e) => Msg::Done(Err(format!("清空日志失败：{e}"))),
+                                });
+                            }
+                        });
+                        });
+                    });
+                    anchor_card(ui, target, 13, &mut positions, card_vis[13], "启动与托盘", "", |ui| {
+                        setting_row(ui, "随 Windows 启动", "优先创建登录计划任务（最高权限、驻留托盘）；失败回退到当前用户 HKCU Run 项。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.start_with_windows);
+                        });
+                        setting_row(ui, "关闭窗口时退回托盘", "关闭主窗口时只隐藏到托盘；从托盘菜单选择「退出」才会退出程序。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.autostart_tray);
+                        });
+                    });
+
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("保存设置").primary().icon(IconName::Save).disabled(app.settings_page.busy).loading(app.settings_page.busy).clicked() {
+                    let draft = app.settings_page.draft.clone();
+                    let old_autostart = app.db.settings.start_with_windows;
+                    app.settings_page.busy = true;
+                    app.appearance_dirty = true;
+                    crate::spawn_job(ui, &app.tx, move || {
+                        let mut db = store::load();
+                        let want_autostart = draft.start_with_windows;
+                        db.settings = draft;
+                        if let Err(e) = store::save(&db) { return Msg::Done(Err(format!("保存设置失败：{e}"))); }
+                        let mut note = String::new();
+                        if old_autostart != want_autostart {
+                            match crate::autostart::apply(want_autostart) {
+                                Ok(msg) => note = format!("；{msg}"),
+                                Err(e) => return Msg::Done(Err(format!("设置已保存，但开机自启设置失败：{e}"))),
+                            }
+                        }
+                        Msg::Done(Ok(format!("设置已保存{note}")))
+                    });
+                }
+                ui.text("保存后主题、检查间隔、开机自启、代理与镜像设置写入本机。").text_sm().muted();
+            });
+            });
+            });
+            // 分组点击：把目标卡片滚到视口顶部（留 6px 余量）
+            let viewport_y = area.rect().y;
+            if let Some(want) = target {
+                if let Some((_, y)) = positions.iter().find(|(i, _)| *i == want) {
+                    let current = ui.scroll_offset(&area);
+                    let offset = (*y - viewport_y + current - 6.0).max(0.0);
+                    ui.set_scroll_offset(&area, offset);
+                }
+            } else if !q.is_empty() {
+                // 搜索过滤时停留在当前高亮，不随滚动改写
+            } else {
+                // 滚动跟随：以视口上缘 +24px 为基准，取最后一个已到达的分组
+                let probe = viewport_y + 24.0;
+                let mut active = 0usize;
+                for (g, &card_idx) in CARD_ANCHORS.iter().enumerate() {
+                    if let Some((_, y)) = positions.iter().find(|(i, _)| *i == card_idx) {
+                        if *y <= probe { active = g; }
+                    }
+                }
+                if app.settings_page.section != active { app.settings_page.section = active; }
+            }
+        });
+    });
+    app.settings_page.scroll_to = None;
+}

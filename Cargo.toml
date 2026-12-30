@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/stackcore", "src-tauri"]
+members = ["crates/stackcore", "crates/stackdeck", "crates/stackdeck-sign", "installer-ui"]
 
 [workspace.package]
-version = "1.30.5"
+version = "1.32.5"
 edition = "2021"
 rust-version = "1.101"
 

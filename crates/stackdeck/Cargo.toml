@@ -1,0 +1,22 @@
+[package]
+name = "stackdeck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "StackDeck 软件管家（CPUI 原生界面）"
+default-run = "stackdeck"
+
+[[bin]]
+name = "stackdeck"
+path = "src/main.rs"
+
+[dependencies]
+stackcore = { path = "../stackcore" }
+cpui = { version = "0.4.3", features = ["png", "jpeg"] }
+cpui-desktop = "0.4.3"
+cpui-notify = "0.4.3"
+serde_json = "1"
+base64 = "0.22"
+minisign-verify = "0.3"
+ureq = "3"
+winreg = "0.56"

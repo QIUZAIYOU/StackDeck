@@ -228,7 +228,7 @@
 | 用途 | 候选 | 备注 |
 | :--- | :--- | :--- |
 | Win32 调用 | `windows` / `windows-sys` | 注册表、服务、进程、任务计划、签名校验 |
-| 界面壳层 | `tauri` | 体积比 Electron 小一个量级 |
+| 界面壳层 | `cpui` | CPU 渲染原生界面，单 exe，不依赖 WebView2 |
 | 注册表 | `winreg` | 或 `windows` 里的 Reg* |
 | HTTP / JSON | `reqwest` + `serde` | GitHub REST |
 | 异步运行时 | `tokio` | 核对更新与下载是天然并发 |

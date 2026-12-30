@@ -107,11 +107,12 @@ function ico(pngBuf, size) {
   return Buffer.concat([header, dir, pngBuf]);
 }
 
-const dir = "D:/Github/SoftwareManager/src-tauri/icons";
+const dir = "D:/Github/SoftwareManager/crates/stackdeck/assets";
 fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(dir + "/32x32.png", png(32));
-fs.writeFileSync(dir + "/128x128.png", png(128));
-fs.writeFileSync(dir + "/128x128@2x.png", png(256));
-fs.writeFileSync(dir + "/icon.png", png(256));
-fs.writeFileSync(dir + "/icon.ico", ico(png(256), 256));
+fs.writeFileSync(dir + "/icon-32.png", png(32));
+fs.writeFileSync(dir + "/icon-128.png", png(128));
+fs.writeFileSync(dir + "/icon.png", png(128));
+const setupDir = "D:/Github/SoftwareManager/installer-ui/assets";
+fs.mkdirSync(setupDir, { recursive: true });
+fs.writeFileSync(setupDir + "/icon.png", png(128));
 console.log("icons ok");

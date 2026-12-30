@@ -1,0 +1,811 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod autostart;
+mod pages;
+mod theme;
+mod updater;
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
+use cpui::{App, AppControl, Bitmap, Color, Gradient, IconName, Locale, Options, Sizing, Style, Ui, Window};
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use cpui_notify::{Notification, Notifications};
+use stackcore::model::Program;
+use stackcore::store::{self, RepoItem};
+use stackcore::uninstall::Residual;
+use stackcore::migrate::{Assessment, MigrateResult};
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Discover,
+    All,
+    Updates,
+    Install,
+    Uninstall,
+    Migrate,
+    Drivers,
+    Sources,
+    Activity,
+    History,
+    Settings,
+}
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Page::Discover => "软件发现",
+            Page::All => "全部软件",
+            Page::Updates => "可更新",
+            Page::Install => "安装与仓库",
+            Page::Uninstall => "卸载与残留",
+            Page::Migrate => "无损迁移",
+            Page::Drivers => "驱动与固件",
+            Page::Sources => "更新源",
+            Page::Activity => "活动记录",
+            Page::History => "历史与回滚",
+            Page::Settings => "设置",
+        }
+    }
+}
+
+pub struct Snapshot {
+    pub db: store::Db,
+    pub programs: Vec<Program>,
+    pub repo: Vec<RepoItem>,
+}
+
+pub enum Msg {
+    Snapshot(Result<Snapshot, String>),
+    Feed(Value),
+    Search(u64, Value),
+    Detail(String, Value),
+    Drivers(Result<Value, String>),
+    Residuals(Result<Vec<Residual>, String>),
+    Assessment(Result<Assessment, String>),
+    Migration(Result<MigrateResult, String>),
+    Done(Result<String, String>),
+    Refresh(Result<String, String>),
+    BgChecked(usize),
+    SelfUpdateChecked(Result<Option<updater::UpdateInfo>, String>, bool),
+    SelfUpdateReady(Result<std::path::PathBuf, String>),
+}
+
+pub struct AppState {
+    pub tx: Sender<Msg>,
+    pub rx: Receiver<Msg>,
+    pub page: Page,
+    pub started: bool,
+    pub loading: bool,
+    pub need_reload: bool,
+    pub toast: Option<(String, bool)>,
+    pub appearance_dirty: bool,
+    pub db: store::Db,
+    pub programs: Vec<Program>,
+    pub repo: Vec<RepoItem>,
+    pub drivers: Value,
+    pub discover: pages::discover::DiscoveryState,
+    pub software: pages::inventory::SoftwareState,
+    pub updates: pages::inventory::UpdatesState,
+    pub history_page: pages::inventory::HistoryState,
+    pub activity: pages::inventory::ActivityState,
+    pub install: pages::install::InstallState,
+    pub uninstall: pages::manage::UninstallState,
+    pub migrate: pages::manage::MigrateState,
+    pub drivers_page: pages::manage::DriversState,
+    pub sources: pages::sources::SourcesState,
+    pub settings_page: pages::settings::SettingsState,
+    pub self_update: updater::SelfUpdateState,
+    pub instance: Option<SingleInstance>,
+    pub tray: Option<Tray>,
+    pub tray_tried: bool,
+    pub notifications: Option<Result<Notifications, cpui_notify::Error>>,
+    pub pending_notify: Option<(String, String)>,
+    pub pending_hide: bool,
+    pub bg_check_busy: bool,
+    pub bg_paused: bool,
+    pub next_bg_check: Instant,
+}
+
+impl AppState {
+    fn new(instance: Option<SingleInstance>) -> Self {
+        let (tx, rx) = channel();
+        let db = store::load();
+        Self {
+            tx,
+            rx,
+            page: Page::Discover,
+            started: false,
+            loading: false,
+            need_reload: false,
+            toast: None,
+            appearance_dirty: false,
+            db,
+            programs: Vec::new(),
+            repo: Vec::new(),
+            drivers: Value::Null,
+            discover: pages::discover::DiscoveryState::default(),
+            software: pages::inventory::SoftwareState::default(),
+            updates: pages::inventory::UpdatesState::default(),
+            history_page: pages::inventory::HistoryState::default(),
+            activity: pages::inventory::ActivityState::default(),
+            install: pages::install::InstallState::default(),
+            uninstall: pages::manage::UninstallState::default(),
+            migrate: pages::manage::MigrateState::default(),
+            drivers_page: pages::manage::DriversState::default(),
+            sources: pages::sources::SourcesState::default(),
+            settings_page: pages::settings::SettingsState::default(),
+            self_update: updater::SelfUpdateState::default(),
+            instance,
+            tray: None,
+            tray_tried: false,
+            notifications: None,
+            pending_notify: None,
+            pending_hide: false,
+            bg_check_busy: false,
+            bg_paused: false,
+            next_bg_check: Instant::now() + Duration::from_secs(12),
+        }
+    }
+
+    pub fn notify(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some((text.into(), error));
+    }
+
+    fn handle(&mut self, msg: Msg) {
+        match msg {
+            Msg::Snapshot(Ok(s)) => {
+                self.loading = false;
+                self.db = s.db;
+                self.programs = s.programs;
+                self.repo = s.repo;
+                self.settings_page.sync(&self.db.settings);
+                self.appearance_dirty = true;
+                let (gh, web, wg, ch, sk) = update_counts(&self.db);
+                let total = gh + web + wg + ch + sk;
+                if total > 0 && self.db.settings.desktop_notify {
+                    let sig = format!("{total}:{gh}:{web}:{wg}:{ch}:{sk}");
+                    if sig != self.db.settings.notify_last_signature {
+                        self.pending_notify = Some((
+                            format!("发现 {} 个软件更新", total),
+                            format!("GitHub {} · 网页 {} · Winget {} · Chocolatey {} · Scoop {}", gh, web, wg, ch, sk),
+                        ));
+                        self.db.settings.notify_last_signature = sig.clone();
+                        let mut db = store::load();
+                        db.settings.notify_last_signature = sig;
+                        let _ = store::save(&db);
+                    }
+                }
+            }
+            Msg::Snapshot(Err(e)) => {
+                self.loading = false;
+                self.notify(format!("读取本机数据失败：{e}"), true);
+            }
+            Msg::Feed(v) => self.discover.on_feed(v),
+            Msg::Search(seq, v) => self.discover.on_search(seq, v),
+            Msg::Detail(repo, v) => self.discover.on_detail(&repo, v),
+            Msg::Drivers(r) => {
+                self.drivers_page.busy = false;
+                match r {
+                    Ok(v) => self.drivers = v,
+                    Err(e) => self.notify(format!("驱动扫描失败：{e}"), true),
+                }
+            }
+            Msg::Residuals(r) => {
+                self.uninstall.busy = false;
+                self.uninstall.on_residuals(r);
+            }
+            Msg::Assessment(r) => {
+                self.migrate.busy = false;
+                self.migrate.on_assessment(r);
+            }
+            Msg::Migration(r) => {
+                self.migrate.busy = false;
+                match r {
+                    Ok(res) => {
+                        let ok = res.ok;
+                        self.migrate.last_log = res.log.clone();
+                        self.migrate.last_error = res.error.clone();
+                        self.migrate.last_ok = Some(ok);
+                        if ok {
+                            self.notify(format!("迁移完成：搬移 {} 个文件，改写 {} 处引用", res.moved_files, res.rewritten), false);
+                        } else {
+                            self.notify(format!("迁移未完成：{}", res.error.clone().unwrap_or_default()), true);
+                        }
+                        self.need_reload = true;
+                    }
+                    Err(e) => {
+                        self.notify(format!("迁移失败：{e}"), true);
+                        self.need_reload = true;
+                    }
+                }
+            }
+            Msg::Done(r) => {
+                self.install.busy = false;
+                self.uninstall.busy = false;
+                self.updates.busy = false;
+                self.sources.busy = false;
+                self.discover.busy = false;
+                self.discover.installing = false;
+                self.drivers_page.busy = false;
+                self.settings_page.busy = false;
+                match r {
+                    Ok(text) => {
+                        if !text.is_empty() { self.notify(text, false); }
+                    }
+                    Err(e) => self.notify(e, true),
+                }
+                self.need_reload = true;
+            }
+            Msg::Refresh(r) => match r {
+                Ok(text) => self.notify(text, false),
+                Err(e) => self.notify(e, true),
+            },
+            Msg::BgChecked(n) => {
+                self.bg_check_busy = false;
+                if n > 0 { self.need_reload = true; }
+            }
+            Msg::SelfUpdateChecked(res, manual) => {
+                self.self_update.busy = false;
+                self.self_update.checking = false;
+                self.self_update.manual_check = manual;
+                match res {
+                    Ok(Some(info)) => {
+                        let ver = info.version.clone();
+                        if self.db.settings.desktop_notify {
+                            self.pending_notify = Some((
+                                "StackDeck 有可用更新".into(),
+                                format!("新版本 v{} 已发布，可在设置中下载并安装。", ver),
+                            ));
+                        }
+                        self.self_update.status = format!("发现新版本 v{}", ver);
+                        self.self_update.error.clear();
+                        self.self_update.available = Some(info);
+                    }
+                    Ok(None) => {
+                        self.self_update.available = None;
+                        self.self_update.downloaded_path = None;
+                        self.self_update.status = "已是最新版本".into();
+                        if manual { self.notify("当前已是最新版本", false); }
+                    }
+                    Err(e) => {
+                        self.self_update.error = e.clone();
+                        self.self_update.status = "检查更新失败".into();
+                        if manual { self.notify(e, true); }
+                    }
+                }
+            }
+            Msg::SelfUpdateReady(r) => {
+                self.self_update.downloading = false;
+                self.self_update.busy = false;
+                match r {
+                    Ok(path) => {
+                        self.self_update.downloaded_path = Some(path);
+                        self.self_update.progress = Some(1.0);
+                        self.self_update.status = "更新包已下载并通过签名校验".into();
+                        self.self_update.error.clear();
+                        self.self_update.install_ready = true;
+                    }
+                    Err(e) => {
+                        self.self_update.error = e.clone();
+                        self.self_update.status = "下载或校验失败".into();
+                        self.notify(e, true);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn spawn_job(ui: &mut Ui<'_>, tx: &Sender<Msg>, f: impl FnOnce() -> Msg + Send + 'static) {
+    let tx = tx.clone();
+    let waker = ui.waker();
+    std::thread::spawn(move || {
+        let msg = f();
+        let _ = tx.send(msg);
+        waker.wake();
+    });
+}
+
+pub fn start_self_update_check(ui: &mut Ui<'_>, app: &mut AppState, manual: bool) {
+    if app.self_update.busy { return; }
+    app.self_update.busy = true;
+    app.self_update.checking = true;
+    app.self_update.manual_check = manual;
+    app.self_update.error.clear();
+    app.self_update.status = "正在检查 StackDeck 更新…".into();
+    let tx = app.tx.clone();
+    let waker = ui.waker();
+    std::thread::spawn(move || {
+        let r = updater::check_update();
+        updater::remember_check();
+        let _ = tx.send(Msg::SelfUpdateChecked(r, manual));
+        waker.wake();
+    });
+}
+
+fn spawn_snapshot(ui: &mut Ui<'_>, app: &mut AppState) {
+    app.loading = true;
+    let tx = app.tx.clone();
+    let waker = ui.waker();
+    std::thread::spawn(move || {
+        let db = store::load();
+        let programs = stackcore::inventory::list_programs().unwrap_or_default();
+        let repo = store::index_repo();
+        let _ = tx.send(Msg::Snapshot(Ok(Snapshot { db, programs, repo })));
+        waker.wake();
+    });
+}
+
+fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
+    let gh = db.sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
+    let web = db.web_sources.iter().filter(|s| stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
+    let wg = db.winget_sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
+    let ch = db.chocolatey_sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
+    let sk = db.scoop_sources.iter().filter(|s| stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
+    (gh, web, wg, ch, sk)
+}
+
+fn update_count(db: &store::Db) -> usize {
+    let (a, b, c, d, e) = update_counts(db);
+    a + b + c + d + e
+}
+
+fn tray_icon() -> Option<Bitmap> {
+    Bitmap::from_png(include_bytes!("../assets/icon-32.png")).ok()
+}
+
+impl App for AppState {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        while let Ok(msg) = self.rx.try_recv() {
+            self.handle(msg);
+        }
+        if !self.started {
+            self.started = true;
+            spawn_snapshot(ui, self);
+            let tx = self.tx.clone();
+            pages::discover::load_feed(ui, &tx, &mut self.discover);
+        }
+        if self.need_reload {
+            self.need_reload = false;
+            spawn_snapshot(ui, self);
+        }
+        if self.appearance_dirty {
+            self.appearance_dirty = false;
+            ui.set_appearance(theme::appearance(&self.db.settings.theme));
+        }
+
+        // 系统通知：懒创建 + 处理待发通知
+        if self.notifications.is_none() {
+            self.notifications = Some(Notifications::new("StackDeck", ui.waker()));
+        }
+        if let Some(Ok(n)) = &self.notifications {
+            let clicked = n.clicked();
+            if !clicked.is_empty() {
+                // 用户点击通知时把窗口带到前台由系统处理，这里只清理点击队列。
+            }
+        }
+        if let Some((title, body)) = self.pending_notify.take() {
+            let mut sent = false;
+            if let Some(Ok(n)) = &self.notifications {
+                sent = n.send("stackdeck-updates", Notification::new(title.clone()).body(body.clone())).is_ok();
+            }
+            if !sent {
+                self.notify(format!("{}：{}", title, body), false);
+            }
+        }
+
+        // 自更新：检查到期 + 下载并安装
+        if self.self_update.auto_checked == false && self.started {
+            if updater::check_due() {
+                self.self_update.auto_checked = true;
+                start_self_update_check(ui, self, false);
+            } else {
+                self.self_update.auto_checked = true;
+            }
+        }
+        if self.self_update.want_download {
+            self.self_update.want_download = false;
+            if self.self_update.downloaded_path.is_some() {
+                self.self_update.install_ready = true;
+            } else if let Some(info) = self.self_update.available.clone() {
+                if !self.self_update.downloading {
+                    self.self_update.downloading = true;
+                    self.self_update.busy = true;
+                    self.self_update.status = format!("正在下载并校验 v{}…", info.version);
+                    let tx = self.tx.clone();
+                    let waker = ui.waker();
+                    std::thread::spawn(move || {
+                        let r = updater::download_and_verify(&info, |_, _| {});
+                        let _ = tx.send(Msg::SelfUpdateReady(r));
+                        waker.wake();
+                    });
+                }
+            }
+        }
+        if self.self_update.install_ready {
+            self.self_update.install_ready = false;
+            if let Some(path) = self.self_update.downloaded_path.clone() {
+                match updater::launch_installer(&path) {
+                    Ok(()) => { ui.quit(); return; }
+                    Err(e) => {
+                        self.self_update.error = e.clone();
+                        self.self_update.status = "启动更新安装器失败".into();
+                        self.notify(e, true);
+                    }
+                }
+            }
+        }
+
+        // 后台到期软件源检查（有结果时再刷新并触发桌面通知）
+        if !self.bg_paused && !self.bg_check_busy {
+            let now = Instant::now();
+            if now >= self.next_bg_check {
+                let interval = Duration::from_secs(store::load().settings.check_interval_hours.max(1) as u64 * 3600);
+                self.next_bg_check = now + interval;
+                self.bg_check_busy = true;
+                let tx = self.tx.clone();
+                let waker = ui.waker();
+                std::thread::spawn(move || {
+                    let n = stackcore::features::auto_check_due_sources();
+                    let _ = tx.send(Msg::BgChecked(n));
+                    waker.wake();
+                });
+            } else {
+                ui.request_repaint_after(self.next_bg_check.saturating_duration_since(now).min(Duration::from_secs(60)));
+            }
+        }
+
+        let current_page = self.page;
+        let t = ui.theme();
+        ui.row().fill().bg(t.background).items_stretch().children(|ui| {
+            // 机柜深绿侧栏（设计稿 .rail：232px，padding 20 12 14）
+            ui.with_theme(theme::rail(), |ui| {
+                ui.column()
+                    .w(232.0)
+                    .h_fill()
+                    .bg(Color::hex(0x0D1A16))
+                    .pl(12.0)
+                    .pr(12.0)
+                    .pt(20.0)
+                    .pb(14.0)
+                    .children(|ui| {
+                        // 品牌：32×32 mark，圆角 9，间距 10，底部留白 26
+                        ui.row().w_fill().gap(10.0).px(8.0).pt(2.0).mb(26.0).items_center().children(|ui| {
+                            ui.container(Style::row().w(32.0).h(32.0).center().rounded(9.0).bg(Color::hex(0x0F9B6E)))
+                                .children(|ui| {
+                                    let _ = ui.icon(IconName::Cube).size(21.0).text_color(Color::hex(0x06231A));
+                                });
+                            ui.column().gap(1.0).children(|ui| {
+                                ui.text("StackDeck").font_semibold().text_size(15.0).text_color(Color::hex(0xF4FAF7));
+                                ui.text("栈台 · 软件管家").text_size(11.0).font_medium().text_color(Color::hex(0x93ADA1)).letter_spacing(1.54);
+                            });
+                        });
+
+                        rail_label(ui, "逛一逛", false);
+                        ui.column().w_fill().gap(2.0).children(|ui| {
+                            rail_item(ui, &mut self.page, Page::Discover, "软件发现", IconName::Search, Some((self.discover.feed.len(), false)));
+                        });
+                        rail_label(ui, "桌面程序", true);
+                        ui.column().w_fill().gap(2.0).children(|ui| {
+                            rail_item(ui, &mut self.page, Page::All, "全部软件", IconName::Cube, Some((self.programs.len(), false)));
+                            let up = update_count(&self.db);
+                            rail_item(ui, &mut self.page, Page::Updates, "可更新", IconName::Download, Some((up, up > 0)));
+                            rail_item(ui, &mut self.page, Page::Install, "安装与仓库", IconName::Package, Some((self.repo.len(), false)));
+                            rail_item(ui, &mut self.page, Page::Uninstall, "卸载与残留", IconName::Trash, Some((self.programs.len(), false)));
+                            rail_item(ui, &mut self.page, Page::Migrate, "无损迁移", IconName::GitFork, None);
+                            let driver_n = self.drivers["scan"]["drivers"].as_array().map(|a| a.len()).unwrap_or(0);
+                            rail_item(ui, &mut self.page, Page::Drivers, "驱动与固件", IconName::Cpu, if driver_n > 0 { Some((driver_n, false)) } else { None });
+                        });
+                        rail_label(ui, "更新源", true);
+                        ui.column().w_fill().gap(2.0).children(|ui| {
+                            let total_sources = self.db.sources.len() + self.db.web_sources.len() + self.db.winget_sources.len()
+                                + self.db.chocolatey_sources.len() + self.db.scoop_sources.len();
+                            rail_item(ui, &mut self.page, Page::Sources, "更新源", IconName::Link, Some((total_sources, false)));
+                            rail_item(ui, &mut self.page, Page::Activity, "活动记录", IconName::Clock, None);
+                            rail_item(ui, &mut self.page, Page::History, "历史与回滚", IconName::History, None);
+                        });
+
+                        ui.spacer();
+
+                        // 自动检查状态卡（设计稿 .rail-status：padding 13 12 11，圆角 10，渐变 14281F→102019）
+                        let total_sources = self.db.sources.len() + self.db.web_sources.len() + self.db.winget_sources.len()
+                            + self.db.chocolatey_sources.len() + self.db.scoop_sources.len();
+                        let checked_sources = self.db.sources.iter().filter(|s| s.checked_at > 0).count()
+                            + self.db.web_sources.iter().filter(|s| s.checked_at > 0).count()
+                            + self.db.winget_sources.iter().filter(|s| s.checked_at > 0).count()
+                            + self.db.chocolatey_sources.iter().filter(|s| s.checked_at > 0).count()
+                            + self.db.scoop_sources.iter().filter(|s| s.checked_at > 0).count();
+                        let frac = if total_sources == 0 { 0.0 } else { checked_sources as f32 / total_sources as f32 };
+                        let interval = self.db.settings.check_interval_hours.max(1);
+                        let title = if self.bg_paused { "自动检查已暂停" } else if self.bg_check_busy { "正在核对更新" } else { "自动检查已开启" };
+                        let desc = format!("自动检查{}：每 {} 小时问一遍 {} 个源，\n新版本直接落地到本地仓库。", if self.bg_paused { "暂停" } else { "开着" }, interval, total_sources);
+                        let card_border = Color::hex(0x1E3229);
+                        ui.container(
+                            Style::column().w_fill().mx(2.0).mb(14.0).pl(12.0).pr(12.0).pt(13.0).pb(11.0).rounded(10.0)
+                                .bg_gradient(cpui::Gradient::linear(180.0, Color::hex(0x14281F), Color::hex(0x102019)))
+                                .border(1.0, card_border),
+                        ).children(|ui| {
+                            ui.row().w_fill().gap(7.0).items_center().children(|ui| {
+                                ui.container(Style::row().w(7.0).h(7.0).rounded(4.0).bg(Color::hex(0x35E0A4)));
+                                ui.text(title).text_size(13.0).font_semibold().text_color(Color::hex(0xE9F5EF));
+                            });
+                            ui.container(Style::row().w_fill().mt(6.0))
+                                .children(|ui| { ui.text(desc).text_size(12.0).text_color(Color::hex(0x86A093)); });
+                            ui.container(Style::row().w_fill().mt(11.0)).children(|ui| {
+                                ui.container(Style::row().w_fill().h(4.0).rounded(2.0).bg(Color::hex(0xFFFFFF).alpha(0.08))).children(|ui| {
+                                    ui.container(Style::row().w(Sizing::Percent(frac)).h(4.0).rounded(2.0).bg(Color::hex(0x35E0A4)));
+                                });
+                            });
+                            ui.row().w_fill().mt(6.0).items_center().children(|ui| {
+                                ui.text("GitHub API 核对").text_size(11.0).text_color(Color::hex(0xA3BAB0));
+                                ui.spacer();
+                                ui.text(format!("{} / {}", checked_sources, total_sources)).text_size(11.0).text_color(Color::hex(0xA3BAB0)).tabular_nums(true);
+                            });
+                            let pause_hover = Color::hex(0xFFFFFF).alpha(0.05);
+                            let (_, resp) = ui.container(
+                                Style::row().w_fill().min_h(30.0).mt(10.0).gap(6.0).rounded(7.0).border(1.0, card_border).items_center().justify_center(),
+                            ).hover(move |s| s.bg(pause_hover)).children_with_response(|ui| {
+                                let _ = ui.icon(if self.bg_paused { IconName::Play } else { IconName::Pause }).size(15.0).text_color(Color::hex(0xB9D0C6));
+                                ui.text(if self.bg_paused { "继续检查" } else { "暂停检查" }).text_size(12.0).text_color(Color::hex(0xB9D0C6));
+                            });
+                            if resp.clicked() { self.bg_paused = !self.bg_paused; }
+                        });
+
+                        // 底部：设置 + 版本号（设计稿 .rail-foot，左右 padding 6）
+                        ui.row().w_fill().px(6.0).items_center().children(|ui| {
+                            let link_hover = Color::hex(0xFFFFFF).alpha(0.05);
+                            let (_, resp) = ui.container(Style::row().min_h(28.0).px(10.0).gap(4.0).rounded(6.0).items_center())
+                                .hover(move |s| s.bg(link_hover)).children_with_response(|ui| {
+                                    let _ = ui.icon(IconName::Gear).size(15.0).text_color(Color::hex(0x93ADA1));
+                                    ui.text("设置").text_size(12.0).text_color(Color::hex(0x93ADA1));
+                                });
+                            if resp.clicked() { self.page = Page::Settings; }
+                            ui.spacer();
+                            let (_, ver) = ui.container(Style::row().px(4.0).py(2.0).rounded(4.0)).children_with_response(|ui| {
+                                ui.text(format!("v{}", env!("CARGO_PKG_VERSION"))).text_size(11.0).mono().text_color(Color::hex(0x93ADA1));
+                            });
+                            if ver.clicked() { crate::start_self_update_check(ui, self, true); }
+                        });
+                    });
+            });
+
+            // 工作区
+            ui.column().w_fill().h_fill().children(|ui| {
+                let meta = match current_page {
+                    Page::Discover => "GitHub · 全站仓库搜索".to_string(),
+                    Page::All => format!("共 {} 个已安装程序", self.programs.len()),
+                    Page::Updates => format!("{} 个可用更新", update_count(&self.db)),
+                    Page::Install => format!("仓库 {} 个安装包", self.repo.len()),
+                    Page::Uninstall => "官方卸载器 · 残留扫描".to_string(),
+                    Page::Migrate => "可回滚的无损迁移".to_string(),
+                    Page::Drivers => "签名检查 · 第三方驱动包".to_string(),
+                    Page::Sources => format!("{} 个更新源", self.db.sources.len() + self.db.web_sources.len() + self.db.winget_sources.len() + self.db.chocolatey_sources.len() + self.db.scoop_sources.len()),
+                    Page::Activity => "运行记录".to_string(),
+                    Page::History => "操作存根 · 可回滚".to_string(),
+                    Page::Settings => "首选项".to_string(),
+                };
+                // 顶栏（设计稿 .topbar：高 48，左右 padding 26/8，gap 16，底色 --topbar）
+                let bar = Style::row()
+                    .w_fill()
+                    .h(47.0)
+                    .pl(26.0)
+                    .pr(8.0)
+                    .gap(16.0)
+                    .items_center()
+                    .bg(pages::topbar_bg(&t));
+                ui.container(bar).drag_window().children(|ui| {
+                    ui.row().gap(7.0).items_center().children(|ui| {
+                        ui.text("StackDeck").text_size(13.0).muted();
+                        if stackcore::elevation::is_elevated() {
+                            let _ = ui.icon(IconName::Shield).size(13.0).text_color(t.accent).tooltip("以管理员身份运行");
+                        }
+                        ui.text("/").text_size(13.0).muted();
+                        ui.text(current_page.title()).text_size(13.0).font_medium().text_color(t.foreground);
+                    });
+                    ui.spacer();
+                    if self.loading { let _ = ui.spinner(); }
+                    ui.text(meta).text_size(12.0).muted();
+                    ui.spacer();
+                    ui.row().gap(2.0).items_center().children(|ui| {
+                        if winbtn(ui, IconName::Loader, false) { self.page = Page::Updates; }
+                        if winbtn(ui, IconName::Minus, false) { ui.minimize_window(); }
+                        let maximized = ui.window_maximized();
+                        if winbtn(ui, if maximized { IconName::WindowRestore } else { IconName::WindowMaximize }, false) {
+                            ui.set_window_maximized(!maximized);
+                        }
+                        if winbtn(ui, IconName::Close, false) { ui.request_close(); }
+                    });
+                });
+                let line_color = if t.is_dark() { Color::hex(0xEAF6F0).alpha(0.07) } else { Color::hex(0x0F1A17).alpha(0.075) };
+                ui.container(Style::row().w_fill().h(1.0).bg(line_color));
+                if current_page == Page::Settings {
+                    // 设置页：头部固定、左侧分组固定、右侧卡片列独立滚动
+                    ui.column().w_fill().h_fill().px(30.0).pt(22.0).pb(26.0).children(|ui| {
+                        pages::settings::ui(self, ui);
+                    });
+                } else {
+                    ui.scroll().w_fill().h_fill().children(|ui| {
+                        ui.column().w_fill().px(30.0).pt(22.0).pb(26.0).gap(14.0).children(|ui| {
+                            match current_page {
+                                Page::Discover => pages::discover::ui(self, ui),
+                                Page::All => pages::inventory::software_ui(self, ui),
+                                Page::Updates => pages::inventory::updates_ui(self, ui),
+                                Page::Install => pages::install::ui(self, ui),
+                                Page::Uninstall => pages::manage::uninstall_ui(self, ui),
+                                Page::Migrate => pages::manage::migrate_ui(self, ui),
+                                Page::Drivers => pages::manage::drivers_ui(self, ui),
+                                Page::Sources => pages::sources::ui(self, ui),
+                                Page::Activity => pages::inventory::activity_ui(self, ui),
+                                Page::History => pages::inventory::history_ui(self, ui),
+                                Page::Settings => {}
+                            }
+                        });
+                    });
+                }
+            });
+        });
+
+        if let Some((text, error)) = self.toast.take() {
+            if error { ui.toast(&text).danger(); } else { ui.toast(&text).success(); }
+        }
+    }
+
+    fn close_requested(&mut self, _window: Window) -> bool {
+        if self.db.settings.autostart_tray && self.tray.is_some() {
+            self.pending_hide = true;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        if self.pending_hide {
+            self.pending_hide = false;
+            app.hide_window(Window::MAIN);
+        }
+        if let Some(instance) = &self.instance {
+            instance.wake_with(app.waker());
+            for activation in instance.activations() {
+                app.show_window(Window::MAIN);
+                app.focus_window_with_token(Window::MAIN, activation.activation_token());
+            }
+        }
+        if !self.tray_tried {
+            self.tray_tried = true;
+            if let Some(icon) = tray_icon() {
+                match Tray::new("com.stackdeck.app", &icon) {
+                    Ok(tray) => {
+                        tray.set_tooltip("StackDeck · 栈台");
+                        tray.set_menu(&TrayMenu::new()
+                            .item(TrayItem::new("show", "打开 StackDeck"))
+                            .item(TrayItem::new("refresh", "刷新程序清单"))
+                            .separator()
+                            .item(TrayItem::new("quit", "退出")));
+                        tray.wake_with(app.waker());
+                        self.tray = Some(tray);
+                    }
+                    Err(e) => {
+                        stackcore::diagnostics::warn("tray", &format!("托盘图标不可用：{e}"));
+                        app.show_window(Window::MAIN);
+                    }
+                }
+            }
+        }
+        if let Some(tray) = &self.tray {
+            let events: Vec<TrayEvent> = tray.events().collect();
+            for event in events {
+                match event {
+                    TrayEvent::Clicked => {
+                        app.show_window(Window::MAIN);
+                        app.focus_window(Window::MAIN);
+                    }
+                    TrayEvent::Menu(id) => match id.as_str() {
+                        "show" => {
+                            app.show_window(Window::MAIN);
+                            app.focus_window(Window::MAIN);
+                        }
+                        "refresh" => {
+                            self.need_reload = true;
+                            app.show_window(Window::MAIN);
+                            app.focus_window(Window::MAIN);
+                        }
+                        "quit" => app.quit(),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), cpui::Error> {
+    let instance = match SingleInstance::acquire("com.stackdeck.app") {
+        Ok(Acquired::Held(instance)) => Some(instance),
+        Ok(Acquired::Forwarded) => return Ok(()),
+        Err(e) => {
+            stackcore::diagnostics::warn("instance", &format!("单实例检测失败，按普通启动继续：{e}"));
+            None
+        }
+    };
+    autostart::migrate_legacy_if_needed();
+    let db = store::load();
+    let appearance = theme::appearance(&db.settings.theme);
+    let start_hidden = std::env::args().any(|a| a == "--tray");
+    let mut options = Options::new("StackDeck")
+        .size(1280.0, 820.0)
+        .min_size(980.0, 640.0)
+        .centered()
+        .decorations(false)
+        .locale(Locale::zh_cn())
+        .themes(theme::light(), theme::dark())
+        .appearance(appearance)
+        .app_id("com.stackdeck.app");
+    if start_hidden { options = options.visible(false); }
+    if let Ok(icon) = Bitmap::from_png(include_bytes!("../assets/icon-128.png")) { options = options.icon(icon); }
+    cpui::run(options, AppState::new(instance))
+}
+
+/// 侧栏分组标题（设计稿 .nav-label：padding 0 10，margin-bottom 8；第二组起 margin-top 20）。
+fn rail_label(ui: &mut Ui<'_>, text: &str, spaced: bool) {
+    let style = if spaced { Style::row().w_fill().px(10.0).mt(20.0).mb(8.0) } else { Style::row().w_fill().px(10.0).mb(8.0) };
+    ui.container(style).children(|ui| {
+        ui.text(text).text_size(11.0).font_medium().text_color(Color::hex(0x93ADA1)).letter_spacing(1.43);
+    });
+}
+
+/// 侧栏导航项（设计稿 .nav-item：min-height 34，padding 0 10，圆角 8，gap 10，13px）。
+fn rail_item(ui: &mut Ui<'_>, page: &mut Page, target: Page, label: &str, icon: IconName, badge: Option<(usize, bool)>) {
+    let active = *page == target;
+    let bg = if active { Color::hex(0x13251E) } else { Color::hex(0x0D1A16).alpha(0.0) };
+    let hover_bg = Color::hex(0xFFFFFF).alpha(0.045);
+    let fg = if active { Color::hex(0xF1FAF6) } else { Color::hex(0xA9C0B6) };
+    let icon_color = if active { Color::hex(0x35E0A4) } else { Color::hex(0x6E8C7F) };
+    let style = Style::row().w_fill().min_h(34.0).rounded(8.0).bg(bg).items_center();
+    let (_, resp) = ui.container(style)
+        .hover(move |s| s.bg(if active { bg } else { hover_bg }))
+        .children_with_response(|ui| {
+            // 选中信号条：设计稿 .nav-item.is-active::before（left 0，top/bottom 8，宽 2）
+            ui.container(Style::row().w(2.0).h(18.0).rounded(2.0).bg(if active { Color::hex(0x35E0A4) } else { bg }));
+            ui.row().w_fill().gap(10.0).items_center().pl(8.0).pr(10.0).children(|ui| {
+                let _ = ui.icon(icon).size(18.0).text_color(icon_color);
+                if active {
+                    let _ = ui.text(label).text_size(13.0).text_color(fg).font_medium();
+                } else {
+                    let _ = ui.text(label).text_size(13.0).text_color(fg);
+                }
+                ui.spacer();
+                if let Some((count, signal)) = badge {
+                    if count > 0 {
+                        let (bbg, bfg, bold) = if active {
+                            (Color::hex(0x35E0A4), Color::hex(0x0B1D16), true)
+                        } else if signal {
+                            (Color::hex(0x35E0A4).alpha(0.12), Color::hex(0x35E0A4), false)
+                        } else {
+                            (Color::hex(0xFFFFFF).alpha(0.06), Color::hex(0x93ADA1), false)
+                        };
+                        ui.container(Style::row().min_w(20.0).px(6.0).py(1.0).rounded(999.0).bg(bbg).items_center().justify_center())
+                            .children(|ui| {
+                                let txt = ui.text(count.to_string()).text_size(11.0).text_color(bfg).tabular_nums(true);
+                                if bold { txt.font_semibold(); }
+                            });
+                    }
+                }
+            });
+        });
+    if resp.clicked() { *page = target; }
+}
+
+/// 顶栏窗口按钮（设计稿 .winbtn：38×32，圆角 7，图标 15）。
+fn winbtn(ui: &mut Ui<'_>, icon: IconName, _active: bool) -> bool {
+    let t = ui.theme();
+    let hover = if t.is_dark() { Color::hex(0x1E2E27) } else { Color::hex(0xE2E7E7) };
+    let base = Color::hex(0xFFFFFF).alpha(0.0);
+    let icon_color = t.foreground.mix(t.muted_foreground, 0.45);
+    let (_, resp) = ui.container(Style::row().w(38.0).h(32.0).center().rounded(7.0).bg(base))
+        .hover(move |s| s.bg(hover))
+        .children_with_response(|ui| { let _ = ui.icon(icon).size(15.0).text_color(icon_color); });
+    resp.clicked()
+}

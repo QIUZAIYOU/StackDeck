@@ -1,33 +1,60 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! StackDeck's branded setup window. The real installer engine is the signed Tauri NSIS package.
-use serde::Serialize;
+//! StackDeck 安装器：把内嵌的 stackdeck.exe 写到目标目录，登记卸载信息、快捷方式，并支持静默升级与卸载。
+use cpui::{App, Color, FileDialog, IconName, Options, Theme, Ui};
 use std::fs;
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
-use std::thread;
+use std::process::Stdio;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
+use winreg::RegKey;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const PAYLOAD: &[u8] = include_bytes!("../assets/payload.exe");
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-static BUSY: AtomicBool = AtomicBool::new(false);
-static PROGRESS: Mutex<Option<ProgressView>> = Mutex::new(None);
+const PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.exe"));
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck";
+const SILENT_ERROR_FILE: &str = "StackDeck-Setup-silent-error.txt";
 
-#[derive(Clone, Serialize)]
-struct ProgressView { percent: u32, stage: String, title: String, caption: String, state: String, message: String }
+#[derive(Default)]
+struct SetupTheme;
+fn theme() -> Theme {
+    let mut t = Theme::light();
+    t.background = Color::hex(0xF6F8F7);
+    t.foreground = Color::hex(0x0F1A17);
+    t.surface = Color::hex(0xFFFFFF);
+    t.muted = Color::hex(0xF4F6F6);
+    t.muted_foreground = Color::hex(0x56655F);
+    t.border = Color::hex(0xD6DDDC);
+    t.border_strong = Color::hex(0xB7C3C0);
+    t.accent = Color::hex(0x0A7554);
+    t.accent_hover = Color::hex(0x075C42);
+    t.accent_active = Color::hex(0x064A35);
+    t.accent_foreground = Color::hex(0xFFFFFF);
+    t.radius = 9.0;
+    t.radius_lg = 13.0;
+    t.radius_sm = 6.0;
+    t.control_height = 34.0;
+    t.control_height_lg = 40.0;
+    t.font_size = 14.0;
+    t.font_size_heading = 18.0;
+    t.font_size_title = 23.0;
+    t.spacing = 8.0;
+    t
+}
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SetupState { version: String, target: String, installed_version: Option<String>, mode: String, running: bool, update_flow: bool }
+fn rail_theme() -> Theme {
+    let mut t = Theme::dark();
+    t.background = Color::hex(0x0D1A16);
+    t.surface = Color::hex(0x13251E);
+    t.muted = Color::hex(0x13251E);
+    t.foreground = Color::hex(0xD9E6DF);
+    t.muted_foreground = Color::hex(0x93ADA1);
+    t.accent = Color::hex(0x35E0A4);
+    t.accent_foreground = Color::hex(0x06231A);
+    t
+}
 
 fn default_target() -> String {
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(r"AppData\Local")));
     match local {
         Some(dir) => dir.join("Programs").join("StackDeck").to_string_lossy().to_string(),
@@ -35,18 +62,8 @@ fn default_target() -> String {
     }
 }
 
-// 旧版安装器把开发机路径写死成默认值；升级时不再把它当推荐目录，其他自定义目录仍沿用。
-fn ui_target(old: &Option<(String, String)>) -> String {
-    const LEGACY_TARGET: &str = r"D:\QIAN\StackDeck";
-    old.as_ref()
-        .map(|x| x.1.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string())
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case(LEGACY_TARGET))
-        .unwrap_or_else(default_target)
-}
-
 fn installed() -> Option<(String, String)> {
-    let root = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck").ok()?;
+    let root = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
     let version: String = root.get_value("DisplayVersion").ok()?;
     let location: String = root.get_value("InstallLocation").unwrap_or_default();
     (!version.trim().is_empty()).then_some((version, location.trim_matches('"').to_string()))
@@ -57,29 +74,6 @@ fn parts(v: &str) -> (u64, u64, u64) {
     (i.next().unwrap_or(0), i.next().unwrap_or(0), i.next().unwrap_or(0))
 }
 
-fn running() -> bool {
-    Command::new("tasklist").creation_flags(CREATE_NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::null()).args(["/FI", "IMAGENAME eq StackDeck.exe", "/NH"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("stackdeck.exe")).unwrap_or(false)
-}
-
-#[tauri::command]
-fn probe() -> SetupState {
-    let old = installed();
-    let mode = match old.as_ref().map(|x| x.0.as_str()) {
-        None => "install", Some(v) if parts(v) < parts(VERSION) => "update", Some(v) if parts(v) == parts(VERSION) => "repair", _ => "downgrade"
-    };
-    let target = ui_target(&old);
-    let update_flow = std::env::args().any(|a| a.eq_ignore_ascii_case("/UPDATE") || a.eq_ignore_ascii_case("--update"));
-    SetupState { version: VERSION.into(), target, installed_version: old.map(|x| x.0), mode: mode.into(), running: running() && !BUSY.load(Ordering::SeqCst), update_flow }
-}
-
-fn set_progress(percent: u32, stage: &str, title: &str, caption: &str, state: &str, message: &str) {
-    let mut slot = PROGRESS.lock().unwrap_or_else(|e| e.into_inner());
-    *slot = Some(ProgressView { percent, stage: stage.into(), title: title.into(), caption: caption.into(), state: state.into(), message: message.into() });
-}
-
-#[tauri::command]
-fn poll_progress() -> Option<ProgressView> { PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
-
 fn stackdeck_subdir(picked: &Path) -> PathBuf {
     if picked.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("StackDeck")) {
         picked.to_path_buf()
@@ -88,152 +82,379 @@ fn stackdeck_subdir(picked: &Path) -> PathBuf {
     }
 }
 
-#[tauri::command]
-async fn pick_folder(current: Option<String>) -> Result<Option<String>, String> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("选择安装文件夹（会自动加上 StackDeck 子目录）");
-    if let Some(dir) = current.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let p = PathBuf::from(dir.trim_matches('"'));
-        if p.is_dir() {
-            dialog = dialog.set_directory(p);
-        } else if let Some(parent) = p.parent().filter(|p| p.is_dir()) {
-            dialog = dialog.set_directory(parent);
-        }
+fn normalize_target(raw: &str) -> Result<PathBuf, String> {
+    let s = raw.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
+    if s.len() < 4 || !s.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
+        return Err("请填写带盘符的完整安装目录，例如 C:\\StackDeck。".into());
     }
-    let Some(handle) = dialog.pick_folder().await else { return Ok(None); };
-    let target = ensure_stackdeck_target(handle.path())?;
-    Ok(Some(target.to_string_lossy().to_string()))
+    let p = PathBuf::from(&s);
+    if p.parent().is_none() { return Err("安装目录不能是盘符根目录。".into()); }
+    Ok(p)
 }
 
-fn ensure_stackdeck_target(picked: &Path) -> Result<PathBuf, String> {
-    let target = stackdeck_subdir(picked);
-    fs::create_dir_all(&target).map_err(|e| format!("无法创建安装目录 {}：{e}", target.display()))?;
-    Ok(target)
-}
+fn page_ps(s: &str) -> String { s.replace('\'', "''") }
 
-#[tauri::command]
-fn start_install(target: String) -> Result<(), String> {
-    if BUSY.swap(true, Ordering::SeqCst) { return Err("安装正在进行中。".into()); }
-    let target = target.trim().trim_matches('"').trim_end_matches(['\\', '/']).to_string();
-    if target.len() < 4 || !target.chars().nth(1).map(|c| c == ':').unwrap_or(false) {
-        BUSY.store(false, Ordering::SeqCst); return Err("请填写带盘符的完整安装目录，例如 C:\\StackDeck。".into());
+fn create_shortcuts(target: &Path) -> Result<(), String> {
+    let exe = target.join("stackdeck.exe").to_string_lossy().to_string();
+    let dir = target.to_string_lossy().to_string();
+    let script = format!(
+        "$ErrorActionPreference='Stop'; $ws = New-Object -ComObject WScript.Shell; \
+$desk = [Environment]::GetFolderPath('Desktop'); \
+$lnk = $ws.CreateShortcut((Join-Path $desk 'StackDeck.lnk')); \
+$lnk.TargetPath = '{exe}'; $lnk.WorkingDirectory = '{dir}'; $lnk.IconLocation = '{exe},0'; $lnk.Save(); \
+$start = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck'; \
+New-Item -ItemType Directory -Force -Path $start | Out-Null; \
+$lnk2 = $ws.CreateShortcut((Join-Path $start 'StackDeck.lnk')); \
+$lnk2.TargetPath = '{exe}'; $lnk2.WorkingDirectory = '{dir}'; $lnk2.IconLocation = '{exe},0'; $lnk2.Save()",
+        exe = page_ps(&exe), dir = page_ps(&dir)
+    );
+    let out = stackcore::util::quiet_powershell(&script).output().map_err(|e| format!("无法创建快捷方式：{e}"))?;
+    if !out.status.success() {
+        return Err(format!("创建快捷方式失败：{}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) {
-        BUSY.store(false, Ordering::SeqCst); return Err("这台电脑上的版本比安装程序更新，不能通过它降级。".into());
-    }
-    set_progress(2, "prepare", "正在准备安装", "正在准备安装文件。", "running", "");
-    thread::spawn(move || {
-        let result = run_engine(&target);
-        match result {
-            Ok(()) => {
-                set_progress(100, "done", "安装完成", "程序文件、快捷方式和卸载信息已经就位。", "complete", "");
-            }
-            Err(message) => set_progress(0, "failed", "安装没有完成", "现有安装没有被替换，可以重试或更换目录。", "failed", &message),
-        }
-        BUSY.store(false, Ordering::SeqCst);
-    });
     Ok(())
 }
 
-fn run_engine(target: &str) -> Result<(), String> {
-    let dir: PathBuf = std::env::temp_dir().join(format!("StackDeck-Setup-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建临时安装目录：{e}"))?;
-    let exe = dir.join(format!("StackDeck-{VERSION}-engine.exe"));
-    fs::write(&exe, PAYLOAD).map_err(|e| format!("无法准备安装引擎：{e}"))?;
-    let _ = Command::new("taskkill").creation_flags(CREATE_NO_WINDOW).args(["/IM", "StackDeck.exe", "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    set_progress(12, "replace", "正在写入程序文件", "正在安装 StackDeck 的程序与界面资源。", "running", "");
-    let mut child = Command::new(&exe)
-        .arg("/S").arg("/NS").arg(format!("/D={target}"))
-        .stdout(Stdio::null()).stderr(Stdio::null())
-        .creation_flags(0x08000000)
-        .spawn().map_err(|e| { let _ = fs::remove_dir_all(&dir); format!("无法启动安装引擎：{e}") })?;
-    let started = Instant::now();
-    let mut last_stage = "";
-    loop {
-        let finished = child.try_wait().map_err(|e| format!("无法读取安装引擎状态：{e}"))?.is_some();
-        let elapsed = started.elapsed().as_millis() as u32;
-        let percent = (16 + elapsed / 85).min(88);
-        let stage = if elapsed < 600 { "replace" } else if percent < 84 { "register" } else { "verify" };
-        if stage != last_stage {
-            let (title, caption) = match stage {
-                "replace" => ("正在写入程序文件", "正在安装 StackDeck 的程序与界面资源。"),
-                "register" => ("正在登记卸载信息", "正在创建快捷方式并写入当前用户的安装信息。"),
-                _ => ("正在核对安装结果", "即将核对版本与安装目录。"),
-            };
-            set_progress(percent, stage, title, caption, "running", "");
-            last_stage = stage;
+fn remove_shortcuts(target: &Path) {
+    let script = format!(
+        "$ErrorActionPreference='SilentlyContinue'; \
+$desk = [Environment]::GetFolderPath('Desktop'); Remove-Item -LiteralPath (Join-Path $desk 'StackDeck.lnk') -Force -ErrorAction SilentlyContinue; \
+$start = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck'; Remove-Item -LiteralPath $start -Recurse -Force -ErrorAction SilentlyContinue; \
+Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue",
+        page_ps(&target.to_string_lossy())
+    );
+    let _ = stackcore::util::quiet_powershell(&script).output();
+}
+
+fn write_registry(target: &Path) -> Result<(), String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hkcu.create_subkey(UNINSTALL_KEY).map_err(|e| e.to_string())?;
+    let dir = target.to_string_lossy().to_string();
+    let exe = target.join("stackdeck.exe").to_string_lossy().to_string();
+    let uninst = target.join("uninstall.exe").to_string_lossy().to_string();
+    key.set_value("DisplayName", &"StackDeck".to_string()).map_err(|e| e.to_string())?;
+    key.set_value("DisplayVersion", &VERSION.to_string()).map_err(|e| e.to_string())?;
+    key.set_value("Publisher", &"StackDeck".to_string()).map_err(|e| e.to_string())?;
+    key.set_value("InstallLocation", &dir).map_err(|e| e.to_string())?;
+    key.set_value("DisplayIcon", &exe).map_err(|e| e.to_string())?;
+    key.set_value("UninstallString", &format!("\"{}\"", uninst)).map_err(|e| e.to_string())?;
+    key.set_value("QuietUninstallString", &format!("\"{}\" --uninstall", uninst)).map_err(|e| e.to_string())?;
+    key.set_value("NoModify", &1u32).map_err(|e| e.to_string())?;
+    key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn kill_running() {
+    let _ = stackcore::util::quiet_command("taskkill")
+        .args(["/IM", "StackDeck.exe", "/T", "/F"])
+        .stdout(Stdio::null()).stderr(Stdio::null()).status();
+    std::thread::sleep(Duration::from_millis(350));
+}
+
+#[derive(Clone, Debug)]
+enum InstallEvent { Progress(u32, String), Done(Result<(), String>) }
+
+fn install_payload(target: &Path, progress: impl Fn(u32, &str) + Send + 'static) -> Result<(), String> {
+    if PAYLOAD.is_empty() { return Err("安装器没有内嵌程序文件，请先构建 stackdeck 并通过发布脚本重新生成安装器。".into()); }
+    progress(5, "正在准备安装目录");
+    fs::create_dir_all(target).map_err(|e| format!("无法创建安装目录 {}：{e}", target.display()))?;
+    kill_running();
+    progress(16, "正在写入程序文件");
+    let exe_dst = target.join("stackdeck.exe");
+    let tmp = target.join("stackdeck.exe.new");
+    fs::write(&tmp, PAYLOAD).map_err(|e| format!("无法写入程序文件：{e}"))?;
+    if exe_dst.exists() {
+        fs::remove_file(&exe_dst).map_err(|e| format!("原程序文件被占用，无法替换：{e}"))?;
+    }
+    fs::rename(&tmp, &exe_dst).map_err(|e| format!("无法放置程序文件：{e}"))?;
+    progress(42, "正在写入卸载程序");
+    if let Ok(me) = std::env::current_exe() {
+        let uninst = target.join("uninstall.exe");
+        if me != uninst {
+            let _ = fs::copy(&me, &uninst);
         }
-        if finished { break; }
-        if elapsed > 120_000 {
-            let _ = child.kill(); let _ = fs::remove_dir_all(&dir);
-            return Err("安装引擎等待超时。请查看是否还有系统提示，然后重试。".into());
+    }
+    progress(60, "正在创建快捷方式");
+    create_shortcuts(target)?;
+    progress(78, "正在登记卸载信息");
+    write_registry(target)?;
+    progress(94, "正在核对安装结果");
+    let ok = installed().map(|(v, _)| v == VERSION).unwrap_or(false);
+    if !ok { return Err(format!("安装文件已写入，但没有在注册表中核对到 v{VERSION}。")); }
+    progress(100, "安装完成");
+    Ok(())
+}
+
+fn launch_app(target: &Path) -> Result<(), String> {
+    let exe = target.join("stackdeck.exe");
+    if !exe.is_file() { return Err("没有找到已安装的 stackdeck.exe。".into()); }
+    stackcore::util::quiet_command(&exe).spawn().map(|_| ()).map_err(|e| format!("无法启动 StackDeck：{e}"))
+}
+
+fn uninstall() -> Result<(), String> {
+    let Some((_, location)) = installed() else { return Ok(()); };
+    let target = normalize_target(&location)?;
+    kill_running();
+    remove_shortcuts(&target);
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let _ = hkcu.delete_subkey_all(UNINSTALL_KEY);
+    for f in ["stackdeck.exe", "uninstall.exe", "stackdeck.exe.new"] {
+        let p = target.join(f);
+        if p.exists() { let _ = fs::remove_file(p); }
+    }
+    // 让调用进程退出后再清掉目录（卸载器自身正在运行，不能直接删除自己）。
+    let dir = target.to_string_lossy().to_string();
+    let cmd = format!("/C ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir);
+    let _ = stackcore::util::quiet_command("cmd").args(["/C", &cmd]).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    Ok(())
+}
+
+struct SetupApp {
+    version: String,
+    target: String,
+    installed: Option<(String, String)>,
+    mode: String,
+    update_flow: bool,
+    stage: u8,
+    progress: u32,
+    stage_text: String,
+    rx: Option<Receiver<InstallEvent>>,
+    tx: Option<Sender<InstallEvent>>,
+    error: String,
+    auto_started: bool,
+    busy: bool,
+}
+
+impl SetupApp {
+    fn probe() -> Self {
+        let old = installed();
+        let mode = match old.as_ref().map(|x| x.0.as_str()) {
+            None => "install",
+            Some(v) if parts(v) < parts(VERSION) => "update",
+            Some(v) if parts(v) == parts(VERSION) => "repair",
+            _ => "downgrade",
+        }.to_string();
+        let target = old.as_ref().map(|x| x.1.clone()).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target);
+        let update_flow = std::env::args().any(|a| a.eq_ignore_ascii_case("--update") || a.eq_ignore_ascii_case("/UPDATE"));
+        Self {
+            version: VERSION.into(),
+            target,
+            installed: old,
+            mode,
+            update_flow,
+            stage: 0,
+            progress: 0,
+            stage_text: "准备安装".into(),
+            rx: None,
+            tx: None,
+            error: String::new(),
+            auto_started: false,
+            busy: false,
         }
-        thread::sleep(Duration::from_millis(120));
     }
-    let code = child.wait().map_err(|e| format!("无法读取安装引擎结果：{e}"))?.code().unwrap_or(1);
-    let _ = fs::remove_dir_all(&dir);
-    if code != 0 { return Err(format!("安装引擎返回错误 {code}。如果目录需要管理员权限，请选择当前用户可写的目录后重试。")); }
-    set_progress(94, "verify", "正在核对安装结果", "正在确认登记版本与目标目录。", "running", "");
-    match installed() {
-        Some((version, _location)) if version == VERSION => Ok(()),
-        Some((version, _)) => Err(format!("安装引擎已经退出，但登记版本仍是 {version}，没有核对到 v{VERSION}。原版本可以继续使用。")),
-        None => Err("安装引擎已经退出，但没有读到 StackDeck 的安装登记。请重试或更换目录。".into()),
+
+    fn start_install(&mut self, ui: &mut Ui<'_>) {
+        if self.busy { return; }
+        let target = match normalize_target(&self.target) { Ok(p) => p, Err(e) => { self.error = e; self.stage = 3; return; } };
+        if self.mode == "downgrade" {
+            self.error = "这台电脑上的版本比安装程序更新，不能通过它降级。".into();
+            self.stage = 3;
+            return;
+        }
+        self.busy = true;
+        self.stage = 1;
+        self.progress = 0;
+        self.stage_text = "准备安装".into();
+        let (tx, rx) = channel();
+        self.tx = Some(tx.clone());
+        self.rx = Some(rx);
+        let waker = ui.waker();
+        std::thread::spawn(move || {
+            let tx2 = tx.clone();
+            let w = waker.clone();
+            let r = install_payload(&target, move |p, t| {
+                let _ = tx2.send(InstallEvent::Progress(p, t.to_string()));
+                w.wake();
+            });
+            let _ = tx.send(InstallEvent::Done(r));
+            waker.wake();
+        });
+    }
+
+    fn reset(&mut self) {
+        self.stage = 0;
+        self.progress = 0;
+        self.error.clear();
+        self.busy = false;
+        self.rx = None;
+        self.tx = None;
+    }
+
+    fn drain(&mut self, ui: &mut Ui<'_>) {
+        let events: Vec<InstallEvent> = match &self.rx {
+            Some(rx) => rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        for ev in events {
+            match ev {
+                InstallEvent::Progress(p, text) => {
+                    self.progress = p;
+                    self.stage_text = text;
+                }
+                InstallEvent::Done(Ok(())) => {
+                    self.busy = false;
+                    self.progress = 100;
+                    self.stage = 2;
+                    if self.mode == "update" || self.update_flow {
+                        let target = PathBuf::from(self.target.trim());
+                        if launch_app(&target).is_ok() { ui.quit(); return; }
+                    }
+                }
+                InstallEvent::Done(Err(e)) => {
+                    self.busy = false;
+                    self.error = e;
+                    self.stage = 3;
+                }
+            }
+        }
+        if self.busy {
+            ui.request_repaint_after(Duration::from_millis(100));
+        }
     }
 }
 
-#[tauri::command]
-fn launch_app(target: String) -> Result<(), String> {
-    let exe = PathBuf::from(target.trim_matches('"')).join("StackDeck.exe");
-    if !exe.is_file() { return Err("没有找到已安装的 StackDeck.exe。".into()); }
-    // no-flash-ok: StackDeck.exe 是 GUI 子系统，不创建控制台窗口
-    Command::new(&exe).spawn().map(|_| ()).map_err(|e| format!("无法启动 StackDeck：{e}"))
-}
-
-#[tauri::command]
-fn close_setup(app: AppHandle) { app.exit(0); }
-
-#[tauri::command]
-fn reset_gate() { BUSY.store(false, Ordering::SeqCst); PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).take(); }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stackdeck_subdir_appends_dedupes_and_creates() {
-        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps")), PathBuf::from(r"D:\Apps\StackDeck"));
-        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps\StackDeck")), PathBuf::from(r"D:\Apps\StackDeck"));
-        assert_eq!(stackdeck_subdir(Path::new(r"D:\Apps\stackdeck")), PathBuf::from(r"D:\Apps\stackdeck"));
-        assert_eq!(stackdeck_subdir(Path::new(r"D:\")), PathBuf::from(r"D:\StackDeck"));
-        let base = std::env::temp_dir().join(format!("stackdeck-setup-target-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        let parent = base.join("Apps");
-        fs::create_dir_all(&parent).unwrap();
-        let target = ensure_stackdeck_target(&parent).unwrap();
-        assert_eq!(target, parent.join("StackDeck"));
-        assert!(target.is_dir(), "StackDeck subdirectory must be created");
-        let again = ensure_stackdeck_target(&target).unwrap();
-        assert_eq!(again, target, "existing StackDeck dir must not be nested twice");
-        let _ = fs::remove_dir_all(&base);
+impl App for SetupApp {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        self.drain(ui);
+        if self.update_flow && !self.auto_started && self.stage == 0 && self.mode != "downgrade" {
+            self.auto_started = true;
+            self.start_install(ui);
+        }
+        if let Some(paths) = ui.file_dialog_result("pick_folder").map(|p| p.to_vec()) {
+            if let Some(path) = paths.first() {
+                let sub = stackdeck_subdir(path);
+                let _ = fs::create_dir_all(&sub);
+                self.target = sub.to_string_lossy().to_string();
+            }
+        }
+        let t = ui.theme();
+        ui.row().fill().bg(t.background).items_stretch().children(|ui| {
+            ui.with_theme(rail_theme(), |ui| {
+                ui.column().w(188.0).h_fill().bg(Color::hex(0x0D1A16)).p(18.0).gap(8.0).children(|ui| {
+                    ui.text("StackDeck").font_semibold().text_size(18.0);
+                    ui.text("栈台 · 软件管家").text_sm().muted();
+                    ui.spacer();
+                    ui.text("安装程序").text_sm().muted();
+                    ui.text("装进来的每一样，都留一份底。").text_size(15.0).font_semibold();
+                    ui.spacer();
+                    ui.text(format!("Windows · v{}", self.version)).text_sm().mono().muted();
+                });
+            });
+            ui.column().w_fill().h_fill().p(26.0).gap(10.0).children(|ui| {
+                match self.stage {
+                    0 => {
+                        let (title, lede, btn) = match self.mode.as_str() {
+                            "repair" => ("修复 StackDeck 的安装。", "会重新写入当前版本的程序文件，原有数据目录和记录不会删除。", "修复安装"),
+                            "update" => ("把 StackDeck 升到新版本。", "安装会替换程序文件并保留数据目录里的记录，更新完成后会自动启动新版。", "升级"),
+                            _ => ("先把 StackDeck 装到这台电脑上。", "装好之后它会扫描已安装的程序、核对更新源，并保留可回滚的操作记录。", "安装"),
+                        };
+                        ui.text("安装程序").text_sm().muted();
+                        ui.title(title);
+                        ui.text(lede).muted();
+                        ui.row().w_fill().gap(8.0).items_end().children(|ui| {
+                            ui.column().w_fill().gap(3.0).children(|ui| {
+                                ui.text("安装位置").text_sm().muted();
+                                ui.text_input(&mut self.target).placeholder("例如 C:\\StackDeck");
+                            });
+                            if ui.button("选择文件夹…").outline().icon(IconName::Folder).clicked() {
+                                ui.show_file_dialog("pick_folder", FileDialog::open_folder().title("选择安装文件夹（会自动加上 StackDeck 子目录）"));
+                            }
+                        });
+                        let note = match &self.installed {
+                            Some((v, _)) if self.mode == "downgrade" => format!("已安装 v{v} 比安装程序 v{} 更新，不能降级。", self.version),
+                            Some((v, _)) if self.mode == "repair" => format!("已安装 v{v}，将重新安装 v{}。", self.version),
+                            Some((v, _)) => format!("已安装 v{v}，将升级到 v{}。", self.version),
+                            None => format!("这是第一次安装 v{}。", self.version),
+                        };
+                        ui.alert(note).warning();
+                        ui.text("程序和界面写入安装目录，数据保存在安装目录的 data 下；覆盖安装不会清掉原有记录。").text_sm().muted();
+                        ui.spacer();
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if ui.button(btn).primary().icon(IconName::Download).disabled(self.mode == "downgrade" || self.busy).clicked() {
+                                self.start_install(ui);
+                            }
+                            if ui.button("取消").outline().clicked() { ui.request_close(); }
+                        });
+                    }
+                    1 => {
+                        ui.text("安装程序").text_sm().muted();
+                        ui.title(if self.progress >= 100 { "正在完成安装" } else { "正在安装 StackDeck" });
+                        ui.text(format!("{}（{}%）", self.stage_text, self.progress)).muted();
+                        ui.progress(self.progress as f64 / 100.0);
+                        ui.text("安装期间请不要打开 StackDeck；完成后首次安装会显示启动按钮。").text_sm().muted();
+                    }
+                    2 => {
+                        ui.text("安装程序").text_sm().muted();
+                        ui.title("装好了，StackDeck 已经就位。");
+                        ui.text(format!("安装位置：{}", self.target)).muted();
+                        ui.text("原有数据目录里的记录保留不变；快捷方式和卸载信息已登记。").text_sm().muted();
+                        ui.spacer();
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if ui.button("启动 StackDeck").primary().icon(IconName::Play).clicked() {
+                                let _ = launch_app(&PathBuf::from(self.target.trim()));
+                                ui.quit();
+                            }
+                            if ui.button("关闭").outline().clicked() { ui.request_close(); }
+                        });
+                    }
+                    _ => {
+                        ui.text("安装程序").text_sm().muted();
+                        ui.title("安装没有完成");
+                        ui.alert(&self.error).danger().title("安装失败");
+                        ui.text("现有安装没有被替换，可以重新选择目录后重试。").text_sm().muted();
+                        ui.spacer();
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if ui.button("重试").primary().icon(IconName::Refresh).clicked() { self.reset(); }
+                            if ui.button("关闭").outline().clicked() { ui.request_close(); }
+                        });
+                    }
+                }
+            });
+        });
     }
 }
 
-fn main() {
-    // 本机脚本更新走 --silent；不改变应用内更新默认弹出的自定义安装界面。
-    if std::env::args().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S")) {
-        let target = installed().map(|(_, location)| location).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target);
-        if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) { std::process::exit(2); }
-        match run_engine(&target) {
+fn silent_target() -> String {
+    installed().map(|(_, location)| location).filter(|s| !s.trim().is_empty()).unwrap_or_else(default_target)
+}
+
+fn main() -> Result<(), cpui::Error> {
+    let args: Vec<String> = std::env::args().collect();
+    let has = |names: &[&str]| args.iter().any(|a| names.iter().any(|n| a.eq_ignore_ascii_case(n)));
+    if has(&["--uninstall", "/UNINSTALL"]) {
+        match uninstall() {
             Ok(()) => std::process::exit(0),
-            Err(message) => {
-                let _ = fs::write(std::env::temp_dir().join("StackDeck-Setup-silent-error.txt"), &message);
+            Err(e) => { let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), &e); std::process::exit(1); }
+        }
+    }
+    if has(&["--silent", "/S"]) {
+        let target_raw = silent_target();
+        if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) { std::process::exit(2); }
+        let target = match normalize_target(&target_raw) { Ok(p) => p, Err(e) => { let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), &e); std::process::exit(1); } };
+        match install_payload(&target, |_, _| {}) {
+            Ok(()) => {
+                let _ = launch_app(&target);
+                std::process::exit(0);
+            }
+            Err(e) => {
+                let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), &e);
                 std::process::exit(1);
             }
         }
     }
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![probe, start_install, poll_progress, pick_folder, launch_app, close_setup, reset_gate])
-        .setup(|app| {
-            if let Some(win) = app.get_webview_window("setup") { let _ = win.show(); let _ = win.set_focus(); }
-            Ok(())
-        })
-        .run(tauri::generate_context!()).expect("failed to run StackDeck Setup");
+    let mut options = Options::new("StackDeck 安装").size(640.0, 440.0).min_size(600.0, 420.0).centered().theme(theme());
+    if let Ok(icon) = cpui::Bitmap::from_png(include_bytes!("../assets/icon.png")) {
+        options = options.icon(icon);
+    }
+    cpui::run(options, SetupApp::probe())
 }

@@ -1,0 +1,15 @@
+[package]
+name = "stackdeck-sign"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "StackDeck 发布签名工具（minisign，输出 Tauri 兼容的 .sig）"
+
+[[bin]]
+name = "stackdeck-sign"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+minisign = "0.11"
+stackcore = { path = "../stackcore" }

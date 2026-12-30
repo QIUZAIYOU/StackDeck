@@ -416,6 +416,86 @@ fn bare_item(repo: &str) -> DiscoveryItem {
     }
 }
 
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn search_item_from_github(raw: &Value) -> Option<DiscoveryItem> {
+    let repo = raw["full_name"].as_str()?.trim().to_string();
+    if !crate::updates::valid_repo(&repo) { return None; }
+    let name = raw["name"].as_str().map(String::from).unwrap_or_else(|| repo.rsplit('/').next().unwrap_or(&repo).to_string());
+    let desc = raw["description"].as_str().unwrap_or("").trim().to_string();
+    let raw_topics: Vec<String> = raw["topics"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+    let language = raw["language"].as_str().unwrap_or("");
+    let stars = raw["stargazers_count"].as_u64().unwrap_or(0);
+    let license = raw["license"]["spdx_id"].as_str().filter(|s| !s.is_empty() && *s != "NOASSERTION").unwrap_or("").to_string();
+    let topics = classify_topics(&name, &desc, &raw_topics, language);
+    let collections = classify_collections(&topics, stars);
+    Some(DiscoveryItem {
+        repo: repo.clone(),
+        program: name.clone(),
+        description: if desc.is_empty() { format!("{name}：来自 GitHub 的开源软件。") } else { desc },
+        topics,
+        stars,
+        license,
+        icon: pick_icon(&name, "", &raw_topics).to_string(),
+        tone: pick_tone(stable_hash(&repo.to_lowercase())).to_string(),
+        collections,
+        html_url: raw["html_url"].as_str().unwrap_or("").to_string(),
+        status: "pending".into(),
+        ..Default::default()
+    })
+}
+
+fn parse_github_search(json: &Value) -> Vec<DiscoveryItem> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for raw in json["items"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let Some(item) = search_item_from_github(raw) else { continue };
+        if seen.insert(item.repo.to_lowercase()) { out.push(item); }
+    }
+    out
+}
+
+/// 在整个 GitHub 上搜索仓库；结果不写进货架缓存，点详情时再按需拉取发布信息。
+pub fn search(query: &str) -> Value {
+    let q = query.trim();
+    if q.is_empty() { return json!({"ok": false, "error": "请输入要搜索的软件名或仓库名"}); }
+    if q.chars().count() > 120 { return json!({"ok": false, "error": "搜索关键词太长，请精简到 120 个字符以内"}); }
+    let url = format!("https://api.github.com/search/repositories?q={}&per_page=30", url_encode(q));
+    let token = crate::features::stored_github_token();
+    let mut req = build_agent().get(&url)
+        .header("User-Agent", USER_AGENT)
+        .header("Accept", "application/vnd.github+json");
+    if let Some(t) = token.as_deref().filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {t}")); }
+    let mut resp = match req.call() {
+        Ok(r) => r,
+        Err(e) => return json!({"ok": false, "error": format!("GitHub 搜索失败：{e}")}),
+    };
+    let status = resp.status().as_u16();
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    let json: Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+    if status != 200 {
+        let msg = json["message"].as_str().unwrap_or("");
+        let error = if status == 403 || status == 429 {
+            if token.is_some() { format!("GitHub 搜索额度不足或请求受限（HTTP {status}）。请稍后重试，或检查令牌权限。{msg}") }
+            else { format!("GitHub 匿名搜索额度已用完（HTTP {status}），请到「设置 → 更新与发现」填写个人访问令牌后重试。{msg}") }
+        } else if status == 422 { format!("GitHub 无法理解这个搜索关键词：{msg}") }
+        else { format!("GitHub 搜索失败（HTTP {status}）：{msg}") };
+        return json!({"ok": false, "error": error});
+    }
+    let items = parse_github_search(&json);
+    let total = json["total_count"].as_u64().unwrap_or(items.len() as u64);
+    json!({"ok": true, "items": items, "total_count": total, "query": q})
+}
+
 fn komi_item_to_discovery(raw: &Value, cached: Option<&DiscoveryItem>) -> Option<DiscoveryItem> {
     let repo = raw["fullName"].as_str()?.trim().to_string();
     if !crate::updates::valid_repo(&repo) { return None; }
@@ -804,5 +884,27 @@ mod tests {
             assert!(seen.insert(seed.repo.to_ascii_lowercase()), "duplicate repo {}", seed.repo);
         }
         assert!(SEEDS.len() >= 10);
+    }
+
+    #[test]
+    fn encodes_search_query_and_parses_github_repositories() {
+        assert_eq!(url_encode("winc rust"), "winc%20rust");
+        let raw = serde_json::json!({
+            "total_count": 2,
+            "items": [
+                {"full_name":"DEEIX-AI/Winc","name":"Winc","description":"A tiny Windows UI toolkit","stargazers_count":321,"language":"Rust","topics":["ui","windows"],"license":{"spdx_id":"MIT"},"html_url":"https://github.com/DEEIX-AI/Winc"},
+                {"full_name":"bad repo","name":"bad"},
+                {"full_name":"DEEIX-AI/Winc","name":"Winc"}
+            ]
+        });
+        let items = parse_github_search(&raw);
+        assert_eq!(items.len(), 1);
+        let it = &items[0];
+        assert_eq!(it.repo, "DEEIX-AI/Winc");
+        assert_eq!(it.program, "Winc");
+        assert_eq!(it.stars, 321);
+        assert_eq!(it.license, "MIT");
+        assert_eq!(it.html_url, "https://github.com/DEEIX-AI/Winc");
+        assert!(!it.icon.is_empty() && !it.tone.is_empty());
     }
 }

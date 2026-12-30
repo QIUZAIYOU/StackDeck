@@ -1,21 +1,15 @@
 [package]
 name = "stackdeck-setup"
-version = "1.30.5"
-edition = "2021"
-rust-version = "1.101"
-description = "StackDeck branded installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "StackDeck 安装器（CPUI 原生界面）"
 
 [[bin]]
 name = "stackdeck-setup"
 path = "src/main.rs"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
-
 [dependencies]
-tauri = { version = "2" }
-rfd = "0.15"
-serde = { version = "1", features = ["derive"] }
+cpui = { version = "0.4.3", features = ["png"] }
 winreg = "0.56"
-
-[workspace]
+stackcore = { path = "../crates/stackcore" }

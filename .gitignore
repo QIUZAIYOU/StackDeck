@@ -1,6 +1,5 @@
 # build output
 target/
-installer-ui/target/
 dist/
 *.log
 /installer-shot.png

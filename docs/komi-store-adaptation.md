@@ -2,7 +2,7 @@
 
 > 参考仓库：`https://github.com/komi-store/komi-store`（本地浅克隆 `D:/Github/komi-store-ref`，提交 `2870275f5f8b134035e01f9a43738dbe7f14ca57`，2026-12-29）  
 > 目标仓库：`D:/Github/SoftwareManager`（StackDeck v1.29.9）  
-> 性质：方案与设计稿，不含 Komi 源码拷贝；后续实现独立写在 Rust/Tauri 与现有 UI 体系内。
+> 性质：方案与设计稿，不含 Komi 源码拷贝；后续实现写在 Rust/CPUI 原生界面体系内。
 
 ## 1. 结论先行
 
@@ -86,7 +86,7 @@ StackDeck 已有本机软件清单、GitHub/Winget/Chocolatey/Scoop/网页更新
 - **发布刷新**：复用现有 GitHub 请求能力与令牌（`updates::fetch_releases` / `features::github_token_status` 等），按仓库拉最新 release；默认 6 小时 TTL，可手动 `换一批/刷新` 强制刷新；请求带 ETag/If-None-Match，403/限流时保留旧缓存并显示“上次核对时间”。
 - **不改写原文**：release body 与 README 保存原文；UI 只做 Markdown 渲染与安全清洗，不在本地“翻译摘要”。
 - **缓存分两层**：`discovery.json` 存目录、release 摘要、资产列表、README 片段、`fetched_at`；`Db` 只存用户状态（合集、已看、隐藏、收藏、已加入更新源的绑定）。避免每次刷新都重写大 JSON。
-- **不新起后端**：在 `crates/stackcore/src/discovery.rs` 实现纯逻辑与抓取，在 `src-tauri/src/lib.rs` 暴露命令；沿用 `util::quiet_command` 与现有 GitHub 网络实现。
+- **不新起后端**：在 `crates/stackcore/src/discovery.rs` 实现纯逻辑与抓取，在 `crates/stackdeck` 界面层调用；沿用 `util::quiet_command` 与现有 GitHub 网络实现。
 
 ### 3.4 排序与榜单（第一版可解释规则）
 
