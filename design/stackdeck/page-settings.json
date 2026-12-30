@@ -42,6 +42,12 @@
         "size": "1280x800"
       }
     },
+    "discover-app.html": {
+      "original": {
+        "kind": "desktop",
+        "size": "1280x800"
+      }
+    },
     "drivers.html": {
       "original": {
         "kind": "desktop",

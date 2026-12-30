@@ -10,6 +10,7 @@ pub mod uninstall;
 pub mod migrate;
 pub mod store;
 pub mod updates;
+pub mod discovery;
 pub mod util;
 pub mod elevation;
 pub mod diagnostics;

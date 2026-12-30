@@ -3,11 +3,361 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="0;url=sources.html">
-  <title>已合并至更新源 · StackDeck</title>
-  <script>location.replace("sources.html");</script>
+  <meta name="dsh-design" content="desktop windows">
+  <title>软件发现 · StackDeck</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="app.css">
 </head>
-<body style="font-family:system-ui,sans-serif;padding:32px;background:#0d1613;color:#e8f2ee">
-  <p>独立「自动发现」页已移除，仓库猜测改为更新源页里的「猜仓库」按钮。正在前往 <a href="sources.html" style="color:#35e0a4">sources.html</a></p>
+<body>
+<div class="app">
+  <c-rail active="discover" />
+  <div class="workspace">
+    <c-topbar section="软件发现" meta="设计稿示例 · 11 个开源软件 · 本机 Windows x64" />
+    <div class="page">
+      <div class="page-inner page-scroll">
+        <header class="page-heading">
+          <div>
+            <p class="eyebrow">逛一逛 · 开源软件上新</p>
+            <h1>软件发现</h1>
+            <p class="page-lede">从 GitHub 的开源发布里挑出值得装的软件：看最近上新、本周热门和小体量好物，确认安装包和校验信息后再收进更新源或直接安装。</p>
+          </div>
+          <div class="heading-actions">
+            <button class="btn" type="button" id="disc-shuffle" title="加载下一批仓库"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg><span>换一批</span></button>
+            <a class="btn btn-signal" href="discover-app.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg><span>打开软件详情样例</span></a>
+          </div>
+        </header>
+
+        <div class="disc-bar">
+          <div class="disc-tabs" id="disc-tabs" role="tablist" aria-label="发现排序">
+            <button class="disc-tab is-on" type="button" role="tab" data-feed="recent" aria-selected="true">最近发布<span class="disc-num" data-feed-count="recent">11</span></button>
+            <button class="disc-tab" type="button" role="tab" data-feed="hot" aria-selected="false">本周热门<span class="disc-num" data-feed-count="hot">6</span></button>
+            <button class="disc-tab" type="button" role="tab" data-feed="gems" aria-selected="false">冷门好物<span class="disc-num" data-feed-count="gems">5</span></button>
+          </div>
+          <div class="search disc-search">
+            <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+            <input type="search" id="disc-search" placeholder="搜软件、仓库或用途" aria-label="搜索发现">
+          </div>
+          <span class="disc-platform" title="本机平台，用于筛选可安装的资产"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-window"></use></svg>Windows x64</span>
+        </div>
+
+        <div class="disc-topics">
+          <div class="chips" id="disc-topics" role="group" aria-label="主题筛选">
+            <button class="chip is-on" type="button" data-topic="all">全部</button>
+            <button class="chip" type="button" data-topic="productivity">效率</button>
+            <button class="chip" type="button" data-topic="system">系统</button>
+            <button class="chip" type="button" data-topic="files">文件</button>
+            <button class="chip" type="button" data-topic="network">网络</button>
+            <button class="chip" type="button" data-topic="media">影音</button>
+            <button class="chip" type="button" data-topic="dev">开发</button>
+          </div>
+          <label class="disc-check"><input type="checkbox" id="disc-hide-installed">隐藏已安装</label>
+        </div>
+
+        <div class="disc-layout">
+          <div class="disc-main">
+            <article class="disc-hero" aria-label="本期精选">
+              <span class="disc-cover is-hero tone-green" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span>
+              <div>
+                <div class="disc-hero-kicker"><span class="dot"></span><span>本周精选 · 系统工具</span><span class="tag tag-ok">已装 · 可更新</span></div>
+                <div class="disc-hero-title-row">
+                  <h2 class="disc-hero-title">PowerToys</h2>
+                  <span class="tag tag-github"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-github"></use></svg>GitHub Release</span>
+                </div>
+                <div class="disc-hero-repo">microsoft/PowerToys · MIT · Windows x64</div>
+                <p class="disc-hero-desc">窗口布局、命令面板、文件重命名器和一大排系统小工具。新版把常用模块串得更顺，升级前可以先看这版改动和安装包。</p>
+                <div class="disc-hero-points">
+                  <span class="disc-point"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>窗口布局与分屏</span>
+                  <span class="disc-point"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>命令面板秒开应用</span>
+                  <span class="disc-point"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check"></use></svg>x64 安装包默认选中</span>
+                </div>
+                <div class="disc-hero-meta"><span>★ <strong>121k</strong> stars</span><span class="dot-sep">·</span><span>最新 <span class="mono">0.95.0</span></span><span class="dot-sep">·</span><span>发布于 2026-12-18</span><span class="dot-sep">·</span><span>本地 0.92.1</span></div>
+                <div class="disc-hero-actions">
+                  <a class="btn btn-signal" href="discover-app.html"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg><span>查看发布与安装包</span></a>
+                  <button class="btn" type="button" data-disc-save aria-pressed="false"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span>收进合集</span></button>
+                  <span class="small muted">在更新源每 6 小时核对一次</span>
+                </div>
+              </div>
+            </article>
+
+            <div class="section-title">
+              <h2>发现货架</h2>
+              <span class="card-note" id="disc-count">共 11 个，显示 11 个</span>
+            </div>
+            <div class="disc-grid" id="disc-grid">
+              <article class="disc-card" data-feed="recent hot" data-topic="system" data-stars="121000" data-date="2026-12-18" data-installed="1" data-collections="basics productivity">
+                <div class="disc-card-top"><span class="disc-cover tone-green" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-cpu"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">PowerToys</a><span class="tag tag-ok">可更新</span></div><div class="disc-card-repo">microsoft/PowerToys</div></div></div>
+                <p class="disc-card-desc">系统增强工具箱，窗口布局、命令面板、文件重命名器和批量工具都在这一个安装包里。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">系统工具</span><span class="tag tag-muted">MIT</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 121k</span><span class="ver">0.95.0 · 12-18</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot"></span>已装 0.92.1</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent hot" data-topic="productivity" data-stars="41200" data-date="2026-12-20" data-installed="0" data-collections="basics productivity">
+                <div class="disc-card-top"><span class="disc-cover tone-violet" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-search"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">Flow Launcher</a><span class="tag tag-muted">新入库</span></div><div class="disc-card-repo">Flow-Launcher/Flow.Launcher</div></div></div>
+                <p class="disc-card-desc">按一下快捷键就能搜应用、文件和网页，插件和主题都从本地配置加载。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">效率</span><span class="tag tag-muted">启动器</span><span class="tag tag-muted">MIT</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 41.2k</span><span class="ver">1.19.5 · 12-20</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent hot" data-topic="network" data-stars="68400" data-date="2026-12-21" data-installed="0" data-collections="basics">
+                <div class="disc-card-top"><span class="disc-cover tone-teal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-upload"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">LocalSend</a><span class="tag tag-muted">新入库</span></div><div class="disc-card-repo">localsend/localsend</div></div></div>
+                <p class="disc-card-desc">同一局域网里通过 HTTPS 直接传文件，手机和电脑之间不用先传到云盘。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">网络</span><span class="tag tag-muted">传文件</span><span class="tag tag-muted">Apache-2.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 68.4k</span><span class="ver">1.16.1 · 12-21</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · 便携包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent gems" data-topic="media" data-stars="17800" data-date="2026-12-10" data-installed="0" data-collections="basics media">
+                <div class="disc-card-top"><span class="disc-cover tone-amber" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-play"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">HandBrake</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">HandBrake/HandBrake</div></div></div>
+                <p class="disc-card-desc">把视频转成通用格式，预设覆盖手机、平板和网页交付，适合压小体积。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">影音</span><span class="tag tag-muted">转码</span><span class="tag tag-muted">GPL-2.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 17.8k</span><span class="ver">1.9.0 · 12-10</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent gems" data-topic="media" data-stars="31600" data-date="2026-12-08" data-installed="0" data-collections="productivity media">
+                <div class="disc-card-top"><span class="disc-cover tone-red" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-scan"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">ShareX</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">ShareX/ShareX</div></div></div>
+                <p class="disc-card-desc">截图、录屏、滚动长图和自动上传一条龙，快捷键和工作流都能自己配。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">截图录屏</span><span class="tag tag-muted">自动化</span><span class="tag tag-muted">GPL-3.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 31.6k</span><span class="ver">17.0.0 · 12-08</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent gems" data-topic="files" data-stars="24300" data-date="2026-12-19" data-installed="0" data-collections="basics productivity">
+                <div class="disc-card-top"><span class="disc-cover tone-slate" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-window"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">QuickLook</a><span class="tag tag-muted">新入库</span></div><div class="disc-card-repo">QL-Win/QuickLook</div></div></div>
+                <p class="disc-card-desc">在资源管理器里按空格就能预览文档、图片、压缩包和视频，不用打开大程序。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">文件</span><span class="tag tag-muted">预览</span><span class="tag tag-muted">GPL-3.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 24.3k</span><span class="ver">4.1.0 · 12-19</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent hot" data-topic="productivity" data-stars="49800" data-date="2026-12-14" data-installed="0" data-collections="productivity">
+                <div class="disc-card-top"><span class="disc-cover tone-blue" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">Joplin</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">laurent22/joplin</div></div></div>
+                <p class="disc-card-desc">开源笔记与待办，Markdown 落盘，可以接自己选定的同步目录或 WebDAV。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">笔记</span><span class="tag tag-muted">同步</span><span class="tag tag-muted">MIT</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 49.8k</span><span class="ver">3.2.12 · 12-14</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent gems" data-topic="system" data-stars="37100" data-date="2026-12-17" data-installed="0" data-collections="basics">
+                <div class="disc-card-top"><span class="disc-cover tone-green" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-database"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">Rufus</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">pbatard/rufus</div></div></div>
+                <p class="disc-card-desc">制作可启动 U 盘，支持 Windows 与 Linux 镜像、分区方案和坏道检查。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">系统</span><span class="tag tag-muted">启动盘</span><span class="tag tag-muted">GPL-3.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 37.1k</span><span class="ver">4.11 · 12-17</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · 便携版</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent gems" data-topic="files" data-stars="35800" data-date="2026-12-16" data-installed="0" data-collections="basics productivity">
+                <div class="disc-card-top"><span class="disc-cover tone-violet" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-folder"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">Files</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">files-community/Files</div></div></div>
+                <p class="disc-card-desc">带标签页和多窗格的现代文件管理器，把常用目录、压缩包和云盘放在一起。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">文件</span><span class="tag tag-muted">管理器</span><span class="tag tag-muted">MIT</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 35.8k</span><span class="ver">3.9.0 · 12-16</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent hot" data-topic="dev" data-stars="97200" data-date="2026-12-05" data-installed="0" data-collections="dev">
+                <div class="disc-card-top"><span class="disc-cover tone-slate" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-terminal"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">Windows Terminal</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">microsoft/terminal</div></div></div>
+                <p class="disc-card-desc">把 PowerShell、CMD、WSL 和 SSH 放在同一个标签页窗口里，支持配置同步。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">开发</span><span class="tag tag-muted">终端</span><span class="tag tag-muted">MIT</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 97.2k</span><span class="ver">1.23.0 · 12-05</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · MSIX 包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+
+              <article class="disc-card" data-feed="recent hot" data-topic="dev" data-stars="43200" data-date="2026-12-12" data-installed="0" data-collections="dev">
+                <div class="disc-card-top"><span class="disc-cover tone-blue" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-database"></use></svg></span><div class="disc-card-head"><div class="disc-card-name"><a href="discover-app.html">DBeaver</a><span class="tag tag-muted">稳定版</span></div><div class="disc-card-repo">dbeaver/dbeaver</div></div></div>
+                <p class="disc-card-desc">一个客户端连 PostgreSQL、MySQL、SQLite 和 MongoDB，查询结果可导出。</p>
+                <div class="disc-card-tags"><span class="tag tag-muted">开发</span><span class="tag tag-muted">数据库</span><span class="tag tag-muted">Apache-2.0</span></div>
+                <div class="disc-card-meta"><span class="stars">★ 43.2k</span><span class="ver">25.0.0 · 12-12</span></div>
+                <div class="disc-card-foot"><span class="disc-card-status"><span class="live-dot is-muted"></span>未安装 · x64 安装包</span><span class="disc-card-actions"><a class="btn btn-sm btn-quiet" href="discover-app.html">看发布</a><button class="icon-btn disc-save" type="button" data-disc-save aria-pressed="false" aria-label="收进合集" title="收进合集"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg></button></span></div>
+              </article>
+            </div>
+            <div id="disc-empty" class="small muted" hidden style="padding:26px 12px;text-align:center;line-height:1.7">还没有收进的软件。点任意软件上的「收进合集」，它就会出现在这里，只保存在本机。</div>
+          </div>
+
+          <aside class="disc-side" aria-label="合集与下载镜像">
+            <section class="card">
+              <div class="card-head"><h2>我的合集</h2><span class="card-note">按用途分组</span></div>
+              <div class="card-body">
+                <div class="disc-coll-list" id="disc-collections" role="group" aria-label="合集筛选">
+                  <button class="disc-coll is-on" type="button" data-collection="all"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-layers"></use></svg>全部开源软件<span class="disc-coll-count">11</span></button>
+                  <button class="disc-coll" type="button" data-collection="saved"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg>我收进的<span class="disc-coll-count" id="disc-saved-count">0</span></button>
+                  <button class="disc-coll" type="button" data-collection="basics"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-check-circle"></use></svg>装机必备<span class="disc-coll-count">7</span></button>
+                  <button class="disc-coll" type="button" data-collection="productivity"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-refresh"></use></svg>效率工具<span class="disc-coll-count">6</span></button>
+                  <button class="disc-coll" type="button" data-collection="dev"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-terminal"></use></svg>开发环境<span class="disc-coll-count">2</span></button>
+                  <button class="disc-coll" type="button" data-collection="media"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg>影音转码<span class="disc-coll-count">2</span></button>
+                </div>
+                <p class="small muted" style="margin:10px 0 0;line-height:1.65">合集是按用途给软件分的组。点软件上的「收进合集」，它会出现在「我收进的」里；再点一次「移出合集」就取消，只存在本机。</p>
+                <div class="disc-recent">
+                  <div class="block-title">最近看过</div>
+                  <a class="disc-recent-row" href="discover-app.html"><span class="disc-recent-ico"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg></span><span>PowerToys</span><span class="small">刚刚</span></a>
+                  <a class="disc-recent-row" href="discover-app.html"><span class="disc-recent-ico"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-upload"></use></svg></span><span>LocalSend</span><span class="small">10 分钟前</span></a>
+                  <a class="disc-recent-row" href="discover-app.html"><span class="disc-recent-ico"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg></span><span>Flow Launcher</span><span class="small">昨天</span></a>
+                </div>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head"><h2>下载镜像</h2><span class="card-note">仅加速，仍校验</span></div>
+              <div class="card-body">
+                <div class="disc-mirror-list" id="disc-mirrors" role="radiogroup" aria-label="下载镜像">
+                  <button class="disc-mirror is-on" type="button" role="radio" aria-checked="true" data-mirror="direct" data-mirror-name="直连 GitHub（官方）"><span class="disc-mirror-radio"></span><span class="disc-mirror-main"><span class="disc-mirror-name">直连 GitHub<span class="tag tag-ok">官方</span></span><span class="disc-mirror-sub">release-assets.githubusercontent.com</span></span><span class="disc-mirror-latency">42 ms</span></button>
+                  <button class="disc-mirror" type="button" role="radio" aria-checked="false" data-mirror="jsdelivr" data-mirror-name="fastly.jsdelivr.net"><span class="disc-mirror-radio"></span><span class="disc-mirror-main"><span class="disc-mirror-name">fastly.jsdelivr.net<span class="tag tag-muted">仅 raw</span></span><span class="disc-mirror-sub">GH 仓库文件镜像</span></span><span class="disc-mirror-latency">88 ms</span></button>
+                  <button class="disc-mirror" type="button" role="radio" aria-checked="false" data-mirror="ghfast" data-mirror-name="ghfast.top"><span class="disc-mirror-radio"></span><span class="disc-mirror-main"><span class="disc-mirror-name">ghfast.top<span class="tag tag-warn">社区</span></span><span class="disc-mirror-sub">{url} 代理模板</span></span><span class="disc-mirror-latency">116 ms</span></button>
+                  <button class="disc-mirror" type="button" role="radio" aria-checked="false" data-mirror="ghproxy" data-mirror-name="gh-proxy.com"><span class="disc-mirror-radio"></span><span class="disc-mirror-main"><span class="disc-mirror-name">gh-proxy.com<span class="tag tag-warn">社区</span></span><span class="disc-mirror-sub">{url} 代理模板</span></span><span class="disc-mirror-latency">158 ms</span></button>
+                  <button class="disc-mirror" type="button" role="radio" aria-checked="false" data-mirror="custom" data-mirror-name="自定义模板"><span class="disc-mirror-radio"></span><span class="disc-mirror-main"><span class="disc-mirror-name">自定义模板</span><span class="disc-mirror-sub">使用 {url} / {owner} / {repo} / {ref} / {path}</span></span><span class="disc-mirror-latency">未配置</span></button>
+                </div>
+                <div class="disc-mirror-foot"><button class="btn btn-sm" type="button" id="disc-speed-test">测速</button><span class="small muted" id="disc-mirror-now">当前：直连 GitHub（官方）</span></div>
+                <p class="disc-side-note">下载仍按 GitHub Release 提供的 SHA-256 与 Windows 代码签名核对；镜像失败会自动回落到直连。</p>
+              </div>
+            </section>
+
+            <div class="callout is-signal">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg>
+              <div><strong>先校验，再安装。</strong> 每个安装包都记录来源仓库、版本号、资产名和摘要；下载后与直连地址的 digest 对得上才允许安装。</div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  if (window.__TAURI__) return;
+  var grid = document.getElementById("disc-grid");
+  if (!grid) return;
+  var cards = Array.prototype.slice.call(grid.querySelectorAll(".disc-card"));
+  var total = cards.length;
+  var feed = "recent", topic = "all", collection = "all", query = "", hideInstalled = false, batch = 0;
+  var count = document.getElementById("disc-count");
+  var tabs = document.getElementById("disc-tabs");
+  var topics = document.getElementById("disc-topics");
+  var collections = document.getElementById("disc-collections");
+  var search = document.getElementById("disc-search");
+  var hide = document.getElementById("disc-hide-installed");
+  var shuffle = document.getElementById("disc-shuffle");
+  var emptyEl = document.getElementById("disc-empty");
+  var savedCountEl = document.getElementById("disc-saved-count");
+
+  function savedKeys() {
+    try { var a = JSON.parse(localStorage.getItem("sd.discover.saved") || "[]"); return Array.isArray(a) ? a.map(function (x) { return String(x).toLowerCase(); }) : []; } catch (_) { return []; }
+  }
+  function setSaved(key, on) {
+    var list = savedKeys(); var i = list.indexOf(key);
+    if (on && i < 0) list.push(key);
+    if (!on && i >= 0) list.splice(i, 1);
+    try { localStorage.setItem("sd.discover.saved", JSON.stringify(list)); } catch (_) {}
+  }
+  function markSave(btn, on) {
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    var label = btn.querySelector("span"); if (label) label.textContent = on ? "移出合集" : "收进合集";
+    btn.setAttribute("aria-label", on ? "移出合集" : "收进合集"); btn.setAttribute("title", on ? "移出合集" : "收进合集");
+  }
+  cards.forEach(function (c) {
+    var repoEl = c.querySelector(".disc-card-repo"); var sb = c.querySelector("[data-disc-save]");
+    if (!repoEl || !sb) return;
+    sb.setAttribute("data-save-repo", repoEl.textContent.trim());
+  });
+  var heroRepoEl = document.querySelector(".disc-hero-repo"); var heroSave = document.querySelector(".disc-hero [data-disc-save]");
+  if (heroRepoEl && heroSave) heroSave.setAttribute("data-save-repo", heroRepoEl.textContent.split("·")[0].trim());
+  var savedNow = savedKeys();
+  Array.prototype.forEach.call(document.querySelectorAll("[data-save-repo]"), function (x) {
+    if (savedNow.indexOf((x.getAttribute("data-save-repo") || "").toLowerCase()) !== -1) markSave(x, true);
+  });
+
+  function apply() {
+    cards.forEach(function (c) { c.hidden = true; });
+    var list = cards.slice();
+    if (feed === "hot") list.sort(function (a, b) { return Number(b.dataset.stars) - Number(a.dataset.stars); });
+    else if (feed === "gems") list = list.filter(function (c) { return Number(c.dataset.stars) < 40000; }).sort(function (a, b) { return Number(b.dataset.stars) - Number(a.dataset.stars); });
+    else list.sort(function (a, b) { return b.dataset.date.localeCompare(a.dataset.date); });
+    if (batch && list.length) { var off = batch % list.length; list = list.slice(off).concat(list.slice(0, off)); }
+    var visible = 0;
+    list.forEach(function (c) {
+      var okTopic = topic === "all" || c.dataset.topic === topic;
+      var okColl = collection === "all" || (collection === "saved"
+        ? ((c.querySelector("[data-disc-save]") || {}).classList || { contains: function () { return false; } }).contains("is-on")
+        : (c.dataset.collections || "").split(/\s+/).indexOf(collection) !== -1);
+      var okInstalled = !hideInstalled || c.dataset.installed !== "1";
+      var okQuery = !query || (c.textContent || "").toLowerCase().indexOf(query) !== -1;
+      var show = okTopic && okColl && okInstalled && okQuery;
+      c.hidden = !show;
+      if (show) visible++;
+      grid.appendChild(c);
+    });
+    if (count) count.textContent = "共 " + total + " 个，显示 " + visible + " 个" + (batch ? " · 第 " + (batch + 1) + " 批" : "");
+    if (emptyEl) emptyEl.hidden = !(collection === "saved" && visible === 0);
+    if (savedCountEl) savedCountEl.textContent = String(cards.filter(function (c) {
+      var sb = c.querySelector("[data-disc-save]"); return sb && sb.classList.contains("is-on");
+    }).length);
+  }
+
+  if (tabs) tabs.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-feed]");
+    if (!b) return;
+    feed = b.getAttribute("data-feed"); batch = 0;
+    Array.prototype.forEach.call(tabs.querySelectorAll("[data-feed]"), function (x) { var on = x === b; x.classList.toggle("is-on", on); x.setAttribute("aria-selected", on ? "true" : "false"); });
+    apply();
+  });
+  if (topics) topics.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-topic]");
+    if (!b) return;
+    topic = b.getAttribute("data-topic");
+    Array.prototype.forEach.call(topics.querySelectorAll("[data-topic]"), function (x) { x.classList.toggle("is-on", x === b); });
+    apply();
+  });
+  if (collections) collections.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-collection]");
+    if (!b) return;
+    collection = b.getAttribute("data-collection");
+    Array.prototype.forEach.call(collections.querySelectorAll("[data-collection]"), function (x) { x.classList.toggle("is-on", x === b); });
+    apply();
+  });
+  if (search) search.addEventListener("input", function () { query = search.value.trim().toLowerCase(); apply(); });
+  if (hide) hide.addEventListener("change", function () { hideInstalled = hide.checked; apply(); });
+  if (shuffle) shuffle.addEventListener("click", function () { batch = (batch + 1) % Math.max(total, 1); apply(); });
+
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-disc-save]");
+    if (!b) return;
+    var on = !b.classList.contains("is-on");
+    var key = (b.getAttribute("data-save-repo") || "").toLowerCase();
+    Array.prototype.forEach.call(document.querySelectorAll("[data-save-repo]"), function (x) {
+      if ((x.getAttribute("data-save-repo") || "").toLowerCase() === key) markSave(x, on);
+    });
+    setSaved(key, on);
+    if (collection === "saved") apply(); else if (savedCountEl) savedCountEl.textContent = String(cards.filter(function (c) {
+      var sb = c.querySelector("[data-disc-save]"); return sb && sb.classList.contains("is-on");
+    }).length);
+  });
+
+  var mirrors = document.getElementById("disc-mirrors");
+  var now = document.getElementById("disc-mirror-now");
+  if (mirrors) mirrors.addEventListener("click", function (e) {
+    var b = e.target.closest(".disc-mirror");
+    if (!b) return;
+    Array.prototype.forEach.call(mirrors.querySelectorAll(".disc-mirror"), function (x) { var on = x === b; x.classList.toggle("is-on", on); x.setAttribute("aria-checked", on ? "true" : "false"); });
+    if (now) now.textContent = "当前：" + (b.getAttribute("data-mirror-name") || "自定义");
+  });
+  var speed = document.getElementById("disc-speed-test");
+  if (speed) speed.addEventListener("click", function () {
+    speed.disabled = true; speed.textContent = "测速中…";
+    window.setTimeout(function () {
+      var lat = { direct: 38, jsdelivr: 86, ghfast: 112, ghproxy: 158 };
+      Array.prototype.forEach.call(document.querySelectorAll(".disc-mirror"), function (x) {
+        var k = x.getAttribute("data-mirror");
+        if (lat[k] == null) return;
+        var el = x.querySelector(".disc-mirror-latency");
+        if (el) el.textContent = lat[k] + " ms";
+      });
+      speed.disabled = false; speed.textContent = "重新测速";
+    }, 650);
+  });
+  apply();
+})();
+</script>
 </body>
 </html>

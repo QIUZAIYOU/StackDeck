@@ -549,7 +549,7 @@ pub fn install_downloaded(id: &str) -> Result<serde_json::Value, String> {
     if !src.asset_sha256.trim().is_empty() && !src.asset_sha256.eq_ignore_ascii_case(&sha) { return Err("安装包 SHA-256 与下载时记录不一致，已拒绝安装".into()); }
     // 按文件头识别安装器类型：MSI / NSIS / Inno / InstallShield 静默安装；识别不了的类型改为显示安装器窗口，交给用户确认。
     let kind = crate::installer::sniff(&path);
-    if !matches!(kind, crate::installer::Kind::Msi | crate::installer::Kind::Nsis | crate::installer::Kind::Inno | crate::installer::Kind::InstallShield | crate::installer::Kind::Unknown) {
+    if !matches!(kind, crate::installer::Kind::Msi | crate::installer::Kind::Nsis | crate::installer::Kind::Inno | crate::installer::Kind::InstallShield | crate::installer::Kind::WixBurn | crate::installer::Kind::Unknown) {
         return Err("这个安装包不是受支持的安装格式。".into());
     }
     if let Ok(programs) = crate::inventory::list_programs() {

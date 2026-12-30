@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dsh-design" content="desktop windows">
-  <title>安装中心 · StackDeck</title>
+  <title>安装与仓库 · StackDeck</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="app.css">
@@ -19,14 +19,18 @@
     <span class="brand-copy"><span class="brand-name">StackDeck</span><span class="brand-sub">栈台 · 软件管家</span></span>
   </a>
 
+  <p class="nav-label">逛一逛</p>
+  <nav class="nav" aria-label="发现">
+    <a class="nav-item n-discover" data-nav="discover" href="discover.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-disc"></use></svg><span class="label">软件发现</span><span class="nav-count">128</span></a>
+  </nav>
+
   <p class="nav-label">桌面程序</p>
   <nav class="nav" aria-label="程序清单">
     <a class="nav-item n-all" data-nav="all" href="all.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cube"></use></svg><span class="label">全部软件</span><span class="nav-count">412</span></a>
     <a class="nav-item n-updates" data-nav="updates" href="updates.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-download"></use></svg><span class="label">可更新</span><span class="nav-count is-signal">14</span></a>
-    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装中心</span><span class="nav-count">3</span></a>
+    <a class="nav-item n-install" data-nav="install" href="install.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg><span class="label">安装与仓库</span><span class="nav-count">3</span></a>
     <a class="nav-item n-uninstall" data-nav="uninstall" href="uninstall.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span class="label">卸载与残留</span><span class="nav-count">23</span></a>
     <a class="nav-item n-migrate" data-nav="migrate" href="migrate.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-fork"></use></svg><span class="label">无损迁移</span><span class="nav-count">6</span></a>
-    <a class="nav-item n-installers" data-nav="installers" href="installers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-tag"></use></svg><span class="label">安装包仓库</span><span class="nav-count">37</span></a>
     <a class="nav-item n-drivers" data-nav="drivers" href="drivers.html"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-cpu"></use></svg><span class="label">驱动与固件</span><span class="nav-count">9</span></a>
   </nav>
 
@@ -57,7 +61,7 @@
 
   <div class="workspace">
     <header class="topbar" data-tone="normal">
-  <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">安装中心</span></div>
+  <div class="crumbs"><span>StackDeck</span><span class="admin-chip" title="以管理员身份运行" aria-label="以管理员身份运行"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg></span><span class="crumb-sep">/</span><span class="crumb-current">安装与仓库</span></div>
   <div class="topmeta">仓库里有 3 个安装包</div>
   <div class="winctl">
     <button class="winbtn task-btn" type="button" data-task-toggle aria-label="当前任务" title="当前任务"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-loader"></use></svg><span class="task-dot" data-task-badge hidden></span></button>
@@ -71,31 +75,33 @@
       <div class="page-inner page-scroll">
         <header class="page-heading">
           <div>
-            <p class="eyebrow">装进来</p>
-            <h1>安装中心</h1>
-            <p class="page-lede">从本地仓库挑安装包带追踪安装：先拍快照，装完比对改动并生成追踪记录。捕获安装和追踪清单在弹窗里查看，自动更新也会记入追踪。</p>
+            <p class="eyebrow">装进来 · 本地仓库</p>
+            <h1>安装与仓库</h1>
+            <p class="page-lede">从本地仓库挑安装包带追踪安装，也可以导入、校验和清理安装包。安装记录、仓库文件和校验结果都在同一个板块里。</p>
           </div>
           <div class="heading-actions">
-            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>选本地安装包</span></button>
-            <button class="btn" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>捕获安装</span></button>
+            <button class="btn" type="button" id="repo-import"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-folder"></use></svg><span>导入安装包</span></button>
+            <button class="btn btn-primary" type="button" id="repo-verify" style="display:none"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-shield"></use></svg><span>校验全部</span></button>
+            <button class="btn" type="button" id="repo-clear" style="display:none"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-trash"></use></svg><span>清理全部安装包</span></button>
+            <button class="btn" type="button" id="install-capture"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg><span>捕获安装</span></button>
           </div>
         </header>
 
         <div class="stats">
           <div class="stat">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg>待安装</div>
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>仓库安装包</div>
             <div class="stat-value">3</div>
-            <div class="stat-foot">本地仓库中待安装的包</div>
-          </div>
-          <div class="stat">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>仓库可直接安装</div>
-            <div class="stat-value">3</div>
-            <div class="stat-foot">断网也能装，哈希可核对</div>
+            <div class="stat-foot">本地仓库中可安装、可重装的包</div>
           </div>
           <div class="stat is-signal">
-            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-scan"></use></svg>带追踪安装</div>
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg>带追踪安装</div>
             <div class="stat-value">开启</div>
-            <div class="stat-foot">已有 3 条追踪记录，含自动更新</div>
+            <div class="stat-foot">拍快照 → 安装 → 比对 → 写入追踪</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-history"></use></svg>追踪记录</div>
+            <div class="stat-value">3</div>
+            <div class="stat-foot">安装与自动更新都会记入追踪</div>
           </div>
           <div class="stat">
             <div class="stat-label"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-clock"></use></svg>最近一次安装</div>
@@ -104,117 +110,176 @@
           </div>
         </div>
 
-        <div class="steps mt-3">
-          <div class="step is-done"><span class="step-num">1</span><span>选安装包</span></div>
-          <i class="step-line is-done"></i>
-          <div class="step is-done"><span class="step-num">2</span><span>拍安装前快照</span></div>
-          <i class="step-line"></i>
-          <div class="step is-current"><span class="step-num">3</span><span>运行安装程序</span></div>
-          <i class="step-line"></i>
-          <div class="step"><span class="step-num">4</span><span>比对并写追踪</span></div>
+        <div class="inline" id="repo-tabs" role="tablist" aria-label="安装与仓库视图" style="margin-top:14px">
+          <button class="chip is-on" type="button" role="tab" data-repo-tab="install" aria-selected="true"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-arrow-up-circle"></use></svg>安装<span class="count" id="repo-tab-install-count">3</span></button>
+          <button class="chip" type="button" role="tab" data-repo-tab="repo" aria-selected="false"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-database"></use></svg>仓库管理<span class="count" id="repo-tab-repo-count">3</span></button>
         </div>
 
-        <div class="wizard">
-          <div class="stack-sm">
-            <section class="panel" aria-label="待安装的包">
-              <div class="panel-head">
-                <h2>待安装的包</h2>
-                <span class="small muted">共 3 个 · 点击一行选中</span>
-              </div>
-              <div class="panel-body" style="max-height:none">
-                <div style="padding:12px 14px 10px">
-                  <div class="search" style="max-width:none;min-width:0;width:100%">
-                    <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
-                    <input id="install-search" type="search" placeholder="按名称、版本或文件名搜索安装包" aria-label="搜索安装包">
+        <div id="repo-install-view">
+          <div class="steps mt-3">
+            <div class="step is-done"><span class="step-num">1</span><span>选安装包</span></div>
+            <i class="step-line is-done"></i>
+            <div class="step is-done"><span class="step-num">2</span><span>拍安装前快照</span></div>
+            <i class="step-line"></i>
+            <div class="step is-current"><span class="step-num">3</span><span>运行安装程序</span></div>
+            <i class="step-line"></i>
+            <div class="step"><span class="step-num">4</span><span>比对并写追踪</span></div>
+          </div>
+          <div class="wizard">
+            <div class="stack-sm">
+              <section class="panel" aria-label="仓库里的安装包">
+                <div class="panel-head">
+                  <h2>仓库里的包</h2>
+                  <span class="small muted">共 3 个 · 点击一行选中</span>
+                </div>
+                <div class="panel-body" style="max-height:none">
+                  <div style="padding:12px 14px 10px">
+                    <div class="search" style="max-width:none;min-width:0;width:100%">
+                      <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+                      <input id="install-search" type="search" placeholder="按名称、版本或文件名搜索安装包" aria-label="搜索安装包">
+                    </div>
+                  </div>
+                  <div id="install-package-body">
+                    <div class="detect-row is-active">
+                      <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                      <div class="detect-main">
+                        <div class="detect-name">PowerToys <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">0.95.0</span></div>
+                        <div class="detect-path">PowerToysUserSetup-0.95.0-x64.exe · 412 MB · 已入库</div>
+                      </div>
+                      <div class="detect-side"><span class="version-chip">0.95.0</span><button class="btn btn-sm btn-signal" type="button">带追踪安装</button></div>
+                    </div>
+                    <div class="detect-row">
+                      <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                      <div class="detect-main">
+                        <div class="detect-name">Git <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">2.51.0</span></div>
+                        <div class="detect-path">Git-2.51.0-64-bit.exe · 68 MB · 已入库</div>
+                      </div>
+                      <div class="detect-side"><span class="version-chip">2.51.0</span><button class="btn btn-sm btn-signal" type="button">带追踪安装</button></div>
+                    </div>
+                    <div class="detect-row">
+                      <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                      <div class="detect-main">
+                        <div class="detect-name">Visual Studio Code <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">1.105.1</span></div>
+                        <div class="detect-path">VSCodeUserSetup-x64-1.105.1.exe · 102 MB · 已入库</div>
+                      </div>
+                      <div class="detect-side"><span class="version-chip">1.105.1</span><button class="btn btn-sm btn-signal" type="button">带追踪安装</button></div>
+                    </div>
                   </div>
                 </div>
-                <div id="install-package-body">
-                  <div class="detect-row is-active">
-                    <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
-                    <div class="detect-main">
-                      <div class="detect-name">PowerToys <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">0.95.0</span></div>
-                      <div class="detect-path">PowerToysUserSetup-0.95.0-x64.exe · 412 MB · 已入库</div>
-                      <div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 4f1c9a0d7e2b8c61a3d4f5e6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6</div>
-                    </div>
-                    <div class="detect-side">
-                      <span class="version-chip">0.95.0</span>
-                      <button class="btn btn-sm btn-signal" type="button">带追踪安装</button>
-                    </div>
-                  </div>
-                  <div class="detect-row">
-                    <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
-                    <div class="detect-main">
-                      <div class="detect-name">Git <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">2.51.0</span></div>
-                      <div class="detect-path">Git-2.51.0-64-bit.exe · 68 MB · 已入库</div>
-                      <div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 7a2c4e6f8b0d1c3e5a7f9b2d4c6e8f0a1b3c5d7e9f1a2c4e6b8d0f2a4c6e8b1d</div>
-                    </div>
-                    <div class="detect-side">
-                      <span class="version-chip">2.51.0</span>
-                      <button class="btn btn-sm btn-signal" type="button">带追踪安装</button>
-                    </div>
-                  </div>
-                  <div class="detect-row">
-                    <span class="detect-ico is-signal" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
-                    <div class="detect-main">
-                      <div class="detect-name">Visual Studio Code <span class="tag tag-ok">仓库就绪</span><span class="tag tag-muted">1.105.1</span></div>
-                      <div class="detect-path">VSCodeUserSetup-x64-1.105.1.exe · 102 MB · 已入库</div>
-                      <div class="small muted mono" style="overflow-wrap:anywhere">SHA-256 9c3e5a7b1d2f4e6a8c0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6</div>
-                    </div>
-                    <div class="detect-side">
-                      <span class="version-chip">1.105.1</span>
-                      <button class="btn btn-sm btn-signal" type="button">带追踪安装</button>
-                    </div>
-                  </div>
+                <div class="panel-foot">
+                  <span class="small muted">带追踪安装：拍快照 → 安装 → 比对并写入追踪记录</span>
+                  <button class="link-btn" type="button" data-repo-tab="repo">去仓库管理<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></button>
                 </div>
+              </section>
+              <div class="callout">
+                <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
+                <div>安装追踪靠<strong>安装前后两份快照比对</strong>。安装程序自己清理掉的临时文件看不见，所以记录里只会有留下来的改动。</div>
               </div>
-              <div class="panel-foot">
-                <span class="small muted">带追踪安装：拍快照 → 安装 → 比对并写入追踪记录</span>
-                <a class="link-btn" href="installers.html">去仓库挑<svg class="icon icon-xs" aria-hidden="true"><use href="icons.svg#ic-arrow-right"></use></svg></a>
-              </div>
-            </section>
-
-            <div class="callout">
-              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-info"></use></svg>
-              <div>安装追踪靠<strong>安装前后两份快照比对</strong>。安装程序自己清理掉的临时文件看不见，所以记录里只会有留下来的改动。这一条写在帮助里，不藏着。</div>
+            </div>
+            <div class="stack-sm">
+              <section class="card" id="install-plan-card">
+                <div class="card-head"><h2>这次怎么装</h2><span class="card-note">PowerToys</span></div>
+                <div class="card-body">
+                  <dl class="kv">
+                    <dt>安装包</dt><dd class="mono" style="overflow-wrap:anywhere">PowerToysUserSetup-0.95.0-x64.exe</dd>
+                    <dt>版本</dt><dd>0.95.0</dd>
+                    <dt>大小</dt><dd>412 MB</dd>
+                    <dt>SHA-256</dt><dd class="mono" style="overflow-wrap:anywhere">4f1c9a0d7e2b8c61a3d4f5e6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6</dd>
+                    <dt>安装方式</dt><dd>带追踪安装：安装前后各拍快照并比对，失败按记录回滚</dd>
+                  </dl>
+                  <div class="inline mt-2"><button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪安装选中包</span></button></div>
+                </div>
+              </section>
+              <section class="card">
+                <div class="card-head"><h2>安装时要做的事</h2><span class="card-note">每一项都写日志</span></div>
+                <div class="card-body">
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div>
+                  <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div>
+                  <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div>
+                </div>
+              </section>
+              <section class="card" id="install-traces-card">
+                <div class="card-head"><h2>最近追踪</h2><span class="card-note">安装与自动更新</span></div>
+                <div class="card-body" id="install-traces-body">
+                  <div class="small muted" style="padding:4px 0">还没有追踪记录。带追踪安装或捕获一次安装后会出现在这里。</div>
+                </div>
+              </section>
             </div>
           </div>
+        </div>
 
-          <div class="stack-sm">
-            <section class="card" id="install-plan-card">
-              <div class="card-head">
-                <h2>这次怎么装</h2>
-                <span class="card-note">PowerToys</span>
+        <div id="repo-repo-view" hidden>
+          <div class="toolbar">
+            <div class="search">
+              <svg class="icon" aria-hidden="true"><use href="icons.svg#ic-search"></use></svg>
+              <input type="search" placeholder="按名称或文件名搜索安装包" aria-label="搜索安装包">
+              <kbd>Ctrl K</kbd>
+            </div>
+            <div class="chips">
+              <button class="chip is-on" type="button">全部<span class="count">3</span></button>
+            </div>
+            <div class="toolbar-right">
+              <button class="icon-btn" type="button" aria-label="按大小排序" title="按大小排序"><svg class="icon" aria-hidden="true"><use href="icons.svg#ic-filter"></use></svg></button>
+            </div>
+          </div>
+          <div class="library">
+            <section class="panel" aria-label="安装包列表">
+              <div class="list-toolbar">
+                <span>全部安装包 <strong>3</strong> 个</span>
+                <span class="inline"><span class="muted">保留策略</span><span class="muted-strong">每程序 3 个版本</span></span>
               </div>
-              <div class="card-body">
-                <dl class="kv">
-                  <dt>安装包</dt>
-                  <dd class="mono" style="overflow-wrap:anywhere">PowerToysUserSetup-0.95.0-x64.exe</dd>
-                  <dt>版本</dt>
-                  <dd>0.95.0</dd>
-                  <dt>大小</dt>
-                  <dd>412 MB</dd>
-                  <dt>SHA-256</dt>
-                  <dd class="mono" style="overflow-wrap:anywhere">4f1c9a0d7e2b8c61a3d4f5e6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6</dd>
-                  <dt>安装方式</dt>
-                  <dd>带追踪安装：安装前后各拍快照并比对，失败按记录回滚</dd>
-                </dl>
-                <div class="inline mt-2">
-                  <button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪安装选中包</span></button>
-                </div>
+              <div class="panel-body soft-list">
+                <article class="soft is-active">
+                  <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div class="soft-main">
+                    <div class="soft-title"><span class="soft-name">PowerToys</span><span class="tag tag-ok">签名有效</span></div>
+                    <div class="soft-sub"><span class="mono">PowerToysUserSetup-0.95.0-x64.exe</span><span class="dot"></span><span>412 MB</span><span class="dot"></span><span>版本 0.95.0</span></div>
+                  </div>
+                  <div class="soft-side"><span class="version-chip">0.95.0</span></div>
+                  <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+                </article>
+                <article class="soft">
+                  <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div class="soft-main">
+                    <div class="soft-title"><span class="soft-name">Visual Studio Code</span><span class="tag tag-ok">签名有效</span></div>
+                    <div class="soft-sub"><span class="mono">VSCodeUserSetup-x64-1.105.1.exe</span><span class="dot"></span><span>102 MB</span><span class="dot"></span><span>版本 1.105.1</span></div>
+                  </div>
+                  <div class="soft-side"><span class="version-chip">1.105.1</span></div>
+                  <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+                </article>
+                <article class="soft">
+                  <span class="soft-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div class="soft-main">
+                    <div class="soft-title"><span class="soft-name">Git for Windows</span><span class="tag tag-ok">签名有效</span></div>
+                    <div class="soft-sub"><span class="mono">Git-2.51.0-64-bit.exe</span><span class="dot"></span><span>68 MB</span><span class="dot"></span><span>版本 2.51.0</span></div>
+                  </div>
+                  <div class="soft-side"><span class="version-chip">2.51.0</span></div>
+                  <svg class="soft-caret icon" aria-hidden="true"><use href="icons.svg#ic-chevron-right"></use></svg>
+                </article>
               </div>
             </section>
-
-
-            <section class="card">
-              <div class="card-head">
-                <h2>安装时要做的事</h2>
-                <span class="card-note">每一项都写日志</span>
+            <section class="panel detail" aria-label="安装包详情">
+              <div class="detail-head">
+                <div class="detail-id">
+                  <span class="detail-icon" aria-hidden="true"><svg class="icon"><use href="icons.svg#ic-file"></use></svg></span>
+                  <div>
+                    <h2 class="detail-name">PowerToys</h2>
+                    <p class="detail-pub">PowerToysUserSetup-0.95.0-x64.exe · 412 MB</p>
+                    <div class="detail-tags"><span class="tag tag-ok">签名有效</span><span class="tag tag-muted">0.95.0</span></div>
+                  </div>
+                </div>
+                <div class="detail-actions"><button class="btn btn-signal" type="button"><svg class="icon icon-sm" aria-hidden="true"><use href="icons.svg#ic-play"></use></svg><span>带追踪重装</span></button></div>
               </div>
-              <div class="card-body">
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>录制安装追踪<span class="hint">拍快照 → 装 → 比对，写入一条追踪记录</span></span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包来自本地仓库，已记录 SHA-256</span></div>
-                <div class="checkline"><span class="box is-on"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>安装包留一份进本地仓库，重装不用再下载</span></div>
-                <div class="checkline"><span class="box"><svg class="icon"><use href="icons.svg#ic-check"></use></svg></span><span>捕获记录可随时回放与导出</span></div>
+              <div class="detail-body">
+                <div class="block-title">安装包信息</div>
+                <dl class="kv">
+                  <dt>文件名</dt><dd class="mono" style="overflow-wrap:anywhere">PowerToysUserSetup-0.95.0-x64.exe</dd>
+                  <dt>版本</dt><dd>0.95.0</dd>
+                  <dt>大小</dt><dd>412 MB</dd>
+                  <dt>来源</dt><dd>GitHub Release</dd>
+                  <dt>SHA-256</dt><dd class="mono" style="overflow-wrap:anywhere">4f1c9a0d7e2b8c61a3d4f5e6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6</dd>
+                </dl>
               </div>
             </section>
           </div>
@@ -223,6 +288,39 @@
     </div>
   </div>
 </div>
+<script>
+(function () {
+  if (window.__TAURI__) return;
+  var tabs = document.getElementById("repo-tabs");
+  if (!tabs) return;
+  var iv = document.getElementById("repo-install-view");
+  var rv = document.getElementById("repo-repo-view");
+  var cap = document.getElementById("install-capture");
+  var ver = document.getElementById("repo-verify");
+  var clr = document.getElementById("repo-clear");
+  var imp = document.getElementById("repo-import");
+  function setTab(mode) {
+    Array.prototype.forEach.call(tabs.querySelectorAll("[data-repo-tab]"), function (b) {
+      var on = b.getAttribute("data-repo-tab") === mode;
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    if (iv) iv.hidden = mode !== "install";
+    if (rv) rv.hidden = mode !== "repo";
+    if (cap) cap.style.display = mode === "install" ? "" : "none";
+    if (ver) ver.style.display = mode === "repo" ? "" : "none";
+    if (clr) clr.style.display = mode === "repo" ? "" : "none";
+    if (imp) imp.style.display = "";
+  }
+  tabs.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-repo-tab]");
+    if (b) setTab(b.getAttribute("data-repo-tab"));
+  });
+  var footBtn = document.querySelector("#repo-install-view [data-repo-tab=repo]");
+  if (footBtn) footBtn.addEventListener("click", function () { setTab("repo"); });
+  setTab(location.hash === "#repo" ? "repo" : "install");
+})();
+</script>
   <script src="i18n-en.js"></script>
   <script src="runtime.js"></script>
 </body>

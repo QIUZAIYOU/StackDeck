@@ -534,6 +534,33 @@ async fn discover_sources() -> Value {
 }
 
 #[tauri::command]
+fn discovery_feed() -> Value { stackcore::discovery::feed() }
+
+#[tauri::command]
+async fn discovery_refresh(page: Option<u32>) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::discovery::refresh(page)).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": format!("发现刷新失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn discovery_detail(repo: String) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::discovery::detail(&repo)).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": format!("发现详情失败: {e}")}),
+    }
+}
+
+#[tauri::command]
+async fn discovery_add_source(repo: String, asset_id: Option<u64>) -> Value {
+    match tokio::task::spawn_blocking(move || stackcore::discovery::add_source(&repo, asset_id)).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": format!("加入更新源失败: {e}")}),
+    }
+}
+
+#[tauri::command]
 fn add_source(repo: String, program: String, local_version: String) -> Value {
     let repo = repo.trim().to_string();
     if !updates::valid_repo(&repo) {
@@ -2333,6 +2360,7 @@ pub fn run() {
             list_programs, app_state, scan_residuals, scan_residuals_detached, run_uninstall,
             assess_migration, normalize_migration_target, run_migration, migration_progress, migration_default_root, pick_migration_folder, pick_installer_file, check_sources, discover_sources,
             add_source, update_source_repo, remove_source, capture_preview, load_trace, list_traces, list_github_sources, list_history,
+            discovery_feed, discovery_refresh, discovery_detail, discovery_add_source,
             verify_repo, import_repo, prune_repo, clear_repo, capture_install, scan_drivers, create_restore_point, list_history_detailed, cleanup_residuals, cleanup_residuals_detached, download_update, download_progress, run_upgrade, rollback_operation, list_web_sources, add_web_source, update_web_source, bind_web_source_program, remove_web_source, check_web_sources, download_web_update, install_web_update,
             index_repo, get_settings, save_settings, set_general_setting, github_token_status, set_github_token, clear_github_token, repo_dir_info, move_repo_dir, reset_repo_dir, restart_as_admin, app_info,
             is_admin, win_minimize, win_maximize, win_close, win_is_maximized, open_project_link, open_system_page, startup_enabled, set_startup_enabled, repair_install_registration, capture_status, cancel_capture, driver_packages, install_driver_package, uninstall_driver_package,

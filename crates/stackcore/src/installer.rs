@@ -2,7 +2,7 @@
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Kind { Msi, Nsis, Inno, InstallShield, Unknown }
+pub enum Kind { Msi, Nsis, Inno, InstallShield, WixBurn, Unknown }
 
 impl Kind {
     pub fn label(&self) -> &'static str {
@@ -11,6 +11,7 @@ impl Kind {
             Kind::Nsis => "NSIS",
             Kind::Inno => "Inno Setup",
             Kind::InstallShield => "InstallShield",
+            Kind::WixBurn => "WiX Burn",
             Kind::Unknown => "未知安装器",
         }
     }
@@ -45,6 +46,8 @@ pub fn sniff(path: &Path) -> Kind {
     }
     let head = read_head(path, 4 * 1024 * 1024);
     if head.is_empty() { return Kind::Unknown; }
+    // 现代 WiX/Burn 引导程序（PowerToys 等）用 /quiet /norestart 静默安装。
+    if contains_ci(&head, "wixbundle") || contains_ci(&head, "wixburn") || contains_ci(&head, ".wixburn") { return Kind::WixBurn; }
     if contains_ci(&head, "Nullsoft") || contains_ci(&head, "nsis") { return Kind::Nsis; }
     if contains_ci(&head, "Inno Setup") || contains_ci(&head, "InnoSetup") { return Kind::Inno; }
     if contains_ci(&head, "InstallShield") { return Kind::InstallShield; }
@@ -62,13 +65,15 @@ pub fn silent_command(path: &Path, kind: &Kind) -> Option<std::process::Command>
         Kind::Nsis => { let mut c = crate::util::quiet_command(path); c.arg("/S"); Some(c) }
         Kind::Inno => { let mut c = crate::util::quiet_command(path); c.args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]); Some(c) }
         Kind::InstallShield => { let mut c = crate::util::quiet_command(path); c.args(["/s", "/v\"/qn\""]); Some(c) }
+        Kind::WixBurn => { let mut c = crate::util::quiet_command(path); c.args(["/quiet", "/norestart"]); Some(c) }
         Kind::Unknown => None,
     }
 }
 
 /// 显示安装器窗口让用户手动确认（不捕获输出，避免管道写满卡住）。
 fn visible_command(path: &Path) -> std::process::Command {
-    let mut c = crate::util::quiet_command(path);
+    // no-flash-ok: 未知安装器需要显示交互窗口由用户确认，不能加 CREATE_NO_WINDOW
+    let mut c = std::process::Command::new(path);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     c
 }
@@ -118,6 +123,44 @@ fn new_msi_log(prefix: &str) -> std::path::PathBuf {
     dir.join(format!("{}-{}-{}.log", prefix, crate::util::now_unix(), std::process::id()))
 }
 
+/// 非管理员进程直接 CreateProcess 启动需要提权的安装器会被拒绝（ERROR_ELEVATION_REQUIRED），
+/// 或者安装器的自提权逻辑失败（如 WiX Burn 返回 0x800700A1），用 ShellExecuteExW 的 runas 启动并等退出码。
+#[cfg(windows)]
+fn run_elevated_wait(program: &Path, args: &str, show: bool) -> Result<i32, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+    let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    let verb = wide("runas");
+    let file = wide(&program.to_string_lossy());
+    let params = wide(args);
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = if args.trim().is_empty() { std::ptr::null() } else { params.as_ptr() };
+    info.nShow = if show { SW_SHOWNORMAL } else { SW_HIDE };
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(format!("无法以管理员身份启动安装包：{}", std::io::Error::last_os_error()));
+    }
+    if info.hProcess.is_null() { return Err("安装器已启动，但没有拿到进程句柄，无法确认安装结果。".into()); }
+    let mut code: u32 = 0;
+    unsafe {
+        WaitForSingleObject(info.hProcess, INFINITE);
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+    }
+    Ok(code as i32)
+}
+
+#[cfg(not(windows))]
+fn run_elevated_wait(_program: &Path, _args: &str, _show: bool) -> Result<i32, String> {
+    Err("当前系统不支持提权启动安装包".into())
+}
+
 /// 执行安装包：能给静默参数就静默，否则显示窗口等用户走完。
 /// 返回 (是否静默完成, 退出码, 说明)。
 pub fn run(path: &Path, prefer_silent: bool) -> Result<(bool, i32, String), String> {
@@ -131,6 +174,19 @@ pub fn run_with_scope(path: &Path, prefer_silent: bool, scope: Option<&str>) -> 
     let is_msi = matches!(kind, Kind::Msi);
     let silent = prefer_silent && (is_msi || kind.silent());
     let mut note = if silent { format!("{} 静默安装", kind.label()) } else { format!("{} 不能静默安装，已显示安装器窗口由你确认", kind.label()) };
+    // 非管理员进程走 ShellExecuteExW runas：否则需要提权的安装器会直接失败，或者自提权失败且窗口不出现。
+    // MSI 本来就走 msiexec（会自行处理范围/权限），这里只接管 EXE 安装器。
+    if !is_msi && !crate::elevation::is_elevated() {
+        let args = match (&kind, silent) {
+            (Kind::Nsis, true) => "/S".to_string(),
+            (Kind::Inno, true) => "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART".to_string(),
+            (Kind::InstallShield, true) => "/s /v\"/qn\"".to_string(),
+            (Kind::WixBurn, true) => "/quiet /norestart".to_string(),
+            _ => String::new(),
+        };
+        let code = run_elevated_wait(path, &args, !silent)?;
+        return Ok((silent, code, note));
+    }
     let mut log_path: Option<std::path::PathBuf> = None;
     let mut cmd = if silent && is_msi {
         let lp = new_msi_log("msi");
@@ -191,6 +247,18 @@ mod tests {
         assert!(silent_command(t, &Kind::Msi).is_some());
         assert!(silent_command(Path::new("z.exe"), &Kind::Unknown).is_none());
         assert!(silent_command(Path::new("i.exe"), &Kind::Inno).is_some());
+        assert!(silent_command(Path::new("burn.exe"), &Kind::WixBurn).is_some());
+    }
+
+    #[test]
+    fn sniff_recognizes_wix_burn_bundle() {
+        let p = std::env::temp_dir().join(format!("stackdeck-burn-sniff-{}.exe", std::process::id()));
+        let mut bytes = vec![0u8; 128];
+        bytes.extend_from_slice(b"WixBundle Burn bootstrapper");
+        std::fs::write(&p, bytes).unwrap();
+        let kind = sniff(&p);
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(kind, Kind::WixBurn);
     }
     #[test]
     fn msi_command_passes_install_scope_properties() {
