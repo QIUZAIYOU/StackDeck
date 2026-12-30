@@ -38,7 +38,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let password = std::env::var("STACKDECK_SIGNING_KEY_PASSWORD").ok().filter(|s| !s.is_empty())
         .or_else(|| std::env::var("TAURI_SIGNING_PRIVATE_KEY_PASSWORD").ok().filter(|s| !s.is_empty()));
     let key_box = SecretKeyBox::from_string(&key_text)?;
-    let secret_key = key_box.into_secret_key(password)?;
+    let secret_key = match password {
+        Some(p) => key_box.into_secret_key(Some(p))?,
+        None => key_box.into_unencrypted_secret_key()?,
+    };
     let file_name = Path::new(file).file_name().and_then(|s| s.to_str()).unwrap_or("setup.exe");
     let trusted_comment = format!("timestamp:{}\tfile:{}\tversion:{}", stackcore::util::now_unix(), file_name, version);
     let data = fs::read(file)?;
