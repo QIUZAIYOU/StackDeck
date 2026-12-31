@@ -7,7 +7,7 @@ fn create_shortcuts(exe: &str, dir: &str) -> Result<(), String> {
     let exe_q = ps_quote(exe);
     let dir_q = ps_quote(dir);
     let script = format!(
-        "$ErrorActionPreference='Stop'; $ws = New-Object -ComObject WScript.Shell; $exe = {exe_q}; $dir = {dir_q}; $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'StackDeck.lnk'; $outer = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck.lnk'; $startDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck'; $inner = Join-Path $startDir 'StackDeck.lnk'; New-Item -ItemType Directory -Force -Path $startDir | Out-Null; foreach ($p in @($desk, $outer, $inner)) {{ $lnk = $ws.CreateShortcut($p); $lnk.TargetPath = $exe; $lnk.WorkingDirectory = $dir; $lnk.IconLocation = ($exe + ',0'); $lnk.Description = 'StackDeck'; $lnk.Save() }}",
+        "$ErrorActionPreference='Stop'; $ws = New-Object -ComObject WScript.Shell; $exe = {exe_q}; $dir = {dir_q}; $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'StackDeck.lnk'; $outer = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck.lnk'; $startDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck'; $inner = Join-Path $startDir 'StackDeck.lnk'; Remove-Item -LiteralPath $desk,$outer,$inner -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path $startDir | Out-Null; foreach ($p in @($desk, $inner)) {{ $lnk = $ws.CreateShortcut($p); $lnk.TargetPath = $exe; $lnk.WorkingDirectory = $dir; $lnk.IconLocation = ($exe + ',0'); $lnk.Description = 'StackDeck'; $lnk.Save() }}",
         exe_q = exe_q, dir_q = dir_q
     );
     let out = util::quiet_powershell(&script).output().map_err(|e| format!("无法重建快捷方式：{e}"))?;
@@ -57,10 +57,22 @@ pub fn repair_install_registration() -> Result<String, String> {
     let db = store::load();
     crate::autostart::apply(db.settings.start_with_windows).map_err(|e| format!("登录启动项修复失败：{e}"))?;
     fixed.push("登录启动项".into());
-    let _ = util::quiet_command("ie4uinit").arg("-show")
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+    let icon_path = std::path::Path::new(&dir).join("stackdeck.ico");
+    if std::fs::write(&icon_path, include_bytes!("../assets/icon.ico")).is_ok() {
+        util::ensure_app_identity(&icon_path.to_string_lossy());
+        fixed.push("任务栏图标登记".into());
+    }
+    util::refresh_shell_icon_cache();
     fixed.push("图标缓存刷新".into());
     if util::apply_taskbar_icon_from_exe() { fixed.push("任务栏图标".into()); }
+    // 旧版本留下的任务栏图标缓存要等桌面外壳重新加载；未提权时重启一次资源管理器，提权时跳过避免它被提权。
+    if !util::is_elevated() {
+        let _ = util::quiet_command("taskkill").args(["/F", "/IM", "explorer.exe"])
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let _ = util::quiet_command("explorer.exe").spawn();
+        fixed.push("桌面外壳刷新".into());
+    }
     let mut msg = format!("已修复安装信息：{}", fixed.join("、"));
     if !warnings.is_empty() { msg.push_str(&format!("（{}）", warnings.join("；"))); }
     stackcore::diagnostics::info("repair", &msg);

@@ -11,6 +11,7 @@ use winreg::RegKey;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.exe"));
+const ICON_BYTES: &[u8] = include_bytes!("../assets/icon.ico");
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck";
 const SILENT_ERROR_FILE: &str = "StackDeck-Setup-silent-error.txt";
 
@@ -99,13 +100,13 @@ fn create_shortcuts(target: &Path) -> Result<(), String> {
     let dir = target.to_string_lossy().to_string();
     let script = format!(
         "$ErrorActionPreference='Stop'; $ws = New-Object -ComObject WScript.Shell; \
-$desk = [Environment]::GetFolderPath('Desktop'); \
-$lnk = $ws.CreateShortcut((Join-Path $desk 'StackDeck.lnk')); \
-$lnk.TargetPath = '{exe}'; $lnk.WorkingDirectory = '{dir}'; $lnk.IconLocation = '{exe},0'; $lnk.Save(); \
+$desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'StackDeck.lnk'; \
+$outer = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck.lnk'; \
 $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'StackDeck'; \
+$inner = Join-Path $start 'StackDeck.lnk'; \
+Remove-Item -LiteralPath $desk,$outer,$inner -Force -ErrorAction SilentlyContinue; \
 New-Item -ItemType Directory -Force -Path $start | Out-Null; \
-$lnk2 = $ws.CreateShortcut((Join-Path $start 'StackDeck.lnk')); \
-$lnk2.TargetPath = '{exe}'; $lnk2.WorkingDirectory = '{dir}'; $lnk2.IconLocation = '{exe},0'; $lnk2.Save()",
+foreach ($p in @($desk,$inner)) {{ $l = $ws.CreateShortcut($p); $l.TargetPath = '{exe}'; $l.WorkingDirectory = '{dir}'; $l.IconLocation = '{exe},0'; $l.Save() }}",
         exe = page_ps(&exe), dir = page_ps(&dir)
     );
     let out = stackcore::util::quiet_powershell(&script).output().map_err(|e| format!("无法创建快捷方式：{e}"))?;
@@ -141,6 +142,13 @@ fn write_registry(target: &Path) -> Result<(), String> {
     key.set_value("QuietUninstallString", &format!("\"{}\" --uninstall", uninst)).map_err(|e| e.to_string())?;
     key.set_value("NoModify", &1u32).map_err(|e| e.to_string())?;
     key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
+    let icon = target.join("stackdeck.ico");
+    if icon.is_file() {
+        if let Ok((aid, _)) = hkcu.create_subkey(r"Software\Classes\AppUserModelId\com.stackdeck.app") {
+            let _ = aid.set_value("DisplayName", &"StackDeck".to_string());
+            let _ = aid.set_value("IconUri", &icon.to_string_lossy().to_string());
+        }
+    }
     Ok(())
 }
 
@@ -204,6 +212,7 @@ fn install_payload(target: &Path, progress: impl Fn(u32, &str) + Send + 'static)
             let _ = fs::copy(&me, &uninst);
         }
     }
+    let _ = fs::write(target.join("stackdeck.ico"), ICON_BYTES);
     progress(60, "正在创建快捷方式");
     create_shortcuts(target)?;
     progress(78, "正在登记卸载信息");
@@ -211,6 +220,7 @@ fn install_payload(target: &Path, progress: impl Fn(u32, &str) + Send + 'static)
     progress(94, "正在核对安装结果");
     let ok = installed().map(|(v, _)| v == VERSION).unwrap_or(false);
     if !ok { return Err(format!("安装文件已写入，但没有在注册表中核对到 v{VERSION}。")); }
+    stackcore::util::refresh_shell_icon_cache();
     progress(100, "安装完成");
     Ok(())
 }
@@ -228,7 +238,9 @@ fn uninstall() -> Result<(), String> {
     remove_shortcuts(&target);
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(UNINSTALL_KEY);
-    for f in ["stackdeck.exe", "uninstall.exe", "stackdeck.exe.new"] {
+    let _ = hkcu.delete_subkey_all(r"Software\Classes\AppUserModelId\com.stackdeck.app");
+    let _ = hkcu.delete_subkey_all(r"Software\Classes\AppUserModelId\stackdeck");
+    for f in ["stackdeck.exe", "uninstall.exe", "stackdeck.exe.new", "stackdeck.ico"] {
         let p = target.join(f);
         if p.exists() { let _ = fs::remove_file(p); }
     }

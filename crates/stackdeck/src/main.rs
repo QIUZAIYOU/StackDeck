@@ -1284,6 +1284,12 @@ fn main() -> Result<(), cpui::Error> {
     };
     std::thread::spawn(|| autostart::migrate_legacy_if_needed());
     let db = store::load();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let ico = dir.join("stackdeck.ico");
+            if ico.is_file() { stackcore::util::ensure_app_identity(&ico.to_string_lossy()); }
+        }
+    }
     let appearance = theme::appearance(&db.settings.theme);
     let start_hidden = std::env::args().any(|a| a == "--tray");
     let mut options = Options::new("StackDeck")
