@@ -31,7 +31,7 @@ impl Default for SettingsState {
 }
 
 impl SettingsState {
-    pub fn sync(&mut self, s: &Settings) { if !self.synced { self.draft = s.clone(); self.synced = true; } }
+    pub fn sync(&mut self, s: &Settings) { if !self.synced { self.draft = s.clone(); if self.draft.unsigned_policy.trim().is_empty() { self.draft.unsigned_policy = "block".into(); } self.synced = true; } }
 }
 
 const GROUPS: &[(&str, &str)] = &[
@@ -225,7 +225,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             switch(ui, &mut app.settings_page.draft.restore_point_before_reg);
                         });
                         setting_row(ui, "隔离区保留天数", "超过天数的残留隔离目录会在下次启动时删除，用于恢复的原始文件也随之清除。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.quarantine_days, 1..=365).w(120.0);
+                            let opts = [(1u32, "1 天"), (3, "3 天"), (7, "7 天"), (14, "14 天"), (30, "30 天"), (90, "90 天")];
+                            ui.select(&mut app.settings_page.draft.quarantine_days, &opts).w(120.0);
                         });
                         setting_row(ui, "迁移时保留用户数据", "迁移程序时用户数据原地保留，仅改写文本配置里的旧路径引用。", |ui| {
                             switch(ui, &mut app.settings_page.draft.keep_user_data);
@@ -235,8 +236,9 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                     anchor_card(ui, target, 3, &mut positions, card_vis[3], "更新源与核对", "", |ui| {
-                        setting_row(ui, "自动核对间隔（小时）", "后台每隔多少小时核对一遍到期的更新源。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.check_interval_hours, 1..=168).w(120.0);
+                        setting_row(ui, "更新源核对间隔", "保存到本机设置，作为更新源周期核对的间隔；手动核对不受间隔限制。", |ui| {
+                            let opts = [(1u32, "每 1 小时"), (6, "每 6 小时"), (12, "每 12 小时"), (24, "每 24 小时"), (168, "每 7 天")];
+                            ui.select(&mut app.settings_page.draft.check_interval_hours, &opts).w(140.0);
                         });
                         setting_row(ui, "预发布版本", "仅稳定版时只采用正式发布；采用最新预发布时按仓库最新发布选取，包括预发布。", |ui| {
                             let opts = [("show".to_string(), "仅稳定版"), ("allow".to_string(), "采用最新预发布")];
@@ -278,55 +280,94 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                     anchor_card(ui, target, 5, &mut positions, card_vis[5], "安装包仓库", "", |ui| {
-                        setting_row(ui, "每个软件保留版本数", "清理旧版本时，每个软件只保留最近 N 个版本的安装包。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.repo_keep, 1..=20).w(120.0);
+                        setting_row_ctl(ui, "数据目录", "追踪记录、快照、日志都放这里。默认在安装目录下的 data；改到别处时会把现有数据一起搬过去。", 330.0, |ui| {
+                            ui.text_input(&mut app.settings_page.data_dir_input).w(170.0).placeholder("例如 D:\\StackDeck\\data");
+                            if ui.button("保存并迁移").outline().small().disabled(app.settings_page.busy).clicked() {
+                                let to = app.settings_page.data_dir_input.trim().to_string();
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, move || {
+                                    let rep = stackcore::paths::move_data_dir(&to);
+                                    if rep.ok { Msg::Done(Ok(format!("数据目录已迁移到 {}", rep.to))) } else { Msg::Done(Err(format!("迁移数据目录失败：{}", rep.error.unwrap_or_default()))) }
+                                });
+                            }
+                            if ui.button("恢复默认").outline().small().disabled(app.settings_page.busy).clicked() {
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, || {
+                                    let rep = stackcore::paths::reset_data_dir();
+                                    if rep.ok { Msg::Done(Ok(format!("数据目录已恢复默认：{}", rep.to))) } else { Msg::Done(Err(format!("恢复默认数据目录失败：{}", rep.error.unwrap_or_default()))) }
+                                });
+                            }
                         });
-                        setting_row(ui, "仓库容量上限（MB）", "仓库超过容量上限时按旧版本清理安装包。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.repo_max_mb, 64..=16384).w(150.0);
+                        setting_row_ctl(ui, "安装包仓库位置", "默认位置（数据目录下的 repo） · 安装包仓库可单独迁移到其它盘。", 330.0, |ui| {
+                            ui.text_input(&mut app.settings_page.repo_dir_input).w(170.0).placeholder("仓库目录");
+                            if ui.button("迁移").outline().small().disabled(app.settings_page.busy).clicked() {
+                                let to = app.settings_page.repo_dir_input.trim().to_string();
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, move || {
+                                    let rep = stackcore::paths::move_repo_dir(&to);
+                                    if rep.ok { Msg::Done(Ok(format!("安装包仓库已迁移到 {}", rep.to))) } else { Msg::Done(Err(format!("迁移仓库失败：{}", rep.error.unwrap_or_default()))) }
+                                });
+                            }
+                            if ui.button("默认").outline().small().disabled(app.settings_page.busy).clicked() {
+                                app.settings_page.busy = true;
+                                crate::spawn_job(ui, &app.tx, || {
+                                    let rep = stackcore::paths::reset_repo_dir();
+                                    if rep.ok { Msg::Done(Ok(format!("安装包仓库已恢复默认：{}", rep.to))) } else { Msg::Done(Err(format!("恢复默认仓库失败：{}", rep.error.unwrap_or_default()))) }
+                                });
+                            }
                         });
-                        setting_row(ui, "仓库位置", "以路径层记录的安装包仓库目录为准。", |ui| {
-                            ui.text(stackcore::paths::repo_dir().to_string_lossy()).text_sm().muted();
+                        setting_row(ui, "每个程序保留几个版本", "下载更新后自动清理超出数量的旧安装包；正在安装的当前版本和更新源指向的待安装包会保留。", |ui| {
+                            let opts = [(1u32, "只留当前版本"), (2, "最近 2 个"), (3, "最近 3 个"), (5, "最近 5 个")];
+                            ui.select(&mut app.settings_page.draft.repo_keep, &opts).w(150.0);
+                        });
+                        setting_row(ui, "仓库上限", "下载更新后若仓库总大小超过上限，从最旧的安装包开始移出，直到不超限；至少保留最新一个文件。", |ui| {
+                            let opts = [(512u64, "512 MB"), (1024, "1 GB"), (2048, "2 GB"), (4096, "4 GB"), (8192, "8 GB")];
+                            ui.select(&mut app.settings_page.draft.repo_max_mb, &opts).w(130.0);
                         });
                     });
                     anchor_card(ui, target, 6, &mut positions, card_vis[6], "权限与安全", "", |ui| {
-                        setting_row(ui, "安装前校验数字签名", "安装包优先校验 SHA-256 摘要与 Windows 代码签名。", |ui| {
+                        setting_row(ui, "校验下载签名", "开启时，下载的更新资产会重新计算 Authenticode 并记录 SHA-256；关闭后跳过签名校验，按无签名策略处理。", |ui| {
                             switch(ui, &mut app.settings_page.draft.verify_signature);
                         });
-                        setting_row(ui, "未签名安装包策略", "如何处理没有有效 Authenticode 签名的安装包。", |ui| {
-                            let opts = [("block".to_string(), "阻止安装"), ("confirm".to_string(), "每次询问"), ("allow".to_string(), "允许安装")];
+                        setting_row(ui, "无签名安装包", "拦截：签名未通过就不能升级；确认：下载后每次升级都要再次确认；允许：按策略直接进入升级队列。", |ui| {
+                            let opts = [("block".to_string(), "拦截"), ("confirm".to_string(), "升级前确认"), ("allow".to_string(), "允许")];
                             ui.select(&mut app.settings_page.draft.unsigned_policy, &opts).w(170.0);
                         });
-                        setting_row(ui, "当前权限", "部分安装、驱动与卸载操作需要管理员权限。", |ui| {
+                        setting_row(ui, "管理员权限", "当前进程是否具有管理员权限；部分安装、驱动与卸载操作需要。", |ui| {
                             if stackcore::elevation::is_elevated() {
-                                tag(ui, "管理员", Tone::Ok);
-                            } else {
-                                if ui.button("以管理员身份重启").outline().icon(IconName::Shield).clicked() {
-                                    if let Ok(exe) = std::env::current_exe() {
-                                        if stackcore::util::run_as_admin(&exe.to_string_lossy()) { ui.quit(); }
-                                        else { app.notify("未能请求管理员权限", true); }
-                                    }
+                                tag(ui, "已是管理员", Tone::Ok);
+                            } else if ui.button("以管理员身份重启").outline().icon(IconName::Shield).clicked() {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    if stackcore::util::run_as_admin(&exe.to_string_lossy()) { ui.quit(); }
+                                    else { app.notify("未能请求管理员权限", true); }
                                 }
                             }
                         });
                     });
                     anchor_card(ui, target, 7, &mut positions, card_vis[7], "网络", "下载镜像只改写 github.com 资产地址，令牌不会发给第三方镜像", |ui| {
-                        setting_row(ui, "HTTP 代理", "例如 http://127.0.0.1:7890；留空表示直连。", |ui| {
+                        setting_row(ui, "下载代理", "更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连。", |ui| {
                             ui.text_input(&mut app.settings_page.draft.proxy_url).w(260.0).placeholder("http://127.0.0.1:7890");
                         });
-                        setting_row(ui, "GitHub 下载镜像前缀", "只替换 github.com 的资源地址；镜像失败自动回落直连。", |ui| {
+                        setting_row(ui, "GitHub 镜像", "只改写 github.com 资产下载地址，例如 https://ghproxy.net；API 核对仍走 GitHub。", |ui| {
                             ui.text_input(&mut app.settings_page.draft.mirror_url).w(260.0).placeholder("https://mirror.example.com");
                         });
                     });
                     anchor_card(ui, target, 8, &mut positions, card_vis[8], "桌面通知", "", |ui| {
-                        setting_row(ui, "发现新版本时在桌面提醒", "后台核对发现软件更新或 StackDeck 新版本时发送 Windows 系统通知。", |ui| {
+                        setting_row(ui, "桌面更新提醒", "后台或手动核对发现新版本时，在桌面弹出提醒；同一批更新只提醒一次，出现新版本后会再次提醒。", |ui| {
                             switch(ui, &mut app.settings_page.draft.desktop_notify);
                         });
-                        setting_row(ui, "提醒位置", "通知的停靠位置（系统通知样式由 Windows 决定）。", |ui| {
-                            let opts = [("top-right".to_string(), "右上"), ("top-left".to_string(), "左上"), ("bottom-right".to_string(), "右下"), ("bottom-left".to_string(), "左下"), ("top-center".to_string(), "顶部居中"), ("bottom-center".to_string(), "底部居中")];
+                        setting_row(ui, "提醒出现位置", "选择提醒在桌面上的停靠位置（系统通知样式由 Windows 决定）。", |ui| {
+                            let opts = [("top-right".to_string(), "右上角"), ("top-left".to_string(), "左上角"), ("bottom-right".to_string(), "右下角"), ("bottom-left".to_string(), "左下角"), ("top-center".to_string(), "顶部居中"), ("bottom-center".to_string(), "底部居中")];
                             ui.select(&mut app.settings_page.draft.notify_position, &opts).w(150.0);
                         });
-                        setting_row(ui, "提醒自动消失（秒）", "0 表示不自动消失。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.notify_duration_secs, 0..=120).w(120.0);
+                        setting_row(ui, "提醒停留时间", "没有操作时提醒自动收起的时间；选择「不自动消失」时需手动关闭。", |ui| {
+                            let opts = [(0u64, "不自动消失"), (5, "5 秒"), (10, "10 秒"), (15, "15 秒"), (30, "30 秒"), (60, "60 秒")];
+                            ui.select(&mut app.settings_page.draft.notify_duration_secs, &opts).w(140.0);
+                        });
+                        setting_row(ui, "预览提醒", "立即弹出一条提醒，用来确认位置、样式和停留时间是否符合预期。", |ui| {
+                            if ui.button("发送测试提醒").outline().small().clicked() {
+                                app.pending_notify = Some(("StackDeck 更新提醒".into(), "有新版本时，会在这里提醒你。".into()));
+                            }
                         });
                     });
                     let checking = app.self_update.checking;
@@ -399,29 +440,33 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         }
                     });
                     anchor_card(ui, target, 11, &mut positions, card_vis[11], "关于", "", |ui| {
-                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
-                        kv(ui, "应用版本", env!("CARGO_PKG_VERSION"));
-                        kv(ui, "数据目录", &stackcore::paths::data_dir().to_string_lossy());
-                        kv(ui, "安装包仓库", &stackcore::paths::repo_dir().to_string_lossy());
-                        kv(ui, "程序数量", &app.programs.len().to_string());
-                        kv(ui, "界面框架", "CPUI 0.4.3 原生 CPU 渲染");
-                        kv(ui, "许可", "Apache-2.0 / StackDeck");
+                        setting_row_ctl(ui, "StackDeck · 栈台", "本机软件清单、无损迁移与可回滚的软件管家。", 100.0, |ui| {
+                            tag(ui, format!("v{}", env!("CARGO_PKG_VERSION")), Tone::Ok);
+                        });
+                        setting_row_ctl(ui, "项目仓库", "QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。", 180.0, |ui| {
+                            if ui.button("打开仓库").outline().small().icon(IconName::ExternalLink).clicked() {
+                                stackcore::util::open_url("https://github.com/QIUZAIYOU/StackDeck");
+                            }
+                            if ui.button("问题反馈").outline().small().clicked() {
+                                stackcore::util::open_url("https://github.com/QIUZAIYOU/StackDeck/issues");
+                            }
+                        });
+                        setting_row_ctl(ui, "发布说明", "Windows x64 · 正式版 · 每次发布都附带可校验的更新包。", 130.0, |ui| {
+                            if ui.button("查看发布记录").outline().small().icon(IconName::ExternalLink).clicked() {
+                                stackcore::util::open_url(RELEASES_URL);
+                            }
                         });
                     });
                     anchor_card(ui, target, 12, &mut positions, card_vis[12], "诊断日志", "", |ui| {
-                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
-                        kv(ui, "日志目录", &stackcore::diagnostics::log_dir().to_string_lossy());
-                        kv(ui, "日志文件", &stackcore::diagnostics::log_path().to_string_lossy());
-                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                            if ui.button("打开日志目录").outline().icon(IconName::FolderOpen).clicked() {
+                        setting_row_ctl(ui, "错误与诊断记录", "界面报错、GitHub 请求失败、凭据保存失败和崩溃信息都会追加到日志文件。默认保存在数据目录的 logs 下。", 220.0, |ui| {
+                            if ui.button("打开日志目录").outline().small().icon(IconName::FolderOpen).clicked() {
                                 stackcore::util::open_url(&stackcore::diagnostics::log_dir().to_string_lossy());
                             }
-                            if ui.button("清空诊断日志").outline().danger().icon(IconName::Trash).clicked() {
+                            if ui.button("清空日志").outline().small().danger().icon(IconName::Trash).clicked() {
                                 crate::spawn_job(ui, &app.tx, || match stackcore::diagnostics::clear() {
                                     Ok(()) => Msg::Done(Ok("诊断日志已清空".into())), Err(e) => Msg::Done(Err(format!("清空日志失败：{e}"))),
                                 });
                             }
-                        });
                         });
                     });
                     anchor_card(ui, target, 13, &mut positions, card_vis[13], "启动与托盘", "", |ui| {

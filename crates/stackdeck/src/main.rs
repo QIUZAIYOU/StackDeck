@@ -744,6 +744,7 @@ impl App for AppState {
             // 工作区
             ui.column().w_fill().h_fill().children(|ui| {
                 let meta = match current_page {
+                    Page::Discover if self.discover.detail.is_some() => format!("{} · GitHub Release", self.discover.detail_repo),
                     Page::Discover => "GitHub · 全站仓库搜索".to_string(),
                     Page::All => format!("共 {} 个已安装程序", self.programs.len()),
                     Page::Updates => format!("{} 个可用更新", update_count(&self.db)),
@@ -772,7 +773,8 @@ impl App for AppState {
                             let _ = ui.icon(IconName::Shield).size(13.0).text_color(t.accent).tooltip("以管理员身份运行");
                         }
                         ui.text("/").text_size(13.0).muted();
-                        ui.text(current_page.title()).text_size(13.0).font_medium().text_color(t.foreground);
+                        let crumb_title = if current_page == Page::Discover && self.discover.detail.is_some() { "软件详情" } else { current_page.title() };
+                        ui.text(crumb_title).text_size(13.0).font_medium().text_color(t.foreground);
                     });
                     ui.spacer();
                     if self.loading { let _ = ui.spinner(); }

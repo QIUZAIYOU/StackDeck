@@ -1,3 +1,4 @@
+use crate::pages::detail_panel;
 use cpui::{FileDialog, IconName, Ui};
 use stackcore::store::RepoItem;
 use stackcore::util;
@@ -19,12 +20,13 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "装进来 · 本地仓库", "安装与仓库",
         "从本地仓库挑安装包带追踪安装，也可以导入、校验和清理安装包。安装记录、仓库文件和校验结果都在同一个板块里。",
         |ui| {
-            if ui.button("导入安装包").outline().icon(IconName::Plus).disabled(app.install.busy).clicked() {
+            if ui.button("导入安装包").outline().icon(IconName::Folder).disabled(app.install.busy).clicked() {
                 ui.show_file_dialog("import_repo", FileDialog::open_file().title("选择要导入仓库的安装包").filter("安装程序", &["exe", "msi", "msix"]));
             }
-            if ui.button("校验全部").outline().icon(IconName::ShieldCheck).disabled(app.install.busy).clicked() { verify_all(ui, app); }
-            if ui.button("清理全部安装包").outline().icon(IconName::Trash).disabled(app.install.busy).clicked() { ui.open_dialog("repo_clear"); }
-            if ui.button("捕获安装").primary().icon(IconName::Play).clicked() { app.install.show_capture = !app.install.show_capture; }
+            if app.install.tab == 1 {
+                if ui.button("校验全部").primary().icon(IconName::ShieldCheck).disabled(app.install.busy).clicked() { verify_all(ui, app); }
+                if ui.button("清理全部安装包").outline().icon(IconName::Trash).disabled(app.install.busy).clicked() { ui.open_dialog("repo_clear"); }
+            } else if ui.button("捕获安装").outline().icon(IconName::Play).clicked() { app.install.show_capture = !app.install.show_capture; }
         });
     if app.loading && app.repo.is_empty() {
         super::loading_skeleton(ui, "正在读取安装包仓库…", 6);
@@ -156,15 +158,26 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
                     kv(ui, "版本", if r.version.is_empty() { "—" } else { &r.version });
                     kv(ui, "大小", &util::human_size(r.size));
                     kv(ui, "SHA-256", &r.sha256);
+                    kv(ui, "安装方式", "带追踪安装：安装前后各拍快照并比对，失败按记录回滚");
                     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                        if ui.button("带追踪安装").primary().icon(IconName::Play).disabled(app.install.busy).clicked() { track = Some(r.file.clone()); }
+                        if ui.button("带追踪安装选中包").primary().icon(IconName::Play).disabled(app.install.busy).clicked() { track = Some(r.file.clone()); }
                         if ui.button("直接安装").outline().icon(IconName::Download).disabled(app.install.busy).clicked() { direct = Some(r.file.clone()); }
                     });
                 } else {
                     ui.text("从左侧选一个安装包，这里会显示文件名、版本与 SHA-256。").text_sm().muted();
                 }
             });
-            callout(ui, "带追踪安装：拍快照 → 安装 → 比对并写入追踪记录。", true, false);
+            card(ui, "安装时要做的事", "每一项都写日志", |ui| {
+                let check_color = super::signal_ink(&ui.theme());
+                for line in ["录制安装追踪 · 拍快照 → 装 → 比对，写入一条追踪记录", "安装包来自本地仓库，已记录 SHA-256", "安装包留一份进本地仓库，重装不用再下载", "捕获记录可随时回放与导出"] {
+                    ui.row().w_fill().gap(6.0).items_center().children(|ui| { let _ = ui.icon(IconName::Check).size(13.0).text_color(check_color); ui.text(line).text_sm(); });
+                }
+            });
+            card(ui, "最近追踪", "安装与自动更新", |ui| {
+                let recent: Vec<_> = app.db.history.iter().filter(|h| h.action == "install" || h.action == "capture").take(3).collect();
+                if recent.is_empty() { ui.text("还没有追踪记录。带追踪安装或捕获一次安装后会出现在这里。").text_sm().muted(); }
+                for h in recent { ui.row().w_fill().gap(6.0).items_center().children(|ui| { ui.text(&h.title).text_sm().w_fill().truncate(); ui.text(&h.result).text_sm().muted(); }); }
+            });
         });
     });
     app.install.selected = selected;
@@ -174,35 +187,61 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
 
 fn repo_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
     let q = app.install.query.trim().to_lowercase();
-    let items: Vec<RepoItem> = app.repo.iter().filter(|r| q.is_empty() || r.file.to_lowercase().contains(&q) || r.program.to_lowercase().contains(&q)).cloned().collect();
-    let mut install: Option<String> = None;
-    let mut verify_one: Option<String> = None;
-    list_toolbar_panel(ui, &format!("{} 个安装包 · 共 {}", app.repo.len(), util::human_size(total_bytes)), "仓库管理", |ui| {
+    let items: Vec<RepoItem> = app.repo.iter().filter(|r| q.is_empty() || r.file.to_lowercase().contains(&q) || r.program.to_lowercase().contains(&q) || r.version.to_lowercase().contains(&q)).cloned().collect();
+    let mut track: Option<String> = None;
+    let mut direct: Option<String> = None;
+    let mut selected = app.install.selected.clone();
+    if selected.as_ref().map(|f| !items.iter().any(|r| &r.file == f)).unwrap_or(true) { selected = items.first().map(|r| r.file.clone()); }
+    let sel_data = selected.as_ref().and_then(|f| items.iter().find(|r| &r.file == f)).cloned();
+    list_toolbar_panel(ui, &format!("{} 个安装包 · 共 {}", app.repo.len(), util::human_size(total_bytes)), &format!("保留策略 每程序 {} 个版本", app.db.settings.repo_keep), |ui| {
         ui.container(cpui::Style::row().w_fill().px(14.0).pt(12.0).pb(10.0)).children(|ui| {
-        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-            ui.text_input(&mut app.install.query).w(420.0).placeholder("按名称、版本或文件名搜索安装包").icon(IconName::Search).clearable();
-            let _ = super::chip_tab(ui, "全部", items.len(), true);
-            ui.spacer();
-            if ui.button("清理旧版本").outline().small().icon(IconName::Archive).clicked() { ui.open_dialog("repo_prune"); }
-            if ui.button("校验全部").outline().small().icon(IconName::ShieldCheck).disabled(app.install.busy).clicked() { verify_all(ui, app); }
-        });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                ui.text_input(&mut app.install.query).w(420.0).placeholder("按名称或文件名搜索安装包").icon(IconName::Search).clearable();
+                let _ = super::chip_tab(ui, "全部", items.len(), true);
+                ui.spacer();
+                if ui.button("清理旧版本").outline().small().icon(IconName::Archive).clicked() { ui.open_dialog("repo_prune"); }
+            });
         });
         if items.is_empty() {
-            empty_state(ui, "没有匹配的安装包", "换个关键词再试。");
+            empty_state(ui, if app.repo.is_empty() { "仓库里还没有安装包" } else { "没有匹配的安装包" }, "点右上角「导入安装包」把安装包装进仓库。");
             return;
         }
-        ui.scroll().w_fill().max_h(460.0).children(|ui| {
-            ui.column().w_fill().gap(0.0).children(|ui| {
-                for r in &items {
+        ui.row().w_fill().gap(14.0).items_start().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.scroll().w_fill().max_h(460.0).children(|ui| {
+                    ui.column().w_fill().gap(0.0).children(|ui| {
+                        for r in &items {
+                            let title = if r.program.is_empty() { r.file.clone() } else { r.program.clone() };
+                            let tags: Vec<(&str, Tone)> = vec![(if r.signed { "签名有效" } else { "未签名" }, if r.signed { Tone::Ok } else { Tone::Warn })];
+                            let sub = format!("{} · {} · 版本 {}", r.file, util::human_size(r.size), if r.version.is_empty() { "—" } else { &r.version });
+                            if soft_row(ui, &r.file, IconName::FilePackage, &title, &tags, &sub, if r.version.is_empty() { "—" } else { &r.version }, false, None, selected.as_deref() == Some(r.file.as_str())) { selected = Some(r.file.clone()); }
+                        }
+                    });
+                });
+            });
+            ui.column().w(408.0).children(|ui| {
+                if let Some(r) = &sel_data {
                     let title = if r.program.is_empty() { r.file.clone() } else { r.program.clone() };
-                    let sub = format!("{} · {} · SHA-256 {}…", r.file, util::human_size(r.size), &r.sha256[..r.sha256.len().min(16)]);
-                    let (_, act) = soft_row_action(ui, &r.file, IconName::FilePackage, &title, &[], &sub, if r.version.is_empty() { "—" } else { &r.version }, false, None, Some("安装"), false);
-                    if act { install = Some(r.file.clone()); }
-                    let _ = &mut verify_one;
+                    let pub_line = format!("{} · {}", r.file, util::human_size(r.size));
+                    let tags: Vec<(&str, Tone)> = vec![(if r.signed { "签名有效" } else { "未签名" }, if r.signed { Tone::Ok } else { Tone::Warn })];
+                    detail_panel(ui, IconName::FilePackage, &title, &pub_line, &tags, |ui| {
+                        if ui.button("带追踪重装").primary().icon(IconName::Play).disabled(app.install.busy).clicked() { track = Some(r.file.clone()); }
+                        if ui.button("直接安装").outline().disabled(app.install.busy).clicked() { direct = Some(r.file.clone()); }
+                    }, |ui| {
+                        ui.text("安装包信息").text_size(11.0).font_semibold().muted();
+                        kv(ui, "文件名", &r.file);
+                        kv(ui, "版本", if r.version.is_empty() { "—" } else { &r.version });
+                        kv(ui, "大小", &util::human_size(r.size));
+                        kv(ui, "来源", if r.source.is_empty() { "—" } else { &r.source });
+                        kv(ui, "SHA-256", &r.sha256);
+                    });
+                } else {
+                    panel(ui, "", "", |ui| empty_state(ui, "还没有选中安装包", "在左侧点一行查看安装包信息。"));
                 }
             });
         });
     });
+    app.install.selected = selected;
     if ui.alert_dialog("repo_prune", "清理旧版本安装包？")
         .description(format!("每个软件只保留最近 {} 个版本，其余安装包会被删除。", app.db.settings.repo_keep))
         .confirm("清理").confirmed()
@@ -214,12 +253,8 @@ fn repo_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
             Err(e) => Msg::Done(Err(format!("清理旧版本失败：{e}"))),
         });
     }
-    if let Some(file) = install { start_install_repo(ui, app, file, false); }
-    card(ui, "仓库位置", "", |ui| {
-        kv(ui, "安装包目录", &stackcore::paths::repo_dir().to_string_lossy());
-        kv(ui, "数据目录", &stackcore::paths::data_dir().to_string_lossy());
-        kv(ui, "保留策略", &format!("每个软件保留 {} 个版本，上限 {} MB", app.db.settings.repo_keep, app.db.settings.repo_max_mb));
-    });
+    if let Some(file) = track { start_install_repo(ui, app, file, true); }
+    if let Some(file) = direct { start_install_repo(ui, app, file, false); }
 }
 
 fn start_install_repo(ui: &mut Ui<'_>, app: &mut AppState, file: String, tracked: bool) {

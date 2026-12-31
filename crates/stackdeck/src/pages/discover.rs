@@ -30,6 +30,7 @@ pub struct DiscoveryState {
     pub search_error: String,
     pub detail: Option<DiscoveryItem>,
     pub detail_repo: String,
+    pub recent_viewed: Vec<String>,
     pub detail_loading: bool,
     pub detail_error: String,
     pub selected_asset: u64,
@@ -82,6 +83,7 @@ impl Default for DiscoveryState {
             search_error: String::new(),
             detail: None,
             detail_repo: String::new(),
+            recent_viewed: Vec::new(),
             detail_loading: false,
             detail_error: String::new(),
             selected_asset: 0,
@@ -209,6 +211,9 @@ fn refresh_feed(ui: &mut Ui<'_>, tx: &Sender<Msg>, state: &mut DiscoveryState, p
 }
 
 fn open_detail(ui: &mut Ui<'_>, tx: &Sender<Msg>, state: &mut DiscoveryState, repo: &str) {
+    state.recent_viewed.retain(|x| !x.eq_ignore_ascii_case(repo));
+    state.recent_viewed.insert(0, repo.to_string());
+    state.recent_viewed.truncate(3);
     state.detail_repo = repo.to_string();
     state.detail_loading = true;
     state.detail = None;
@@ -543,7 +548,8 @@ fn feed_main(app: &mut AppState, ui: &mut Ui<'_>) {
         ui.text(note).text_sm().muted();
     });
     if items.is_empty() {
-        super::empty_state(ui, "这一批没有匹配的软件", "把筛选改回「全部」，或点「换一批」看看下一批。");
+        if collection == "saved" { super::empty_state(ui, "还没有收进的软件", "点任意软件上的「收进合集」，它就会出现在这里，只保存在本机。"); }
+        else { super::empty_state(ui, "这一批没有匹配的软件", "把筛选改回「全部」，或点「换一批」看看下一批。"); }
         return;
     }
     let tx = app.tx.clone();
@@ -681,18 +687,18 @@ fn sidebar(app: &mut AppState, ui: &mut Ui<'_>) {
         }
         ui.text("合集是按用途给软件分的组。点软件上的「收进合集」，它会出现在「我收进的」里；再点一次「移出合集」就取消，只存在本机。").text_sm().muted();
         ui.separator();
-        ui.text("最近更新").text_sm().font_semibold();
-        let mut recent: Vec<DiscoveryItem> = feed.clone();
-        recent.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+        ui.text("最近看过").text_sm().font_semibold();
+        let recent: Vec<DiscoveryItem> = app.discover.recent_viewed.iter().filter_map(|repo| feed.iter().find(|it| it.repo.eq_ignore_ascii_case(repo)).cloned()).collect();
         let mut open: Option<String> = None;
-        for it in recent.iter().take(3) {
+        if recent.is_empty() { ui.text("打开过的软件会出现在这里。").text_sm().muted(); }
+        for (idx, it) in recent.iter().take(3).enumerate() {
             ui.key(format!("recent-{}", it.repo), |ui| {
                 let style = Style::row().w_fill().gap(8.0).items_center().px(8.0).py(5.0).rounded(7.0);
                 let hover_bg = ui.theme().muted;
                 let (_, resp) = ui.container(style).hover(move |s| s.bg(hover_bg)).children_with_response(|ui| {
                     let _ = ui.icon(tag_icon(it));
                     ui.text(&it.program).text_sm().w_fill().truncate();
-                    ui.text(it.release_date.chars().take(10).collect::<String>()).text_sm().muted();
+                    ui.text(if idx == 0 { "刚刚" } else { "最近" }).text_sm().muted();
                 });
                 if resp.clicked() { open = Some(it.repo.clone()); }
             });
@@ -986,7 +992,7 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         }
     } else if app.discover.installing { "正在安装其他软件…".to_string() }
     else if installed.is_some() { "重新安装".to_string() } else { "安装".to_string() };
-    page_header(ui, "发现 · GitHub Release", &item.program, &item.description, |ui| {
+    page_header(ui, "发现 · GitHub Release", &item.program, "从仓库摘要、发布说明到安装包和校验，把「装不装、装哪个、从哪下」放在同一页里说清楚。", |ui| {
         if ui.button("返回发现").icon(IconName::ArrowLeft).clicked() {
             app.discover.detail = None;
             app.discover.detail_repo.clear();
@@ -1070,19 +1076,32 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 let notes = if item.release_notes.trim().is_empty() { item.description.clone() } else { item.release_notes.clone() };
                 let notes: String = notes.chars().take(4000).collect();
                 ui.column().w_fill().gap(4.0).children(|ui| {
+                    let mut in_comment = false;
                     for line in notes.lines().take(80) {
-                        let l = line.trim();
-                        if l.is_empty() { ui.spacer(); } else { ui.text(l.trim_start_matches('#').trim_start_matches('*').trim_start_matches('-').trim()).text_sm(); }
+                        let mut l = line.trim().to_string();
+                        if l.contains("<!--") { in_comment = true; }
+                        if in_comment { if l.contains("-->") { in_comment = false; } continue; }
+                        if l.is_empty() { ui.spacer(); continue; }
+                        let bullet = l.starts_with("- ") || l.starts_with("* ") || l.starts_with("+ ");
+                        let header = l.starts_with('#');
+                        l = l.trim_start_matches('#').trim_start_matches('-').trim_start_matches('*').trim_start_matches('+').trim().replace("**", "").replace('`', "").to_string();
+                        if l.is_empty() { continue; }
+                        if header { ui.text(l).font_semibold().text_size(13.0); }
+                        else if bullet { ui.text(format!("• {}", l)).text_sm().w_fill(); }
+                        else { ui.text(l).text_sm().w_fill(); }
                     }
                 });
                 if !item.html_url.is_empty() {
-                    if ui.button("在 GitHub 看完整发布说明").link().icon(IconName::ExternalLink).clicked() {
-                        stackcore::util::open_url(&item.html_url);
-                    }
+                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                        if ui.button("在 GitHub 看完整发布说明").link().icon(IconName::ExternalLink).clicked() {
+                            stackcore::util::open_url(&item.html_url);
+                        }
+                        ui.text("发布说明来自仓库 Release，不改写原文").text_sm().muted();
+                    });
                 }
             });
 
-            crate::pages::card(ui, &format!("这版提供了 {} 个资产", item.assets.len()), "本机 Windows x64 · 默认选中推荐资产", |ui| {
+            crate::pages::card(ui, "选择安装包", "本机 Windows x64，已默认勾选推荐资产", |ui| {
                 if item.assets.is_empty() {
                     ui.text("这个发布没有可下载的资产。").text_sm().muted();
                     return;
@@ -1108,7 +1127,15 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 }
             });
 
-            crate::pages::card(ui, "README", "仓库原文节选", |ui| {
+            crate::pages::card(ui, "历史版本", "先选版本，再看对应的资产与说明", |ui| {
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    tag(ui, "当前", Tone::Ok);
+                    ui.text(if item.tag.is_empty() { format!("v{}", item.latest_version) } else { item.tag.clone() }).font_semibold();
+                    if !item.release_date.is_empty() { ui.text(format!("· {}", item.release_date)).text_sm().muted(); }
+                });
+                ui.text("历史版本列表由 GitHub Releases 提供；当前仅展示最新发布的资产与说明。").text_sm().muted().w_fill();
+            });
+            crate::pages::card(ui, "README", "仓库原文节选 · 只展示与安装有关的部分", |ui| {
                 let readme = if item.readme.trim().is_empty() { item.description.clone() } else { item.readme.clone() };
                 let text: String = readme.chars().take(6000).collect();
                 ui.scroll().w_fill().h(280.0).children(|ui| {
@@ -1142,14 +1169,23 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     toggle_saved(&mut app.discover, &repo);
                 }
             });
-            crate::pages::card(ui, "下载与校验", "", |ui| {
+            crate::pages::card(ui, "下载与校验", "先选源，再下载", |ui| {
                 let mirror = app.db.settings.mirror_url.trim();
                 crate::pages::kv(ui, "下载源", if mirror.is_empty() { "直连 GitHub（官方）" } else { "已配置镜像（失败回直连）" });
                 crate::pages::kv(ui, "完整性", "SHA-256 对照 GitHub digest");
                 crate::pages::kv(ui, "签名", "Windows 代码签名 · 发布者匹配");
                 crate::pages::kv(ui, "读取状态", &format!("采集于 {} · {}", if item.fetched_at == 0 { "—".to_string() } else { item.fetched_at.to_string() }, if item.error.is_empty() { "正常" } else { &item.error }));
-                if ui.button("打开仓库主页").outline().icon(IconName::ExternalLink).clicked() {
-                    stackcore::util::open_url(&format!("https://github.com/{}", item.repo));
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    if ui.button("更换").outline().small().clicked() { open_network_settings(app); }
+                    if ui.button("打开仓库主页").outline().small().icon(IconName::ExternalLink).clicked() {
+                        stackcore::util::open_url(&format!("https://github.com/{}", item.repo));
+                    }
+                });
+            });
+            crate::pages::card(ui, "下载并安装会做什么", "每一步都能在追踪里看到", |ui| {
+                let check_color = super::signal_ink(&ui.theme());
+                for line in ["下载安装包并核对 SHA-256 与 Windows 代码签名", "保存到本地仓库，重装不需要再次下载", "安装前记录快照，安装后比对变化并写入追踪", "失败时按记录回滚，可在历史与回滚里查看"] {
+                    ui.row().w_fill().gap(6.0).items_center().children(|ui| { let _ = ui.icon(IconName::Check).size(13.0).text_color(check_color); ui.text(line).text_sm(); });
                 }
             });
         });

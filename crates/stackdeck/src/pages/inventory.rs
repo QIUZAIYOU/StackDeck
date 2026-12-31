@@ -56,10 +56,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         "本机已安装的程序、版本和来源都在这里。选一行看详情，更新或卸载都从这里走。",
         |ui| {
             if ui.button("核对更新").outline().icon(IconName::Sync).clicked() { app.page = crate::Page::Updates; }
-            if ui.button("刷新清单").primary().icon(IconName::Refresh).loading(app.loading).clicked() {
-                stackcore::inventory::invalidate_cache();
-                app.need_reload = true;
-            }
+            if ui.button("添加更新源").outline().icon(IconName::Plus).clicked() { app.page = crate::Page::Sources; }
         });
     if app.loading && app.programs.is_empty() {
         super::loading_skeleton(ui, "正在读取已安装程序…", 8);
@@ -72,7 +69,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     stats_row(ui, &[
         ("已安装程序", app.programs.len().to_string(), "来自本机注册表与安装登记".into(), false),
         ("可更新", up.to_string(), format!("GitHub {} · 网页 {} · Winget {} · Choco {} · Scoop {}", gh, web, wg, ch, sk), true),
-        ("未做安装追踪", untraced.to_string(), "卸载后可能留残留".into(), false),
+        ("卸载后可能留残留", untraced.to_string(), "未做安装追踪".into(), false),
         ("本地安装包仓库", format!("{} 个", app.repo.len()), format!("占 {}，断网也能重装", stackcore::util::human_size(repo_bytes)), false),
     ]);
 
@@ -159,7 +156,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             app.page = crate::Page::Updates;
                         }
                     }
-                    if ui.button("卸载").danger().outline().icon(IconName::Trash).clicked() {
+                    if ui.button("卸载").danger().icon(IconName::Trash).clicked() {
                         app.uninstall.query = name.clone();
                         app.uninstall.select = Some(id.clone());
                         app.page = crate::Page::Uninstall;
@@ -193,6 +190,9 @@ struct UpRow {
     available: bool,
     prerelease: bool,
     downloaded: bool,
+    release_notes: String,
+    release_date: String,
+    asset: String,
 }
 
 fn collect_updates(app: &AppState) -> Vec<UpRow> {
@@ -201,35 +201,36 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
         let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "GitHub", id: s.id.clone(), package_id: String::new(), program: s.program.clone(),
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: s.prerelease, downloaded: s.download_ready });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: s.prerelease, downloaded: s.download_ready,
+            release_notes: s.release_notes.clone(), release_date: s.release_date.clone(), asset: s.asset.clone() });
     }
     for s in &app.db.web_sources {
         let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "网页", id: s.id.clone(), package_id: String::new(),
             program: if s.program.is_empty() { s.name.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
     }
     for s in &app.db.winget_sources {
         let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
     }
     for s in &app.db.chocolatey_sources {
         let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Chocolatey", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
     }
     for s in &app.db.scoop_sources {
         let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Scoop", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
     }
     out
 }
@@ -548,6 +549,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut selected_idx: usize = app.updates.detail_key.as_ref().and_then(|k| rows.iter().position(|r| &key_of(r) == k)).unwrap_or(0);
     if selected_idx >= rows.len() { selected_idx = 0; }
     let mut upgrade: Option<(String, String, String)> = None;
+    let mut verify_dl: Option<String> = None;
     let mut toggle_key: Option<(String, bool)> = None;
     let mut toggle_all = false;
     let mut new_detail: Option<String> = None;
@@ -579,7 +581,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             let mut cb = checked;
                             let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
                             let dl = if r.kind == "GitHub" { if r.downloaded { " · 已下载" } else { " · 未下载" } } else { "" };
-                            let sub = format!("{}{}", if r.reason.is_empty() { format!("{} → {}", r.local, r.latest) } else { format!("{} · 本地 {} → 源上 {}", r.reason, r.local, r.latest) }, dl);
+                            let sub = format!("{} · 本地 {} → 源上 {}{}", if r.reason.is_empty() { "已核对" } else { &r.reason }, if r.local.is_empty() { "—" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest }, dl);
                             let ver = format!("{} → {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest });
                             let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, result);
                             if toggled { toggle_key = Some((key.clone(), cb)); }
@@ -609,29 +611,59 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), status_tag];
                 detail_panel(ui, IconName::Package, &r.program, &pub_line, &tags, |ui| {
                     if r.available && !app.updates.busy && !app.updates.batch_running {
-                        if ui.button("升级").primary().icon(IconName::Download).clicked() {
+                        if r.kind == "GitHub" {
+                            if ui.button("下载并校验").outline().small().icon(IconName::ShieldCheck).clicked() {
+                                verify_dl = Some(r.id.clone());
+                            }
+                        }
+                        if ui.button(format!("一键更新到 {}", if r.latest.is_empty() { "最新版" } else { &r.latest })).primary().icon(IconName::Download).clicked() {
                             upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone()));
                         }
                     }
                 }, |ui| {
                     kv(ui, "当前版本", if r.local.is_empty() { "未知" } else { &r.local });
                     kv(ui, "最新版本", if r.latest.is_empty() { "—" } else { &r.latest });
-                    kv(ui, "更新源", r.kind);
                     kv(ui, "发布通道", if r.prerelease { "预发布" } else { "稳定版" });
                     kv(ui, "下载状态", if r.kind == "GitHub" { if r.downloaded { "已下载" } else { "未下载" } } else { "由包管理器处理" });
                     kv(ui, "状态", &r.reason);
+                    ui.container(cpui::Style::row().w_fill().pt(8.0)).children(|ui| { ui.text("版本差异").text_size(13.0).font_semibold(); });
+                    let ver_line = format!("{}  →  {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest });
+                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                        ui.text(ver_line).mono().text_size(13.0).text_color(cpui::Color::hex(0x35E0A4));
+                        if !r.release_date.is_empty() { ui.text(format!("· {}", r.release_date)).text_sm().muted(); }
+                    });
+                    if !r.asset.is_empty() { ui.text(super::wrap_long(&format!("安装包：{}", r.asset))).text_sm().muted().w_fill(); }
+                    if r.kind == "GitHub" { ui.text("核对 GitHub SHA-256 摘要").text_sm().muted(); }
+                    if !r.release_notes.trim().is_empty() {
+                        let notes: Vec<String> = r.release_notes.lines().map(|l| l.trim().trim_start_matches('#').trim_start_matches('*').trim_start_matches('-').trim().replace("**", "").replace('`', "")).filter(|l| !l.is_empty()).take(8).collect();
+                        for line in notes { ui.text(format!("• {}", line)).text_size(12.0).muted().w_fill(); }
+                    }
+                    ui.container(cpui::Style::row().w_fill().pt(8.0)).children(|ui| { ui.text("更新源").text_size(13.0).font_semibold(); });
+                    kv(ui, "来源", r.kind);
+                    if !r.package_id.is_empty() { kv(ui, "包 ID", &r.package_id); }
                 });
             } else {
                 panel(ui, "", "", |ui| empty_state(ui, "没有选中的更新", "在左侧选择一条更新查看详情。"));
             }
         });
     });
+    if let Some(id) = verify_dl {
+        app.updates.busy = true;
+        crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
+            Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
+        });
+    }
     if let Some((kind, id, pid)) = upgrade {
         app.updates.busy = true;
         crate::spawn_job(ui, &app.tx, move || {
             match upgrade_row(&kind, &id, &pid) { Ok(text) => Msg::Done(Ok(format!("升级完成：{}", text))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) }
         });
     }
+    ui.row().w_fill().items_center().children(|ui| {
+        ui.text("所有升级先写快照，失败可回滚").text_sm().muted();
+        ui.spacer();
+        ui.text(format!("StackDeck v{}", env!("CARGO_PKG_VERSION"))).text_sm().mono().muted();
+    });
 }
 
 pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
