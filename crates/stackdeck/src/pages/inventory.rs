@@ -757,6 +757,18 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "运行记录", "活动记录",
         "升级、卸载、迁移、驱动操作和更新源核对都在这里留痕，每条记录写清时间、结果和细节。",
         |ui| {
+            if ui.button("导出日志").outline().icon(IconName::Upload).clicked() {
+                let history = app.db.history.clone();
+                crate::spawn_job(ui, &app.tx, move || {
+                    let dir = stackcore::diagnostics::log_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let path = dir.join(format!("activity-export-{}.json", stackcore::util::now_unix()));
+                    match serde_json::to_string_pretty(&history) {
+                        Ok(text) => match std::fs::write(&path, text) { Ok(()) => Msg::Done(Ok(format!("已导出活动日志：{}", path.display()))), Err(e) => Msg::Done(Err(format!("导出失败：{e}"))) },
+                        Err(e) => Msg::Done(Err(format!("导出失败：{e}"))),
+                    }
+                });
+            }
             if ui.button("只看失败").outline().icon(IconName::Warning).clicked() { app.activity.kind = if app.activity.kind == "fail" { "all".into() } else { "fail".into() }; }
             if ui.button("刷新").primary().icon(IconName::Refresh).loading(app.loading).clicked() { app.need_reload = true; }
         });

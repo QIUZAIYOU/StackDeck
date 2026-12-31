@@ -431,7 +431,7 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
         ui.scroll().w_fill().max_h(460.0).children(|ui| {
             ui.column().w_fill().gap(8.0).children(|ui| {
                 for (id, name, url, local, latest, status) in &rows {
-                    let mut check = false; let mut remove = false; let mut open_page = false;
+                    let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false;
                     let t = ui.theme();
                     ui.key(id, |ui| {
                         ui.container(Style::row().w_fill().gap(12.0).items_center().px(14.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(11.0)).children(|ui| {
@@ -443,7 +443,9 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                             ui.column().gap(4.0).items_end().children(|ui| {
                                 super::version_chip(ui, &format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest }), updates::is_newer(local, latest));
                                 ui.row().gap(4.0).items_center().children(|ui| {
+                                    if ui.button("下载并追踪安装").small().primary().clicked() { dl_track = true; }
                                     if ui.button("打开页面").small().outline().clicked() { open_page = true; }
+                                    if ui.button("绑定程序").small().outline().clicked() { bind = true; }
                                     if ui.button("核对").small().outline().clicked() { check = true; }
                                     if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
                                 });
@@ -451,6 +453,25 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                         });
                     });
                     if open_page { stackcore::util::open_url(url); }
+                    if bind {
+                        let wanted = app.db.web_sources.iter().find(|s| &s.id == id).map(|s| s.program.clone()).unwrap_or_default();
+                        let hit = app.programs.iter().find(|p| !wanted.is_empty() && p.name.eq_ignore_ascii_case(&wanted)).or_else(|| app.programs.iter().find(|p| p.name.eq_ignore_ascii_case(name))).or_else(|| app.programs.iter().find(|p| p.name.to_lowercase().contains(&name.to_lowercase()) || name.to_lowercase().contains(&p.name.to_lowercase()))).cloned();
+                        if let Some(p) = hit {
+                            if let Some(slot) = app.db.web_sources.iter_mut().find(|s| &s.id == id) { slot.bound_program_id = p.id.clone(); if slot.program.is_empty() { slot.program = p.name.clone(); } slot.local_version = p.version.clone(); }
+                            let db = app.db.clone();
+                            crate::spawn_job(ui, &app.tx, move || match store::save(&db) { Ok(()) => Msg::Done(Ok(format!("已绑定程序：{}", p.name))), Err(e) => Msg::Done(Err(format!("保存绑定失败：{e}"))) });
+                        } else { app.notify(format!("没有找到与「{}」匹配的已安装程序，请先把程序名改成与已安装程序一致", name), true); }
+                    }
+                    if dl_track {
+                        let src = app.db.web_sources.iter().find(|s| &s.id == id).cloned();
+                        if let Some(src) = src {
+                            app.sources.busy = true; let id2 = id.clone();
+                            crate::spawn_job(ui, &app.tx, move || {
+                                if let Err(e) = stackcore::web_updates::download(&src) { return Msg::Done(Err(format!("下载失败：{e}"))); }
+                                match stackcore::web_updates::install_downloaded(&id2) { Ok(v) => Msg::Done(Ok(v.get("message").and_then(|m| m.as_str()).unwrap_or("已下载并开始追踪安装").to_string())), Err(e) => Msg::Done(Err(format!("安装失败：{e}"))) }
+                            });
+                        }
+                    }
                     if check { app.sources.busy = true; let id2 = id.clone(); crate::spawn_job(ui, &app.tx, move || match check_one("web", &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
                     if remove { app.sources.busy = true; let id2 = id.clone(); crate::spawn_job(ui, &app.tx, move || match remove_one("web", &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
                 }
