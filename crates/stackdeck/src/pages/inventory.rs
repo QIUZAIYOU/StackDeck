@@ -55,6 +55,34 @@ fn prov_tag(p: &Program) -> Option<(&'static str, Tone)> {
     }
 }
 
+/// 单行文本截断：超过 max_chars 个字符时保留前半段并加省略号。
+fn shorten_text(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars { return s.to_string(); }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = s.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+/// 固定最大宽度的版本标签，长版本号在列内省略而不是把整行挤到换行。
+fn fit_version_chip(ui: &mut Ui<'_>, text: &str, update: bool) {
+    let t = ui.theme();
+    let (bg, fg) = if update { super::tag_colors(&t, Tone::Ok) } else { (super::surface3(&t), super::ink2(&t)) };
+    ui.container(cpui::Style::row().px(7.0).py(1.0).rounded(5.0).bg(bg).max_w(158.0).overflow_hidden())
+        .children(|ui| {
+            let txt = ui.text(text).text_size(12.0).mono().text_color(fg).tabular_nums(true).truncate();
+            if update { txt.font_semibold(); }
+        });
+}
+
+/// 列表行标签：单行显示，容器不换行、收缩优先级低于标题文字。
+fn fit_tag(ui: &mut Ui<'_>, text: &str, tone: Tone) {
+    let t = ui.theme();
+    let (bg, fg) = super::tag_colors(&t, tone);
+    ui.container(cpui::Style::row().px(7.0).py(2.0).rounded(5.0).bg(bg).layout_priority(1.0))
+        .children(|ui| { ui.text(text).text_size(11.0).font_medium().text_color(fg).truncate(); });
+}
+
 struct SoftData {
     id: String, name: String, version: String, latest: Option<String>, sub: String,
     prov: Option<(&'static str, Tone)>, traced: bool, running: bool, location: String,
@@ -66,7 +94,10 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "程序清单", "全部软件",
         "本机已安装的程序、版本和来源都在这里。选一行看详情，更新或卸载都从这里走。",
         |ui| {
-            if ui.button("核对更新").outline().icon(IconName::Sync).clicked() { app.page = crate::Page::Updates; }
+            if ui.button("核对更新").outline().icon(IconName::Sync).loading(app.updates.busy).disabled(app.updates.busy).clicked() {
+                app.updates.busy = true;
+                crate::spawn_job(ui, &app.tx, || match check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
+            }
             if ui.button("添加更新源").outline().icon(IconName::Plus).clicked() { app.page = crate::Page::Sources; }
         });
     if app.loading && app.programs.is_empty() {
@@ -164,7 +195,8 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 detail_panel(ui, IconName::Cube, &name, &pub_line, &tags, |ui| {
                     if let Some(latest_v) = &latest {
                         if ui.button(format!("更新到 {}", latest_v)).primary().icon(IconName::Download).clicked() {
-                            app.page = crate::Page::Updates;
+                            let key = find_update_key(&collect_updates(app), &name);
+                            reveal_update(app, key);
                         }
                     }
                     if ui.button("卸载").danger().icon(IconName::Trash).clicked() {
@@ -263,6 +295,50 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
             source_url: format!("https://scoop.sh/#/apps?q={}", s.package_id) });
     }
     out
+}
+
+/// 在可更新列表里找某个已安装程序对应的更新行 key。
+fn find_update_key(rows: &[UpRow], program: &str) -> Option<String> {
+    let target = program.trim().to_lowercase();
+    if target.is_empty() { return None; }
+    rows.iter()
+        .find(|r| r.available && r.program.trim().to_lowercase() == target)
+        .or_else(|| rows.iter().find(|r| {
+            let p = r.program.trim().to_lowercase();
+            r.available && !p.is_empty() && (p.contains(&target) || target.contains(&p))
+        }))
+        .map(|r| format!("{}-{}", r.kind, r.id))
+}
+
+/// 跳到可更新页，并尽量选中指定更新行（清掉会挡住它的筛选条件）。
+fn reveal_update(app: &mut AppState, key: Option<String>) {
+    app.page = crate::Page::Updates;
+    app.updates.query.clear();
+    app.updates.kind_filter = 0;
+    app.updates.sort = 0;
+    if let Some(key) = key {
+        app.updates.detail_key = Some(key.clone());
+        app.updates.selected.insert(key.clone());
+        if !app.updates.manual_order.contains(&key) { app.updates.manual_order.push(key); }
+    } else {
+        app.updates.detail_key = None;
+    }
+}
+
+/// 行副标题只放来源、安装包与下载状态；本地/源上版本由右侧版本标签承担，避免重复。
+fn update_row_sub(r: &UpRow) -> String {
+    let pkg = if !r.package_id.is_empty() { r.package_id.as_str() }
+        else if !r.program.is_empty() { r.program.as_str() }
+        else { r.id.as_str() };
+    match r.kind {
+        "GitHub" => {
+            let src = if !r.repo.is_empty() { r.repo.as_str() } else { pkg };
+            let asset = if !r.asset.is_empty() { r.asset.as_str() } else { "安装包未命名" };
+            format!("{} · {} · {}", src, asset, if r.downloaded { "安装包已就绪" } else { "尚未下载" })
+        }
+        "网页" => format!("网页源 · {} · 下载后执行追踪安装", pkg),
+        _ => format!("{} 源 · {} · 由 {} 升级", r.kind, pkg, r.kind),
+    }
 }
 
 pub(crate) fn check_all_sources() -> Result<String, String> {
@@ -375,6 +451,196 @@ fn rollback_tag(state: &str) -> (&'static str, Tone) {
     match state { "available" => ("可回滚", Tone::Ok), "rolled_back" => ("已回滚", Tone::Neutral), _ => ("不可回滚", Tone::Neutral) }
 }
 
+fn short_time(ts: u64) -> String {
+    let full = format_time(ts);
+    full.get(5..).unwrap_or(&full).to_string()
+}
+
+/// 取 start 之后、end 之前的一段文本，找不到或为空时返回 None。
+fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let a = s.find(start)? + start.len();
+    let rest = &s[a..];
+    let b = rest.find(end).unwrap_or(rest.len());
+    let v = rest[..b].trim();
+    if v.is_empty() { None } else { Some(v) }
+}
+
+fn looks_like_version(s: &str) -> bool {
+    let t = s.trim().trim_start_matches(['v', 'V']);
+    if t.is_empty() || !t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) { return false; }
+    if t.to_ascii_lowercase().ends_with(".exe") { return false; }
+    t.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        && t.chars().any(|c| c.is_ascii_digit())
+}
+
+fn history_versions(h: &HistoryEntry) -> (Option<String>, Option<String>) {
+    let old = between(&h.detail, "旧版 ", "，").map(str::to_string)
+        .or_else(|| h.undo.as_ref().map(|u| u.old_version.clone()).filter(|s| !s.is_empty()));
+    let new = between(&h.detail, "新版 ", "，").map(str::to_string)
+        .or_else(|| h.title.rsplit_once(" 到 ").map(|(_, v)| v.trim().to_string()).filter(|s| !s.is_empty()));
+    (old, new)
+}
+
+fn history_badge(h: &HistoryEntry) -> String {
+    let (old, new) = history_versions(h);
+    if h.rollback_state == "rolled_back" {
+        if let Some(o) = old { return o; }
+    }
+    if let Some(n) = new { return n; }
+    if let Some(o) = old { return o; }
+    h.title.split_whitespace().last().filter(|t| looks_like_version(t)).unwrap_or("").to_string()
+}
+
+fn history_title(h: &HistoryEntry) -> String {
+    if h.action == "upgrade" {
+        if let Some((head, _)) = h.title.rsplit_once(" 到 ") {
+            if !head.trim().is_empty() { return head.trim().to_string(); }
+        }
+    }
+    h.title.clone()
+}
+
+fn history_change_type(action: &str) -> &'static str {
+    match action {
+        "upgrade" => "版本升级，替换程序目录",
+        "uninstall" => "卸载程序，移出程序文件",
+        "capture" | "install" => "安装捕获，记录文件与注册表变化",
+        "migrate" => "迁移安装目录，改写路径引用",
+        "rollback" => "回滚升级到旧版本",
+        "download" => "下载并校验更新包",
+        "driver_install" => "安装或更新驱动",
+        "driver_uninstall" => "卸载驱动包",
+        "repo_import" => "导入安装包到本地仓库",
+        "repo_prune" | "repo_clear" => "清理安装包仓库",
+        _ => "系统操作",
+    }
+}
+
+fn history_icon(action: &str) -> IconName {
+    match action {
+        "upgrade" | "download" => IconName::Download,
+        "uninstall" => IconName::Trash,
+        "capture" | "install" => IconName::FileSearch,
+        "migrate" => IconName::Move,
+        "rollback" => IconName::Rollback,
+        "driver_install" | "driver_uninstall" => IconName::Wrench,
+        "repo_import" | "repo_prune" | "repo_clear" => IconName::Archive,
+        _ => IconName::History,
+    }
+}
+
+fn action_label(action: &str) -> &'static str {
+    match action {
+        "upgrade" => "升级",
+        "uninstall" => "卸载",
+        "install" | "capture" => "安装捕获",
+        "migrate" => "迁移",
+        "rollback" => "回滚",
+        "download" => "下载更新包",
+        "driver_install" => "安装驱动",
+        "driver_uninstall" => "卸载驱动",
+        "repo_import" => "导入安装包",
+        "repo_prune" | "repo_clear" => "清理仓库",
+        _ => "操作",
+    }
+}
+
+fn first_clause(s: &str, max_chars: usize) -> String {
+    let cut = s.split(['；', '。']).next().unwrap_or(s).trim();
+    shorten_text(cut, max_chars)
+}
+
+/// 活动记录的中文短句：从真实记录字段里只取能确认的部分，完整原文留在日志对话框。
+fn history_brief(h: &HistoryEntry) -> String {
+    let (old, new) = history_versions(h);
+    match h.action.as_str() {
+        "upgrade" => {
+            let mut s = match (&old, &new) {
+                (Some(o), Some(n)) if o != n => format!("从 {} 升到 {}", o, n),
+                (_, Some(n)) => format!("升级到 {}", n),
+                _ => h.title.clone(),
+            };
+            s.push_str(match h.result.as_str() {
+                "ok" => "，旧安装包保留在仓库",
+                "warn" => "，等待重启完成替换",
+                _ => "，升级失败，详情见完整日志",
+            });
+            s
+        }
+        "download" => format!("{}安装包已下载{}",
+            if h.program.is_empty() { String::new() } else { format!("{} ", h.program) },
+            if h.result == "ok" { "并通过校验" } else { "，校验结果需要确认" }),
+        "uninstall" => {
+            if let Some(u) = &h.undo {
+                let mut parts: Vec<String> = Vec::new();
+                if !u.moved.is_empty() { parts.push(format!("移出 {} 个文件", u.moved.len())); }
+                if !u.regs.is_empty() { parts.push(format!("清理 {} 条注册表", u.regs.len())); }
+                if !u.created_dirs.is_empty() { parts.push(format!("{} 个目录", u.created_dirs.len())); }
+                if !parts.is_empty() {
+                    return format!("{}：{}", if h.result == "ok" { "已完成卸载" } else { "卸载未完成" }, parts.join("、"));
+                }
+            }
+            if h.result == "ok" { "已完成卸载".to_string() } else { "卸载未完成，详情见完整日志".to_string() }
+        }
+        "migrate" => match (between(&h.detail, "搬移 ", " 个文件"), between(&h.detail, "改写 ", " 处引用")) {
+            (Some(m), Some(r)) => format!("搬移 {} 个文件，改写 {} 处引用", m, r),
+            _ => format!("{} {}", h.title, if h.result == "ok" { "已完成" } else { "未完成" }),
+        },
+        "capture" | "install" => {
+            let n = h.detail.split(" 条变化").next().map(str::trim).filter(|s| !s.is_empty());
+            match n { Some(n) => format!("记录到 {} 条安装变化", n), None => h.title.clone() }
+        }
+        "rollback" => if h.result == "ok" { "已按历史快照回滚到旧版本".to_string() } else { "回滚未完成，详情见完整日志".to_string() },
+        "repo_import" => format!("{}，已加入本地仓库", h.title),
+        "repo_prune" | "repo_clear" => {
+            let c = first_clause(&h.detail, 70);
+            if c.is_empty() { h.title.clone() } else { c }
+        }
+        "driver_install" | "driver_uninstall" => format!("{} {}", h.title, if h.result == "ok" { "已完成" } else { "未完成" }),
+        _ => {
+            let c = first_clause(&h.detail, 70);
+            if c.is_empty() { h.title.clone() } else { c }
+        }
+    }
+}
+
+/// 历史列表行副文：版本变化 + 改动量 + 短时间，数据不足时退回中文短句。
+fn history_sub(h: &HistoryEntry) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let (old, new) = history_versions(h);
+    let mut had_version = false;
+    if h.action == "upgrade" {
+        match (&old, &new) {
+            (Some(o), Some(n)) if o != n => {
+                if h.rollback_state == "rolled_back" { parts.push(format!("{} → {}，回滚到 {}", o, n, o)); }
+                else { parts.push(format!("{} → {}", o, n)); }
+                had_version = true;
+            }
+            (_, Some(n)) => { parts.push(format!("升级到 {}", n)); had_version = true; }
+            _ => {}
+        }
+    } else if h.action == "rollback" {
+        if let Some(o) = &old { parts.push(format!("已回滚到 {}", o)); }
+    }
+    if let Some(undo) = &h.undo {
+        let mut counts: Vec<String> = Vec::new();
+        if !undo.moved.is_empty() { counts.push(format!("{} 个文件", undo.moved.len())); }
+        if !undo.regs.is_empty() { counts.push(format!("{} 条注册表", undo.regs.len())); }
+        if !undo.created_dirs.is_empty() { counts.push(format!("{} 个目录", undo.created_dirs.len())); }
+        if !counts.is_empty() {
+            parts.push(format!("{} {}", if h.action == "uninstall" { "删除" } else { "改动" }, counts.join("、")));
+        }
+    }
+    if parts.is_empty() { parts.push(shorten_text(&history_brief(h), 56)); }
+    parts.push(short_time(h.created));
+    if had_version {
+        if let Some(undo) = &h.undo {
+            if !undo.moved.is_empty() { parts.push(format!("改了 {} 个文件", undo.moved.len())); }
+        }
+    }
+    parts.join(" · ")
+}
+
 /// 去掉 Release 说明里的 Markdown 符号，按行给出要点。
 fn clean_md_lines(notes: &str, limit: usize) -> Vec<String> {
     notes.lines().filter_map(|line| {
@@ -412,8 +678,10 @@ fn update_row(
                     .children(|ui| { let _ = ui.icon(IconName::Package).size(18.0).text_color(if active { super::signal_ink(&t) } else { super::ink2(&t) }); });
                 ui.column().w_fill().gap(0.0).children(|ui| {
                     ui.row().w_fill().gap(7.0).items_center().children(|ui| {
-                        let _ = ui.text(program).font_semibold().text_size(13.0).truncate();
-                        for (text, tone) in tags { super::tag(ui, *text, *tone); }
+                        ui.container(cpui::Style::row().layout_priority(-1.0)).children(|ui| {
+                            let _ = ui.text(program).font_semibold().text_size(13.0).truncate();
+                        });
+                        for (text, tone) in tags { fit_tag(ui, text, *tone); }
                     });
                     if !sub.is_empty() {
                         ui.container(cpui::Style::row().w_fill().pt(2.0)).children(|ui| {
@@ -421,8 +689,8 @@ fn update_row(
                         });
                     }
                 });
-                ui.column().gap(4.0).items_end().children(|ui| {
-                    super::version_chip(ui, ver, true);
+                ui.column().w(168.0).gap(4.0).items_end().children(|ui| {
+                    fit_version_chip(ui, ver, true);
                     if running {
                         super::tag(ui, "正在升级…", Tone::Warn);
                         if let Some(p) = progress {
@@ -479,9 +747,9 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     } else {
         let keep: std::collections::HashSet<&String> = available_keys.iter().collect();
         app.updates.selected.retain(|k| keep.contains(k));
-        app.updates.manual_order.retain(|k| app.updates.selected.contains(k));
+        app.updates.manual_order.retain(|k| keep.contains(k));
         for k in &available_keys {
-            if app.updates.selected.contains(k) && !app.updates.manual_order.contains(k) { app.updates.manual_order.push(k.clone()); }
+            if !app.updates.manual_order.contains(k) { app.updates.manual_order.push(k.clone()); }
         }
     }
     let (gh, web, wg, ch, sk) = crate::update_counts(&app.db);
@@ -644,6 +912,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut toggle_all = false;
     let mut new_detail: Option<String> = None;
     let mut edit_source: Option<(u8, String)> = None;
+    let mut move_order: Option<(String, i32)> = None;
     let running_batch = app.updates.batch_running;
     let sel_count = app.updates.selected.len();
     let all_sel = !rows.is_empty() && rows.iter().all(|r| app.updates.selected.contains(&key_of(r)));
@@ -672,9 +941,10 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             let result = app.updates.row_progress.get(&key);
                             let mut cb = checked;
                             let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
-                            let dl = if r.kind == "GitHub" { if r.downloaded { " · 已下载" } else { " · 未下载" } } else { "" };
-                            let sub = format!("{} · 本地 {} → 源上 {}{}", if r.reason.is_empty() { "已核对" } else { &r.reason }, if r.local.is_empty() { "—" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest }, dl);
-                            let ver = format!("{} → {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest });
+                            let sub = update_row_sub(r);
+                            let ver = format!("{} → {}",
+                                shorten_text(if r.local.is_empty() { "未知" } else { &r.local }, 16),
+                                shorten_text(if r.latest.is_empty() { "—" } else { &r.latest }, 16));
                             let progress = if running_this { Some(batch_ratio) } else { None };
                             let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, progress, result);
                             if toggled { toggle_key = Some((key.clone(), cb)); }
@@ -685,38 +955,60 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             });
             if let Some((key, checked)) = toggle_key {
                 if checked { app.updates.selected.insert(key.clone()); if !app.updates.manual_order.contains(&key) { app.updates.manual_order.push(key); } }
-                else { app.updates.selected.remove(&key); app.updates.manual_order.retain(|k| k != &key); }
+                else { app.updates.selected.remove(&key); }
             }
             if toggle_all {
                 if all_sel {
                     for r in &rows { app.updates.selected.remove(&key_of(r)); }
-                    app.updates.manual_order.retain(|k| app.updates.selected.contains(k));
                 } else {
-                    for r in &rows { let k = key_of(r); if app.updates.selected.insert(k.clone()) { app.updates.manual_order.push(k); } }
+                    for r in &rows {
+                        let k = key_of(r);
+                        app.updates.selected.insert(k.clone());
+                        if !app.updates.manual_order.contains(&k) { app.updates.manual_order.push(k); }
+                    }
                 }
             }
             if let Some(k) = new_detail { app.updates.detail_key = Some(k); }
         });
         ui.column().w(408.0).children(|ui| {
             if let Some(r) = rows.get(selected_idx) {
-                let pub_line = format!("{} · {}", r.kind, if r.package_id.is_empty() { &r.id } else { &r.package_id });
-                let status_tag = if r.available { ("可更新", Tone::Ok) } else { ("已是最新", Tone::Neutral) };
-                let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), status_tag];
+                let pub_line = if r.kind == "GitHub" && !r.repo.is_empty() {
+                    format!("{} · {}", r.repo, if r.asset.is_empty() { if r.program.is_empty() { &r.id } else { &r.program } } else { &r.asset })
+                } else {
+                    format!("{} · {}", r.kind, if r.package_id.is_empty() { &r.id } else { &r.package_id })
+                };
+                let tags: Vec<(&str, Tone)> = vec![
+                    (r.kind, kind_tone(r.kind)),
+                    (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok }),
+                    (if r.kind == "GitHub" { if r.downloaded { "安装包已就绪" } else { "尚未下载" } } else { "由包管理器升级" }, Tone::Neutral),
+                ];
+                let key_cur = key_of(r);
+                let pos = app.updates.manual_order.iter().position(|k| k == &key_cur);
+                let can_up = pos.map(|p| p > 0).unwrap_or(false);
+                let can_down = pos.map(|p| p + 1 < app.updates.manual_order.len()).unwrap_or(false);
                 detail_panel(ui, IconName::Package, &r.program, &pub_line, &tags, |ui| {
-                    if r.available && !app.updates.busy && !app.updates.batch_running {
-                        if r.kind == "GitHub" {
-                            if ui.button("下载并校验").outline().small().icon(IconName::ShieldCheck).clicked() {
-                                verify_dl = Some(r.id.clone());
+                    ui.row().w_fill().gap(8.0).items_center().flex_wrap().children(|ui| {
+                        if ui.button("↑").small().ghost().tooltip("上移一位").disabled(!can_up).clicked() {
+                            move_order = Some((key_cur.clone(), -1));
+                        }
+                        if ui.button("↓").small().ghost().tooltip("下移一位").disabled(!can_down).clicked() {
+                            move_order = Some((key_cur.clone(), 1));
+                        }
+                        if r.available && !app.updates.busy && !app.updates.batch_running {
+                            if r.kind == "GitHub" {
+                                if ui.button("下载并校验").outline().small().icon(IconName::ShieldCheck).clicked() {
+                                    verify_dl = Some(r.id.clone());
+                                }
+                            }
+                            if ui.button(format!("一键更新到 {}", if r.latest.is_empty() { "最新版" } else { &r.latest })).primary().icon(IconName::Download).clicked() {
+                                app.updates.pending_upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone(), r.program.clone(), r.latest.clone()));
+                                ui.open_dialog("updates_single_confirm");
                             }
                         }
-                        if ui.button(format!("一键更新到 {}", if r.latest.is_empty() { "最新版" } else { &r.latest })).primary().icon(IconName::Download).clicked() {
-                            app.updates.pending_upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone(), r.program.clone(), r.latest.clone()));
-                            ui.open_dialog("updates_single_confirm");
+                        if ui.button("发布说明与资产").outline().small().icon(IconName::FileText).clicked() {
+                            release_open = Some(key_of(r));
                         }
-                    }
-                    if ui.button("发布说明与资产").outline().small().icon(IconName::FileText).clicked() {
-                        release_open = Some(key_of(r));
-                    }
+                    });
                 }, |ui| {
                     kv(ui, "当前版本", if r.local.is_empty() { "未知" } else { &r.local });
                     kv(ui, "最新版本", if r.latest.is_empty() { "—" } else { &r.latest });
@@ -751,6 +1043,17 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     });
+    if let Some((key, dir)) = move_order {
+        let list = &mut app.updates.manual_order;
+        if let Some(i) = list.iter().position(|k| k == &key) {
+            let j = if dir < 0 { i.checked_sub(1) } else if i + 1 < list.len() { Some(i + 1) } else { None };
+            if let Some(j) = j {
+                list.swap(i, j);
+                // 移动只在手动顺序下可见，顺手把排序切回手动。
+                app.updates.sort = 0;
+            }
+        }
+    }
     if let Some((tab, query)) = edit_source {
         app.sources.tab = tab;
         app.sources.query = query;
@@ -1006,6 +1309,7 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut ask_rollback: Option<String> = None;
     let mut open_manifest = false;
     let mut create_rp = false;
+    let mut reset_history_filter = false;
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             list_panel(ui, "操作记录", &format!("显示 {} 条", list.len()), |ui| {
@@ -1013,23 +1317,30 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 ui.scroll().w_fill().max_h(560.0).children(|ui| {
                     ui.column().w_fill().gap(0.0).children(|ui| {
                         for h in &list {
-                            let (side_text, side_tone) = match h.result.as_str() { "ok" => ("成功", Tone::Ok), "warn" => ("警告", Tone::Warn), _ => ("失败", Tone::Danger) };
-                            let tags = vec![(h.action.as_str(), Tone::Neutral), rollback_tag(&h.rollback_state)];
-                            let sub = format!("{} · {}", h.program, if h.detail.is_empty() { String::new() } else { h.detail.chars().take(100).collect::<String>() });
-                            if soft_row(ui, &h.id, IconName::History, &h.title, &tags, &sub, &format_time(h.created), false, Some((side_text, side_tone)), selected.as_deref() == Some(h.id.as_str())) {
+                            let tags = vec![rollback_tag(&h.rollback_state)];
+                            let sub = history_sub(h);
+                            let title = shorten_text(&history_title(h), 44);
+                            let badge = history_badge(h);
+                            if soft_row(ui, &h.id, history_icon(&h.action), &title, &tags, &sub, &badge, false, None, selected.as_deref() == Some(h.id.as_str())) {
                                 selected = Some(h.id.clone());
                             }
                         }
                     });
                 });
+                ui.container(cpui::Style::row().w_fill().h(1.0).bg(super::row_line(&ui.theme())));
+                ui.row().w_fill().gap(8.0).items_center().px(14.0).py(10.0).children(|ui| {
+                    ui.text(format!("共 {} 条，显示 {} 条", all.len(), list.len())).text_sm().muted();
+                    ui.spacer();
+                    if ui.button("看全部").small().link().icon(IconName::ArrowRight).clicked() { reset_history_filter = true; }
+                });
             });
         });
         ui.column().w(408.0).children(|ui| {
             if let Some(h) = &sel_data {
-                let pub_line = format!("{} · {}", h.program, format_time(h.created));
+                let pub_line = format!("{} · {}", if h.program.is_empty() { "—" } else { &h.program }, short_time(h.created));
                 let (result_text, result_tone) = match h.result.as_str() { "ok" => ("成功", Tone::Ok), "warn" => ("警告", Tone::Warn), _ => ("失败", Tone::Danger) };
-                let tags: Vec<(&str, Tone)> = vec![(h.action.as_str(), Tone::Neutral), (result_text, result_tone)];
-                detail_panel(ui, IconName::History, &h.title, &pub_line, &tags, |ui| {
+                let tags: Vec<(&str, Tone)> = vec![(action_label(&h.action), Tone::Neutral), (result_text, result_tone)];
+                detail_panel(ui, history_icon(&h.action), "选中这条改了什么", &pub_line, &tags, |ui| {
                     if h.rollback_state == "available" && h.undo.is_some() {
                         let label = h.undo.as_ref().map(|u| if u.old_version.is_empty() { "回滚到这条记录".to_string() } else { format!("回滚到 {}", u.old_version) }).unwrap_or_else(|| "回滚到这条记录".to_string());
                         if ui.button(label).primary().icon(IconName::Rollback).clicked() { ask_rollback = Some(h.id.clone()); }
@@ -1038,19 +1349,25 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         if ui.button("看完整清单").outline().small().icon(IconName::FileText).clicked() { open_manifest = true; }
                     }
                 }, |ui| {
-                    kv(ui, "记录 ID", &h.id);
-                    kv(ui, "动作", &h.action);
-                    kv(ui, "程序", &h.program);
-                    kv(ui, "结果", result_text);
-                    kv(ui, "回滚状态", rollback_tag(&h.rollback_state).0);
+                    kv(ui, "操作记录", &h.title);
+                    kv(ui, "改动类型", history_change_type(&h.action));
                     if let Some(undo) = &h.undo {
-                        ui.container(cpui::Style::row().w_fill().mt(8.0)).children(|ui| { ui.text("改动摘要").text_size(11.0).font_semibold().muted().letter_spacing(1.32); });
                         kv(ui, "文件", &format!("{} 个", undo.moved.len()));
-                        kv(ui, "注册表", &format!("{} 条", undo.regs.len()));
+                        kv(ui, "注册表", &format!("{} 条键值", undo.regs.len()));
                         if !undo.created_dirs.is_empty() { kv(ui, "新建目录", &format!("{} 个", undo.created_dirs.len())); }
                         if !undo.old_version.is_empty() { kv(ui, "回滚目标版本", &undo.old_version); }
                         if !undo.rollback_asset.is_empty() { kv(ui, "旧安装包", &undo.rollback_asset); }
+                    } else {
+                        kv(ui, "改动清单", "没有可回滚的快照");
                     }
+                    kv(ui, "服务 / 启动项", "未记录");
+                    kv(ui, "可回滚", rollback_tag(&h.rollback_state).0);
+                    ui.container(cpui::Style::row().w_fill().mt(11.0)).children(|ui| { ui.text("记录信息").text_size(11.0).font_semibold().muted().letter_spacing(1.32); });
+                    kv(ui, "记录 ID", &h.id);
+                    kv(ui, "动作", action_label(&h.action));
+                    kv(ui, "程序", if h.program.is_empty() { "—" } else { &h.program });
+                    kv(ui, "结果", result_text);
+                    kv(ui, "回滚状态", rollback_tag(&h.rollback_state).0);
                     ui.container(cpui::Style::row().w_fill().mt(11.0)).children(|ui| { ui.text("详情").text_size(11.0).font_semibold().muted().letter_spacing(1.32); });
                     ui.text(super::wrap_long(&h.detail)).text_size(12.0).selectable().w_fill();
                     if !(h.rollback_state == "available" && h.undo.is_some()) {
@@ -1074,6 +1391,10 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     });
+    if reset_history_filter {
+        app.history_page.filter = 0;
+        app.history_page.query.clear();
+    }
     app.history_page.selected = selected;
     if open_manifest { ui.open_dialog("history_manifest"); }
     if let Some(id) = ask_rollback {
@@ -1208,7 +1529,13 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let uninstall_ok = all.iter().filter(|h| h.action == "uninstall" && h.result == "ok").count();
     let fail_count = all.iter().filter(|h| h.result != "ok" && h.result != "warn").count();
     let rollback_count = all.iter().filter(|h| h.rollback_state == "available").count();
+    let source_total = app.db.sources.len() + app.db.web_sources.len() + app.db.winget_sources.len()
+        + app.db.chocolatey_sources.len() + app.db.scoop_sources.len();
     let mut open_log: Option<String> = None;
+    let mut goto_history: Option<String> = None;
+    let mut goto_rollback: Option<String> = None;
+    let mut goto_sources = false;
+    let mut goto_update: Option<String> = None;
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             card(ui, "活动记录", &format!("显示最近 {} 条", list.len()), |ui| {
@@ -1228,14 +1555,23 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                 ui.container(cpui::Style::column().w(10.0).pt(5.0).gap(2.0)).children(|ui| { ui.container(cpui::Style::row().w(8.0).h(8.0).rounded(4.0).bg(fg)); });
                                 ui.column().w_fill().gap(3.0).children(|ui| {
                                     ui.row().w_fill().items_center().children(|ui| {
-                                        ui.text(&h.title).font_semibold();
-                                        ui.spacer();
+                                        ui.text(&h.title).font_semibold().truncate().w_fill();
                                         ui.text(format_time(h.created)).text_sm().mono().muted();
                                     });
-                                    ui.text(format!("{} · {}", h.action, h.program)).text_sm().muted();
-                                    ui.text(super::wrap_long(&h.detail)).text_size(12.0).selectable().w_fill();
-                                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                    ui.text(format!("{} · {}", action_label(&h.action), if h.program.is_empty() { "—" } else { &h.program })).text_sm().muted();
+                                    ui.text(super::wrap_long(&history_brief(h))).text_size(12.0).selectable().w_fill();
+                                    ui.row().w_fill().gap(8.0).items_center().flex_wrap().children(|ui| {
                                         if h.result != "ok" { tag(ui, if h.result == "warn" { "警告" } else { "失败" }, if h.result == "warn" { Tone::Warn } else { Tone::Danger }); }
+                                        if ui.button("看这次改了什么").small().link().icon(IconName::ExternalLink).clicked() { goto_history = Some(h.id.clone()); }
+                                        if h.rollback_state == "available" && h.undo.is_some() {
+                                            if ui.button("恢复").small().link().icon(IconName::Rollback).clicked() { goto_rollback = Some(h.id.clone()); }
+                                        }
+                                        if matches!(h.action.as_str(), "repo_import" | "repo_prune" | "repo_clear" | "download") {
+                                            if ui.button("看源清单").small().link().icon(IconName::Layers).clicked() { goto_sources = true; }
+                                        }
+                                        if matches!(h.action.as_str(), "upgrade" | "download" | "capture" | "install" | "rollback") {
+                                            if ui.button("查看更新").small().link().icon(IconName::Download).clicked() { goto_update = Some(h.program.clone()); }
+                                        }
                                         if ui.button("查看完整日志").small().link().icon(IconName::FileText).clicked() { open_log = Some(h.id.clone()); }
                                     });
                                 });
@@ -1251,12 +1587,32 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 kv(ui, "卸载成功", &format!("{} 次", uninstall_ok));
                 kv(ui, "失败", &format!("{} 次", fail_count));
                 kv(ui, "可回滚", &format!("{} 条", rollback_count));
+                kv(ui, "手动登记源", &format!("{} 个源已加入", source_total));
                 kv(ui, "记录总数", &all.len().to_string());
             });
             callout(ui, "每条升级和卸载都会先写进可撤销的操作记录。失败的操作不会留下半截状态，能退就退。", true, false);
             callout(ui, "日志默认保留 90 天，删除清单和回滚快照单独存放，不受日志清理影响。", false, false);
         });
     });
+    if let Some(id) = goto_history {
+        app.history_page.query.clear();
+        app.history_page.filter = 0;
+        app.history_page.selected = Some(id);
+        app.page = crate::Page::History;
+    }
+    if let Some(id) = goto_rollback {
+        app.history_page.query.clear();
+        app.history_page.filter = 0;
+        app.history_page.selected = Some(id.clone());
+        app.history_page.pending_rollback = Some(id);
+        app.page = crate::Page::History;
+        ui.open_dialog("history_rollback_confirm");
+    }
+    if goto_sources { app.page = crate::Page::Sources; }
+    if let Some(program) = goto_update {
+        let key = find_update_key(&collect_updates(app), &program);
+        reveal_update(app, key);
+    }
     if let Some(id) = open_log {
         app.activity.log_open = Some(id);
         ui.open_dialog("activity_log");
@@ -1266,7 +1622,7 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         let mut close_log = false;
         let _ = ui.dialog("activity_log").title(format!("完整日志 · {}", h.title)).children(|ui| {
             ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                tag(ui, h.action.as_str(), Tone::Neutral);
+                tag(ui, action_label(&h.action), Tone::Neutral);
                 if h.result == "ok" { tag(ui, "成功", Tone::Ok); } else if h.result == "warn" { tag(ui, "警告", Tone::Warn); } else { tag(ui, "失败", Tone::Danger); }
                 ui.spacer();
                 ui.text(format_time(h.created)).text_sm().mono().muted();

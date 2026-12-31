@@ -14,6 +14,9 @@ pub struct InstallState {
     pub show_capture: bool,
     pub capture_path: String,
     pub selected: Option<String>,
+    /// 安装前确认框对应的安装包文件名；pending_tracked 区分带追踪安装与直接安装。
+    pub pending_install: Option<String>,
+    pub pending_tracked: bool,
 }
 
 pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
@@ -75,6 +78,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     });
 
     if app.install.tab == 0 { install_view(app, ui, total_bytes); } else { repo_view(app, ui, total_bytes); }
+    install_confirm(app, ui);
 }
 
 fn verify_all(ui: &mut Ui<'_>, app: &mut AppState) {
@@ -128,7 +132,7 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
     let selected_data = selected.as_ref().and_then(|f| items.iter().find(|r| r.file == *f)).cloned();
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
-            list_panel(ui, "仓库里的包", &format!("共 {} 个 · 点击一行选中", items.len()), |ui| {
+            list_panel(ui, "仓库里的包", &format!("共 {} 个 · 仓库总计 {} · 点击一行选中", items.len(), util::human_size(total_bytes)), |ui| {
                 ui.container(cpui::Style::row().w_fill().px(14.0).pt(12.0).pb(10.0)).children(|ui| { ui.text_input(&mut app.install.query).w_fill().placeholder("按名称、版本或文件名搜索安装包").icon(IconName::Search).clearable(); });
                 if items.is_empty() {
                     empty_state(ui, if app.repo.is_empty() { "仓库里还没有安装包" } else { "没有匹配的安装包" }, "点右上角「导入安装包」把安装包装进仓库。");
@@ -146,7 +150,13 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
                         }
                     });
                 });
-                ui.text(format!("仓库总计 {} · {} 个安装包", util::human_size(total_bytes), app.repo.len())).text_sm().muted();
+                let t = ui.theme();
+                ui.container(cpui::Style::row().w_fill().h(1.0).bg(t.border));
+                ui.row().w_fill().gap(8.0).items_center().px(14.0).py(10.0).children(|ui| {
+                    ui.text("带追踪安装：拍快照 → 安装 → 比对并写入追踪记录").text_size(12.0).muted().truncate();
+                    ui.spacer();
+                    if ui.button("去仓库管理 →").link().small().clicked() { app.install.tab = 1; }
+                });
             });
             callout(ui, "安装追踪靠安装前后两份快照比对。安装程序自己清理掉的临时文件看不见，所以记录里只会有留下来的改动。", false, false);
         });
@@ -181,8 +191,16 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
         });
     });
     app.install.selected = selected;
-    if let Some(file) = track { start_install_repo(ui, app, file, true); }
-    if let Some(file) = direct { start_install_repo(ui, app, file, false); }
+    if let Some(file) = track {
+        app.install.pending_install = Some(file);
+        app.install.pending_tracked = true;
+        ui.open_dialog("install_confirm");
+    }
+    if let Some(file) = direct {
+        app.install.pending_install = Some(file);
+        app.install.pending_tracked = false;
+        ui.open_dialog("install_confirm");
+    }
 }
 
 fn repo_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
@@ -253,8 +271,16 @@ fn repo_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
             Err(e) => Msg::Done(Err(format!("清理旧版本失败：{e}"))),
         });
     }
-    if let Some(file) = track { start_install_repo(ui, app, file, true); }
-    if let Some(file) = direct { start_install_repo(ui, app, file, false); }
+    if let Some(file) = track {
+        app.install.pending_install = Some(file);
+        app.install.pending_tracked = true;
+        ui.open_dialog("install_confirm");
+    }
+    if let Some(file) = direct {
+        app.install.pending_install = Some(file);
+        app.install.pending_tracked = false;
+        ui.open_dialog("install_confirm");
+    }
 }
 
 fn start_install_repo(ui: &mut Ui<'_>, app: &mut AppState, file: String, tracked: bool) {
@@ -277,4 +303,36 @@ fn start_install_repo(ui: &mut Ui<'_>, app: &mut AppState, file: String, tracked
             }
         }
     });
+}
+
+/// 安装前确认：带追踪安装与直接安装都先确认，确认后才真正启动安装。
+fn install_confirm(app: &mut AppState, ui: &mut Ui<'_>) {
+    let Some(file) = app.install.pending_install.clone() else { return; };
+    let tracked = app.install.pending_tracked;
+    let item = app.repo.iter().find(|r| r.file == file).cloned();
+    let (program, version, size) = match &item {
+        Some(r) => (
+            if r.program.is_empty() { r.file.clone() } else { r.program.clone() },
+            r.version.clone(),
+            util::human_size(r.size),
+        ),
+        None => (file.clone(), String::new(), "大小未知".to_string()),
+    };
+    let title = if version.is_empty() { format!("安装 {}？", program) } else { format!("安装 {} {}？", program, version) };
+    let desc = if tracked {
+        format!("先拍安装前快照，再运行安装程序，装完比对改动并写进追踪记录。\n安装包 {} · {}", file, size)
+    } else {
+        format!("直接运行安装程序：不拍快照、不写追踪记录，失败也不会按追踪记录回滚。\n安装包 {} · {}", file, size)
+    };
+    let confirmed = ui.alert_dialog("install_confirm", title)
+        .description(desc)
+        .cancel("取消")
+        .confirm("开始安装")
+        .confirmed();
+    if confirmed {
+        app.install.pending_install = None;
+        start_install_repo(ui, app, file, tracked);
+    } else if ui.dialog_dismissed("install_confirm") {
+        app.install.pending_install = None;
+    }
 }

@@ -19,6 +19,8 @@ pub struct SettingsState {
     pub dirs_ready: bool,
     /// 从其他页面跳到某个设置分组时，先等布局稳定一帧再滚动。
     pub jump_delay: u8,
+    /// 点击分组程序滚动后锁定的偏移；用户真正滚动后解除，重新按视口同步高亮。
+    pub follow_offset: Option<f32>,
     pub repair_copy: String,
     pub login_status: String,
     pub login_status_loaded: bool,
@@ -26,7 +28,7 @@ pub struct SettingsState {
 
 impl Default for SettingsState {
     fn default() -> Self {
-        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false, jump_delay: 0, repair_copy: String::new(), login_status: String::new(), login_status_loaded: false }
+        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false, jump_delay: 0, follow_offset: None, repair_copy: String::new(), login_status: String::new(), login_status_loaded: false }
     }
 }
 
@@ -120,7 +122,7 @@ fn setting_row_ctl(ui: &mut Ui<'_>, name: &str, desc: &str, ctl_w: f32, f: impl 
                 });
             }
         });
-        ui.column().w(ctl_w).items_end().children(f);
+        ui.row().w(ctl_w).gap(6.0).items_center().justify_end().children(f);
     });
 }
 
@@ -209,7 +211,14 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     // 工具栏：搜索框（flex，max 420）
     ui.row().w_fill().gap(10.0).items_center().pt(16.0).children(|ui| {
         ui.container(Style::row().w_fill().min_w(220.0).max_w(420.0)).children(|ui| {
-            ui.text_input(&mut app.settings_page.query).w_fill().placeholder("搜索设置项（名称、说明或分组）").icon(IconName::Search).clearable();
+            let search = ui.text_input(&mut app.settings_page.query).w_fill().placeholder("搜索设置项（名称、说明或分组）").icon(IconName::Search).clearable().response();
+            if app.focus_search {
+                app.focus_search = false;
+                ui.focus(&search);
+            }
+            if app.settings_page.query.is_empty() && !search.focused() {
+                crate::search_kbd(ui);
+            }
         });
         ui.spacer();
     });
@@ -235,7 +244,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     let txt = ui.text(*name).text_size(13.0).text_color(fg);
                     if on { txt.font_semibold(); }
                 });
-                if resp.clicked() { app.settings_page.section = i; app.settings_page.scroll_to = Some(group_cards(i).iter().copied().find(|&c| card_vis[c]).unwrap_or(CARD_ANCHORS[i])); }
+                if resp.clicked() {
+                    app.settings_page.section = i;
+                    app.settings_page.scroll_to = Some(group_cards(i).iter().copied().find(|&c| card_vis[c]).unwrap_or(CARD_ANCHORS[i]));
+                    app.settings_page.follow_offset = None;
+                }
             }
         });
         // 右侧设置卡片列：独立滚动，左侧分组固定（设计稿 .side-nav sticky）
@@ -336,8 +349,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                     anchor_card(ui, target, 5, &mut positions, card_vis[5], "安装包仓库", "", |ui| {
-                        setting_row_ctl(ui, "数据目录", "追踪记录、快照、日志都放这里。默认在安装目录下的 data；改到别处时会把现有数据一起搬过去。", 330.0, |ui| {
-                            ui.text_input(&mut app.settings_page.data_dir_input).w(170.0).placeholder("例如 D:\\StackDeck\\data");
+                        setting_row_ctl(ui, "数据目录", "追踪记录、快照、日志都放这里。默认在安装目录下的 data；改到别处时会把现有数据一起搬过去。", 420.0, |ui| {
+                            ui.text_input(&mut app.settings_page.data_dir_input).w(210.0).placeholder("例如 D:\\StackDeck\\data");
                             if ui.button("保存并迁移").outline().small().disabled(app.settings_page.busy).clicked() {
                                 let to = app.settings_page.data_dir_input.trim().to_string();
                                 app.settings_page.busy = true;
@@ -354,8 +367,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                 });
                             }
                         });
-                        setting_row_ctl(ui, "安装包仓库位置", "默认位置（数据目录下的 repo） · 安装包仓库可单独迁移到其它盘。", 330.0, |ui| {
-                            ui.text_input(&mut app.settings_page.repo_dir_input).w(170.0).placeholder("仓库目录");
+                        setting_row_ctl(ui, "安装包仓库位置", "默认位置（数据目录下的 repo） · 安装包仓库可单独迁移到其它盘。", 340.0, |ui| {
+                            ui.text_input(&mut app.settings_page.repo_dir_input).w(210.0).placeholder("仓库目录");
                             if ui.button("迁移").outline().small().disabled(app.settings_page.busy).clicked() {
                                 let to = app.settings_page.repo_dir_input.trim().to_string();
                                 app.settings_page.busy = true;
@@ -499,7 +512,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         setting_row_ctl(ui, "StackDeck · 栈台", "本机软件清单、无损迁移与可回滚的软件管家。", 100.0, |ui| {
                             tag(ui, format!("v{}", env!("CARGO_PKG_VERSION")), Tone::Ok);
                         });
-                        setting_row_ctl(ui, "项目仓库", "QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。", 180.0, |ui| {
+                        setting_row_ctl(ui, "项目仓库", "QIUZAIYOU/StackDeck · 源代码和问题反馈都在 GitHub。", 210.0, |ui| {
                             if ui.button("打开仓库").outline().small().icon(IconName::ExternalLink).clicked() {
                                 stackcore::util::open_url("https://github.com/QIUZAIYOU/StackDeck");
                             }
@@ -514,7 +527,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                     anchor_card(ui, target, 12, &mut positions, card_vis[12], "诊断日志", "", |ui| {
-                        setting_row_ctl(ui, "错误与诊断记录", "界面报错、GitHub 请求失败、凭据保存失败和崩溃信息都会追加到日志文件。默认保存在数据目录的 logs 下。", 220.0, |ui| {
+                        setting_row_ctl(ui, "错误与诊断记录", "界面报错、GitHub 请求失败、凭据保存失败和崩溃信息都会追加到日志文件。默认保存在数据目录的 logs 下。", 230.0, |ui| {
                             if ui.button("打开日志目录").outline().small().icon(IconName::FolderOpen).clicked() {
                                 stackcore::util::open_url(&stackcore::diagnostics::log_dir().to_string_lossy());
                             }
@@ -554,21 +567,40 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 if let Some(want) = target {
                     if let Some((_, y)) = positions.iter().find(|(i, _)| *i == want) {
                         let current = ui.scroll_offset(&area);
-                        let offset = (*y - viewport_y + current - 6.0).max(0.0);
-                        ui.set_scroll_offset(&area, offset);
+                        let wanted = (*y - viewport_y + current - 6.0).max(0.0);
+                        let max = ui.scroll_metrics(&area).map(|m| m.max_offset()).unwrap_or(wanted);
+                        let applied = wanted.min(max);
+                        ui.set_scroll_offset(&area, applied);
+                        // 记住程序滚动后的位置：底部两个分组滚不到顶部，也不能让高亮弹回「关于」。
+                        app.settings_page.follow_offset = Some(applied);
                     }
                 } else if !q.is_empty() {
                     // 搜索过滤时停留在当前高亮，不随滚动改写
                 } else {
-                    // 滚动跟随：以视口上缘 +24px 为基准，取最后一个已到达的分组
-                    let probe = viewport_y + 24.0;
-                    let mut active = 0usize;
-                    for (g, &card_idx) in CARD_ANCHORS.iter().enumerate() {
-                        if let Some((_, y)) = positions.iter().find(|(i, _)| *i == card_idx) {
-                            if *y <= probe { active = g; }
+                    let current = ui.scroll_offset(&area);
+                    let locked = app.settings_page.follow_offset.is_some_and(|off| (off - current).abs() < 0.5);
+                    if !locked {
+                        app.settings_page.follow_offset = None;
+                        let metrics = ui.scroll_metrics(&area);
+                        let at_end = metrics.is_some_and(|m| m.max_offset() > 0.5 && m.offset >= m.max_offset() - 0.5);
+                        if at_end {
+                            // 滚到底时最后两个分组无法到达视口上缘，按最后一个可见分组高亮。
+                            if let Some(last) = (0..GROUPS.len()).rev().find(|&g| group_vis[g]) {
+                                if app.settings_page.section != last { app.settings_page.section = last; }
+                            }
+                        } else {
+                            // 滚动跟随：以视口上缘 +24px 为基准，取最后一个已到达的分组
+                            let probe = viewport_y + 24.0;
+                            let mut active = 0usize;
+                            for (g, &card_idx) in CARD_ANCHORS.iter().enumerate() {
+                                if !group_vis[g] { continue; }
+                                if let Some((_, y)) = positions.iter().find(|(i, _)| *i == card_idx) {
+                                    if *y <= probe { active = g; }
+                                }
+                            }
+                            if app.settings_page.section != active { app.settings_page.section = active; }
                         }
                     }
-                    if app.settings_page.section != active { app.settings_page.section = active; }
                 }
                 app.settings_page.scroll_to = None;
             }

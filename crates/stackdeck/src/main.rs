@@ -9,7 +9,7 @@ mod updater;
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use cpui::{Align, App, AppControl, Bitmap, Color, Gradient, IconName, Locale, Options, Sizing, Style, Ui, Window};
+use cpui::{Align, App, AppControl, Bitmap, Color, Gradient, IconName, Keymap, Locale, Options, Sizing, Style, Ui, Window};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use cpui_notify::{Notification, Notifications};
 use stackcore::model::Program;
@@ -17,6 +17,14 @@ use stackcore::store::{self, RepoItem, Settings};
 use stackcore::uninstall::Residual;
 use stackcore::migrate::{Assessment, MigrateProgress, MigrateResult};
 use serde_json::Value;
+
+cpui::actions! {
+    /// 全局快捷键（Keymap 在 main() 中绑定）。
+    pub enum Command {
+        /// 聚焦当前页的搜索框。
+        Search = "search",
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -84,6 +92,7 @@ pub enum Msg {
     AutostartStatus(String),
     RepairInstall(Result<String, String>),
     SettingsSaved(Result<Settings, String>),
+    SourceTest(Result<String, String>),
 }
 
 pub struct AppState {
@@ -113,6 +122,8 @@ pub struct AppState {
     pub drivers_page: pages::manage::DriversState,
     pub sources: pages::sources::SourcesState,
     pub settings_page: pages::settings::SettingsState,
+    /// 全局 Ctrl K：置位后由当前页搜索框消费并聚焦，帧末清掉。
+    pub focus_search: bool,
     /// 设置自动保存：是否已有保存任务在跑，以及防抖到期时间。
     pub settings_saving: bool,
     pub settings_save_due: Option<Instant>,
@@ -159,6 +170,7 @@ impl AppState {
             drivers_page: pages::manage::DriversState::default(),
             sources: pages::sources::SourcesState::default(),
             settings_page: pages::settings::SettingsState::default(),
+            focus_search: false,
             settings_saving: false,
             settings_save_due: None,
             self_update: updater::SelfUpdateState::default(),
@@ -353,6 +365,19 @@ impl AppState {
                 self.sources.guesses = list;
                 if n == 0 { self.notify("没有猜出可用的更新源".to_string(), false); } else { self.notify(format!("猜出 {} 条候选更新源", n), false); }
             }
+            Msg::SourceTest(r) => {
+                self.sources.busy = false;
+                match r {
+                    Ok(text) => {
+                        self.sources.test_result = Some((true, text.clone()));
+                        self.notify(text, false);
+                    }
+                    Err(e) => {
+                        self.sources.test_result = Some((false, e.clone()));
+                        self.notify(e, true);
+                    }
+                }
+            }
             Msg::Refresh(r) => match r {
                 Ok(text) => self.notify(text, false),
                 Err(e) => self.notify(e, true),
@@ -513,6 +538,15 @@ fn spawn_snapshot(ui: &mut Ui<'_>, app: &mut AppState) {
     });
 }
 
+/// 搜索框右侧的 Ctrl K 键帽：取自 Keymap，保证提示与实际快捷键一致。
+pub fn search_kbd(ui: &mut Ui<'_>) {
+    let Some(key) = ui.key_for(Command::Search) else { return; };
+    let label = key.to_string().replace('+', " ");
+    ui.container(Style::row().absolute().right(9.0).top(0.0).bottom(0.0).items_center()).children(|ui| {
+        let _ = ui.kbd(label);
+    });
+}
+
 fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
     let gh = db.sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
     let web = db.web_sources.iter().filter(|s| stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
@@ -574,6 +608,9 @@ fn autosave_settings(ui: &mut Ui<'_>, app: &mut AppState) {
 
 impl App for AppState {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.action(Command::Search) {
+            self.focus_search = true;
+        }
         while let Ok(msg) = self.rx.try_recv() {
             self.handle(msg);
         }
@@ -903,6 +940,8 @@ impl App for AppState {
         });
 
         update_dialog(self, ui);
+        // Ctrl K 只对当前页生效；当前页没有搜索框时不在下一页生效。
+        self.focus_search = false;
 
         if let Some((text, error)) = self.toast.take() {
             if error { ui.toast(&text).danger(); } else { ui.toast(&text).success(); }
@@ -1250,7 +1289,8 @@ fn main() -> Result<(), cpui::Error> {
         .locale(Locale::zh_cn())
         .themes(theme::light(), theme::dark())
         .appearance(appearance)
-        .app_id("com.stackdeck.app");
+        .app_id("com.stackdeck.app")
+        .keymap(Keymap::new().bind("mod-k", Command::Search));
     if start_hidden { options = options.visible(false); }
     if let Ok(icon) = Bitmap::from_png(include_bytes!("../assets/icon-128.png")) { options = options.icon(icon); }
     cpui::run(options, AppState::new(instance))

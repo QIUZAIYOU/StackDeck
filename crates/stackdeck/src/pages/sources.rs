@@ -12,7 +12,11 @@ pub struct SourcesState {
     pub guesses: Vec<(String, String, String)>,
     pub query: String,
     pub busy: bool,
-    pub show_add: bool,
+    /// 手动添加更新源对话框：是否打开、从哪个页签打开、连通性测试结果与所测目标。
+    pub add_open: bool,
+    pub add_tab: u8,
+    pub test_result: Option<(bool, String)>,
+    pub test_target: String,
     pub new_repo: String,
     pub new_program: String,
     pub new_web_name: String,
@@ -219,7 +223,13 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 app.sources.batch_open = true;
                 ui.open_dialog("gh_batch");
             }
-            if ui.button("添加").primary().icon(IconName::Plus).clicked() { app.sources.show_add = !app.sources.show_add; }
+            if ui.button("添加").primary().icon(IconName::Plus).clicked() {
+                app.sources.add_open = true;
+                app.sources.add_tab = app.sources.tab;
+                app.sources.test_result = None;
+                app.sources.test_target.clear();
+                ui.open_dialog("source_add");
+            }
             if app.sources.tab == 0 && ui.button("猜仓库").outline().icon(IconName::Link).disabled(app.sources.busy).clicked() {
                 app.sources.busy = true;
                 crate::spawn_job(ui, &app.tx, || {
@@ -244,7 +254,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     }
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
         for (label, tab, count) in [("GitHub", 0u8, n_gh), ("Winget", 1, n_wg), ("Chocolatey", 2, n_ch), ("Scoop", 3, n_sc), ("网页", 4, n_web)] {
-            if chip_tab(ui, label, count, app.sources.tab == tab) { app.sources.tab = tab; app.sources.show_add = false; app.sources.filter = 0; }
+            if chip_tab(ui, label, count, app.sources.tab == tab) { app.sources.tab = tab; app.sources.add_open = false; app.sources.filter = 0; }
         }
     });
     let (mut c_all, mut c_stable, mut c_pre, mut c_attn, mut c_paused) = (0usize, 0usize, 0usize, 0usize, 0usize);
@@ -263,17 +273,25 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             _ => for s in &app.db.web_sources { count(false, &s.status); },
         }
     }
-    if app.sources.tab == 0 {
-        ui.container(Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
-            ui.text_input(&mut app.sources.query).w(420.0).placeholder("搜索全部更新源（GitHub / Winget / Chocolatey / Scoop / 网页）").icon(IconName::Search).clearable();
+    ui.container(Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
+        ui.container(Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.sources.query).w_fill().placeholder("搜索全部更新源（GitHub / Winget / Chocolatey / Scoop / 网页）").icon(IconName::Search).clearable().response();
+            if app.focus_search {
+                app.focus_search = false;
+                ui.focus(&search);
+            }
+            if app.sources.query.is_empty() && !search.focused() {
+                crate::search_kbd(ui);
+            }
+        });
+        if app.sources.tab == 0 {
             for (label, f, count) in [("全部", 0u8, c_all), ("稳定版", 1, c_stable), ("预发布", 2, c_pre), ("需处理", 3, c_attn), ("已暂停", 4, c_paused)] {
                 if chip_tab(ui, label, count, app.sources.filter == f) { app.sources.filter = f; }
             }
-            ui.spacer();
-            if app.sources.busy { let _ = ui.spinner(); ui.text("正在核对更新源…").text_sm().muted(); }
-        });
-    }
-    if app.sources.show_add { add_panels(app, ui); }
+        }
+        ui.spacer();
+        if app.sources.busy { let _ = ui.spinner(); ui.text("正在核对更新源…").text_sm().muted(); }
+    });
     if !app.sources.guesses.is_empty() {
         let guesses = app.sources.guesses.clone();
         let mut add_pick: Option<(String, String)> = None;
@@ -314,39 +332,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     edit_dialog(app, ui);
     web_bind_dialog(app, ui);
     batch_dialog(app, ui);
-}
-
-fn add_panels(app: &mut AppState, ui: &mut Ui<'_>) {
-    card(ui, "添加 GitHub 更新源", "owner/repo · 添加后立即核对", |ui| {
-        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-            ui.text_input(&mut app.sources.new_repo).w(260.0).placeholder("例如 microsoft/PowerToys").icon(IconName::GitBranch);
-            ui.text_input(&mut app.sources.new_program).w(220.0).placeholder("对应本机程序名（可留空）");
-            if ui.button("添加并核对").primary().icon(IconName::Plus).disabled(app.sources.busy).clicked() {
-                let repo = app.sources.new_repo.trim().to_string();
-                let program = app.sources.new_program.trim().to_string();
-                if repo.is_empty() { app.notify("请输入 owner/repo 形式的仓库名", true); }
-                else {
-                    app.sources.busy = true;
-                    crate::spawn_job(ui, &app.tx, move || match add_github(&repo, &program) { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
-                }
-            }
-        });
-    });
-    card(ui, "添加网页更新源", "从官网 / 下载页自动提取版本与安装包直链", |ui| {
-        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-            ui.text_input(&mut app.sources.new_web_name).w(220.0).placeholder("名称，例如 某某输入法");
-            ui.text_input(&mut app.sources.new_web_url).w_fill().placeholder("https://example.com/download").icon(IconName::Link);
-            if ui.button("添加并核对").primary().icon(IconName::Plus).disabled(app.sources.busy).clicked() {
-                let name = app.sources.new_web_name.trim().to_string();
-                let url = app.sources.new_web_url.trim().to_string();
-                if name.is_empty() || url.is_empty() { app.notify("请填写网页源名称与链接", true); }
-                else {
-                    app.sources.busy = true;
-                    crate::spawn_job(ui, &app.tx, move || match add_web_full(&name, &url, "", "", "", "", "", "", "") { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
-                }
-            }
-        });
-    });
+    add_dialog(app, ui);
 }
 
 fn needs_attention(status: &str) -> bool {
@@ -378,7 +364,11 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
         ("需要处理", err_n.to_string(), "源不可达，或需要填写凭据".into(), false),
         ("最近核对", if latest_checked > 0 { format_time(latest_checked) } else { "—".into() }, "本机记录的最近核对时间".into(), false),
     ]);
-    if rows.is_empty() { empty_state(ui, if all_rows.is_empty() { "还没有 GitHub 更新源" } else { "没有匹配的更新源" }, "点右上角「添加」填写 owner/repo，或调整搜索/筛选条件。"); return; }
+    if rows.is_empty() {
+        empty_state(ui, if all_rows.is_empty() { "还没有 GitHub 更新源" } else { "没有匹配的更新源" }, "点右上角「添加」填写 owner/repo，或调整搜索/筛选条件。");
+        callout(ui, GITHUB_HELP, false, false);
+        return;
+    }
     let mut action: Option<(&'static str, String)> = None;
     ui.container(Style::grid_cols(2).w_fill().gap(12.0)).children(|ui| {
         for r in &rows {
@@ -422,6 +412,135 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                 _ => match remove_one("github", &id) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) },
             });
         }
+    }
+    callout(ui, GITHUB_HELP, false, false);
+}
+
+const GITHUB_HELP: &str = "GitHub 源怎么用：点右上角「猜仓库」只会扫描一次，结果直接弹出，确认后写入更新源；平时由后台按核对间隔检查，也可以手动「全部核对」。";
+
+/// 连通性测试：GitHub 校验仓库格式并读取 releases；网页 URL 发 HEAD；包管理器源查一次最新版。
+fn probe_source(kind: &str, target: &str) -> Result<String, String> {
+    let target = target.trim();
+    if target.is_empty() { return Err("请先填写要测试的仓库、链接或包 ID".into()); }
+    match kind {
+        "github" => {
+            if !updates::valid_repo(target) { return Err("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()); }
+            let token = stackcore::features::stored_github_token();
+            match updates::fetch_releases(target, token.as_deref()) {
+                Ok(list) => Ok(format!("连通正常：GitHub 返回 {} 个发布", list.len())),
+                Err(e) => Err(format!("仓库不可达：{e}")),
+            }
+        }
+        "web" => {
+            if !(target.starts_with("http://") || target.starts_with("https://")) { return Err("链接必须以 http:// 或 https:// 开头".into()); }
+            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(12))).http_status_as_error(false).build().into();
+            let resp = agent.head(target).header("User-Agent", concat!("StackDeck/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| format!("连接失败：{e}"))?;
+            let code = resp.status().as_u16();
+            if (200..400).contains(&code) { Ok(format!("连通正常：HTTP {code}")) } else { Err(format!("服务器返回 HTTP {code}")) }
+        }
+        "winget" | "choco" | "scoop" => {
+            match kind {
+                "winget" => { stackcore::winget::check_version(target)?; }
+                "choco" => { stackcore::chocolatey::check_version(target)?; }
+                _ => { stackcore::scoop::check(target)?; }
+            }
+            Ok(format!("连通正常：已查到 {} 的最新版本", target))
+        }
+        _ => Err("未知更新源类型".into()),
+    }
+}
+
+fn add_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    if !app.sources.add_open { return; }
+    let tab = app.sources.add_tab;
+    let busy = app.sources.busy;
+    let mut test = false;
+    let mut submit = false;
+    let mut cancel = false;
+    {
+        let SourcesState { new_repo, new_program, new_web_name, new_web_url, new_web_program, new_winget_id, new_winget_program, new_choco_id, new_choco_program, new_scoop_id, new_scoop_program, test_result, test_target, .. } = &mut app.sources;
+        let _ = ui.dialog("source_add").title("手动添加更新源").children(|ui| {
+            match tab {
+                0 => {
+                    ui.text("仓库").text_sm().muted();
+                    ui.text_input(new_repo).w_fill().placeholder("例如 microsoft/PowerToys").icon(IconName::GitBranch);
+                    ui.text("对应的本机程序（可留空，按仓库名自动匹配）").text_sm().muted();
+                    ui.text_input(new_program).w_fill().placeholder("例如 PowerToys");
+                    callout(ui, "不填令牌时，GitHub 每小时只给 60 次请求。源多了建议在设置里加令牌。", false, false);
+                }
+                4 => {
+                    ui.text("下载页 / 直链 URL").text_sm().muted();
+                    ui.text_input(new_web_url).w_fill().placeholder("https://example.com/download").icon(IconName::Link);
+                    ui.text("名称（可留空，自动识别）").text_sm().muted();
+                    ui.text_input(new_web_name).w_fill().placeholder("名称，例如 某某输入法");
+                    ui.text("对应的本机程序（可留空，自动匹配）").text_sm().muted();
+                    ui.text_input(new_web_program).w_fill().placeholder("本机程序名");
+                }
+                _ => {
+                    let (label, ph) = match tab { 1 => ("Winget 包 ID", "例如 Git.Git"), 2 => ("Chocolatey 包 ID", "例如 git"), _ => ("Scoop 应用名", "例如 git") };
+                    ui.text(label).text_sm().muted();
+                    let id_ref = match tab { 1 => &mut *new_winget_id, 2 => &mut *new_choco_id, _ => &mut *new_scoop_id };
+                    ui.text_input(id_ref).w_fill().placeholder(ph);
+                    ui.text("对应的本机程序（可留空，自动匹配）").text_sm().muted();
+                    let prog_ref = match tab { 1 => &mut *new_winget_program, 2 => &mut *new_choco_program, _ => &mut *new_scoop_program };
+                    ui.text_input(prog_ref).w_fill().placeholder("本机程序名");
+                }
+            }
+            let target = match tab { 0 => new_repo.trim().to_string(), 4 => new_web_url.trim().to_string(), 1 => new_winget_id.trim().to_string(), 2 => new_choco_id.trim().to_string(), _ => new_scoop_id.trim().to_string() };
+            if let Some((ok, msg)) = test_result.as_ref() {
+                if !target.is_empty() && *test_target == target {
+                    if *ok { ui.alert(msg).success().title("连通正常"); } else { ui.alert(msg).danger().title("连通失败"); }
+                }
+            }
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("先测试连通").outline().small().disabled(busy).clicked() { test = true; }
+                ui.spacer();
+                if ui.button("取消").outline().small().clicked() { cancel = true; }
+                if ui.button("添加").primary().small().disabled(busy).clicked() { submit = true; }
+            });
+        });
+    }
+    if cancel || ui.dialog_dismissed("source_add") {
+        ui.close_dialog("source_add");
+        app.sources.add_open = false;
+        app.sources.test_result = None;
+        app.sources.test_target.clear();
+        return;
+    }
+    let kind = match tab { 0 => "github", 4 => "web", 1 => "winget", 2 => "choco", _ => "scoop" };
+    let target = match tab {
+        0 => app.sources.new_repo.trim().to_string(),
+        4 => app.sources.new_web_url.trim().to_string(),
+        1 => app.sources.new_winget_id.trim().to_string(),
+        2 => app.sources.new_choco_id.trim().to_string(),
+        _ => app.sources.new_scoop_id.trim().to_string(),
+    };
+    if test {
+        if target.is_empty() { app.notify("请先填写要测试的仓库、链接或包 ID", true); }
+        else {
+            app.sources.busy = true;
+            app.sources.test_result = None;
+            app.sources.test_target = target.clone();
+            let k = kind.to_string();
+            crate::spawn_job(ui, &app.tx, move || match probe_source(&k, &target) { Ok(t) => Msg::SourceTest(Ok(t)), Err(e) => Msg::SourceTest(Err(e)) });
+        }
+        return;
+    }
+    if !submit { return; }
+    let program = match tab { 0 => app.sources.new_program.trim().to_string(), 4 => app.sources.new_web_program.trim().to_string(), 1 => app.sources.new_winget_program.trim().to_string(), 2 => app.sources.new_choco_program.trim().to_string(), _ => app.sources.new_scoop_program.trim().to_string() };
+    if target.is_empty() { app.notify("请先填写要添加的仓库、链接或包 ID", true); return; }
+    let (name, url) = (app.sources.new_web_name.trim().to_string(), app.sources.new_web_url.trim().to_string());
+    ui.close_dialog("source_add");
+    app.sources.add_open = false;
+    app.sources.test_result = None;
+    app.sources.test_target.clear();
+    app.sources.busy = true;
+    match tab {
+        0 => crate::spawn_job(ui, &app.tx, move || match add_github(&target, &program) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }),
+        4 => crate::spawn_job(ui, &app.tx, move || match add_web_full(&name, &url, &program, "", "", "", "", "", "") { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }),
+        1 => crate::spawn_job(ui, &app.tx, move || match add_winget(&target, &program) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }),
+        2 => crate::spawn_job(ui, &app.tx, move || match add_choco(&target, &program) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }),
+        _ => crate::spawn_job(ui, &app.tx, move || match add_scoop(&target, &program) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }),
     }
 }
 

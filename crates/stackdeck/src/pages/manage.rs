@@ -6,7 +6,7 @@ use stackcore::store;
 use stackcore::uninstall::{self, Residual};
 
 use crate::{AppState, Msg};
-use super::{Tone, page_header, stats_row, panel, card, list_panel, list_toolbar_panel, detail_panel, empty_state, callout, chip_tab, soft_row, soft_row_action, tag, kv, steps};
+use super::{Tone, page_header, stats_row, panel, card, list_panel, list_toolbar_panel, detail_panel, empty_state, callout, chip_tab, soft_row, soft_row_action, tag, kv, steps, version_chip};
 
 #[derive(Default)]
 pub struct UninstallState {
@@ -167,6 +167,46 @@ fn start_uninstall(app: &mut AppState, ui: &mut Ui<'_>, p: Program, silent: bool
     crate::spawn_job(ui, &app.tx, move || do_uninstall(p, silent));
 }
 
+/// 卸载列表行：程序名占满剩余宽度并截断，标签保持固定单行，长名称不会把标签挤到换行。
+fn uninstall_row(ui: &mut Ui<'_>, key: &str, title: &str, tags: &[(&str, Tone)], sub: &str, version: &str, side_tag: Option<(&str, Tone)>, active: bool) -> bool {
+    let t = ui.theme();
+    let row_bg = if active { if t.is_dark() { Color::hex(0x122C23) } else { Color::hex(0xEFF8F4) } } else { t.surface };
+    let hover_bg = if t.is_dark() { Color::hex(0x14211C) } else { Color::hex(0xF8FBFA) };
+    let bar = if active { super::signal_ink(&t) } else { row_bg };
+    let (icon_bg, icon_fg, icon_border) = if active {
+        (super::signal_soft(&t), super::signal_ink(&t), super::signal_border_soft(&t))
+    } else { (super::surface3(&t), super::ink2(&t), super::row_line(&t)) };
+    let clicked = ui.key(key, |ui| {
+        let outer = Style::row().w_fill().gap(0.0).items_stretch().bg(row_bg);
+        let (_, resp) = ui.container(outer).hover(move |s| s.bg(if active { row_bg } else { hover_bg })).children_with_response(|ui| {
+            ui.container(Style::row().w(2.0).self_stretch().bg(bar));
+            ui.row().w_fill().gap(11.0).items_center().pl(12.0).pr(14.0).py(9.0).children(|ui| {
+                ui.container(Style::row().w(32.0).h(32.0).center().rounded(8.0).bg(icon_bg).border(1.0, icon_border))
+                    .children(|ui| { let _ = ui.icon(IconName::Cube).size(18.0).text_color(icon_fg); });
+                ui.column().w_fill().gap(0.0).children(|ui| {
+                    ui.row().w_fill().gap(7.0).items_center().children(|ui| {
+                        ui.text(title).font_semibold().text_size(13.0).truncate().w_fill();
+                        for (text, tone) in tags { tag(ui, *text, *tone); }
+                    });
+                    if !sub.is_empty() {
+                        ui.container(Style::row().w_fill().pt(2.0)).children(|ui| {
+                            ui.text(sub).text_size(12.0).muted().truncate().w_fill();
+                        });
+                    }
+                });
+                ui.column().gap(4.0).items_end().children(|ui| {
+                    if !version.is_empty() { version_chip(ui, version, false); }
+                    if let Some((text, tone)) = side_tag { tag(ui, text, tone); }
+                });
+                let _ = ui.icon(IconName::ChevronRight).size(14.0).text_color(t.border_strong);
+            });
+        });
+        resp.clicked()
+    });
+    ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+    clicked
+}
+
 pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let header_program = app.uninstall.select.as_ref()
         .and_then(|id| app.programs.iter().find(|x| x.id == *id))
@@ -239,7 +279,7 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                 if p.size_kb > 0 { stackcore::util::human_size(p.size_kb * 1024) } else { "—".into() },
                                 if p.install_location.is_empty() { "安装位置未登记" } else { &p.install_location });
                             let side = if p.traced { ("已追踪", Tone::Ok) } else { ("未追踪", Tone::Warn) };
-                            if soft_row(ui, &p.id, IconName::Cube, &p.name, &tags, &sub, if p.version.is_empty() { "—" } else { &p.version }, false, Some(side), selected.as_deref() == Some(p.id.as_str())) {
+                            if uninstall_row(ui, &p.id, &p.name, &tags, &sub, if p.version.is_empty() { "—" } else { &p.version }, Some(side), selected.as_deref() == Some(p.id.as_str())) {
                                 clicked_id = Some(p.id.clone());
                             }
                         }
@@ -462,6 +502,8 @@ pub struct MigrateState {
     pub use_orig_name: bool,
     /// 迁移前确认对话框对应的程序名。
     pub pending_confirm: Option<String>,
+    /// 已弹过「迁移不可行」对话框的评估指纹（程序|目标|阻断原因），避免同一评估反复弹窗。
+    pub blocked_shown: Option<String>,
     /// 迁移执行进度：是否在跑、百分比、当前阶段与步骤文本、步骤日志、阶段序号/总数。
     pub running: bool,
     pub percent: u32,
@@ -490,6 +532,7 @@ impl Default for MigrateState {
             last_ok: None,
             use_orig_name: true,
             pending_confirm: None,
+            blocked_shown: None,
             running: false,
             percent: 0,
             stage: String::new(),
@@ -776,7 +819,10 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                 app.migrate.pending_confirm = Some(app.migrate.program.clone());
                                 ui.open_dialog("migrate_confirm");
                             }
-                        } else { app.notify("评估未通过，无法迁移", true); }
+                        } else {
+                            app.migrate.blocked_shown = None;
+                            ui.open_dialog("migrate_blocked");
+                        }
                     } else if let Some(p) = app.programs.iter().find(|x| x.name == app.migrate.program).cloned() {
                         begin_assess(app, ui, p);
                     }
@@ -857,6 +903,13 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             if go { migrate_program = Some(p.name.clone()); }
                         }
                     });
+                });
+                let t = ui.theme();
+                ui.container(Style::row().w_fill().h(1.0).bg(t.border));
+                ui.row().w_fill().gap(8.0).items_center().px(14.0).py(10.0).children(|ui| {
+                    ui.text("先选中一行，再点「看计划」评估后迁移").text_size(12.0).muted().truncate();
+                    ui.spacer();
+                    if ui.button("回到全部软件 →").link().small().clicked() { app.page = crate::Page::All; }
                 });
             });
             callout(ui, "点「选择目录并应用」选好父目录后默认按原安装目录名追加并去重（可切换为程序名），目录不存在时自动创建并立即评估。目标目录非空时会要求确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，逐文件核对 SHA-256 与引用；发现的应用用户数据目录原地保留并核对，文本配置里的旧安装路径引用会带备份改写，失败自动回滚到原位。迁移完成后默认不保留旧路径目录联结。", false, false);
@@ -994,6 +1047,28 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 app.migrate.pending_confirm = None;
             }
         } else { app.migrate.pending_confirm = None; }
+    }
+
+    // 迁移不可行专用对话框：评估出现阻断时弹出一次，说明原因，也可直接去安装页重装。
+    let blocked = app.migrate.assessment.clone().filter(|a| !a.blockers.is_empty());
+    if let Some(a) = &blocked {
+        let key = format!("{}|{}|{}", a.program, a.target, a.blockers.join("；"));
+        if app.migrate.blocked_shown.as_deref() != Some(key.as_str()) {
+            app.migrate.blocked_shown = Some(key);
+            ui.open_dialog("migrate_blocked");
+        }
+    }
+    if let Some(a) = blocked {
+        let go_reinstall = ui.alert_dialog("migrate_blocked", format!("{} 不能这样搬", a.program))
+            .description(format!("{}\n可以改为卸载后在新目录重装；也可以先点「知道了」暂不迁移。", a.blockers.join("；")))
+            .cancel("知道了")
+            .confirm("去重装")
+            .confirmed();
+        if go_reinstall {
+            app.migrate.pending_confirm = None;
+            app.page = crate::Page::Install;
+            app.install.tab = 0;
+        }
     }
 }
 
@@ -1558,12 +1633,11 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     ]);
     if unsigned > 0 { callout(ui, &format!("本地 {} 个驱动没有经过微软 WHQL 签名。升级它们需要重启进入禁用驱动签名检查的模式，风险由你决定。默认不勾选。", unsigned), false, true); }
     let n_all = drivers.len() + firmware.len() + packages.len();
-    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-        ui.text_input(&mut app.drivers_page.query).w(420.0).placeholder("搜设备名、厂商或驱动文件").icon(IconName::Search).clearable();
+    ui.row().w_fill().gap(8.0).items_center().flex_wrap().children(|ui| {
+        ui.text_input(&mut app.drivers_page.query).w(360.0).placeholder("搜设备名、厂商或驱动文件").icon(IconName::Search).clearable();
         for (label, tab, count) in [("全部", 0u8, n_all), ("驱动", 1, drivers.len()), ("固件", 2, firmware.len()), ("驱动包", 3, packages.len()), ("缺驱动", 5, problems.len()), ("未内嵌签名", 4, unsigned)] {
             if chip_tab(ui, label, count, app.drivers_page.tab == tab) { app.drivers_page.tab = tab; }
         }
-        ui.spacer();
     });
     let q = app.drivers_page.query.trim().to_lowercase();
     let tab = app.drivers_page.tab;
@@ -1618,7 +1692,9 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut upgrade_click: Option<DriverUpdate> = None;
 
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
-        ui.column().w_fill().children(|ui| {
+        // 左列容器裁掉横向溢出的最小内容宽度，避免长行把右列详情挤出 1280 窗口。
+        ui.row().w_fill().overflow_hidden().children(|ui| {
+        ui.column().w(cpui::Sizing::Percent(1.0)).children(|ui| {
             list_toolbar_panel(ui, &format!("显示 {} 项，需要处理的排在最前", visible.len()), "按设备类别", |ui| {
                 if visible.is_empty() { empty_state(ui, "没有匹配的驱动或固件", "换个关键词，或把筛选改回「全部」。"); return; }
                 ui.scroll().w_fill().max_h(560.0).children(|ui| {
@@ -1688,6 +1764,7 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     });
                 });
             });
+        });
         });
         if let Some(k) = clicked_key.clone() {
             selected = Some(k.clone());

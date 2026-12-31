@@ -260,6 +260,64 @@ fn topic_label(t: &str) -> &str {
     }
 }
 
+fn collection_label(key: &str) -> &str {
+    match key {
+        "basics" => "装机必备",
+        "productivity" => "效率工具",
+        "dev" => "开发环境",
+        "media" => "影音转码",
+        "saved" => "我收进的",
+        other => other,
+    }
+}
+
+fn asset_kind(a: &stackcore::discovery::DiscoveryAsset) -> String {
+    if a.platform.eq_ignore_ascii_case("windows") {
+        if a.arch.is_empty() || a.arch.eq_ignore_ascii_case("any") {
+            "Windows 安装包".to_string()
+        } else {
+            format!("{} 安装包", a.arch)
+        }
+    } else if a.platform.is_empty() {
+        "安装包".to_string()
+    } else {
+        format!("{} 安装包", a.platform)
+    }
+}
+
+fn platform_summary(item: &DiscoveryItem) -> String {
+    let mut platforms: Vec<String> = Vec::new();
+    let mut arches: Vec<String> = Vec::new();
+    for a in &item.assets {
+        let p = if a.platform.is_empty() { "unknown" } else { a.platform.as_str() };
+        if !platforms.iter().any(|x| x.eq_ignore_ascii_case(p)) { platforms.push(p.to_string()); }
+        if p.eq_ignore_ascii_case("windows") && !a.arch.is_empty() && !a.arch.eq_ignore_ascii_case("any")
+            && !arches.iter().any(|x| x.eq_ignore_ascii_case(a.arch.as_str())) {
+            arches.push(a.arch.clone());
+        }
+    }
+    if platforms.is_empty() { return "—".to_string(); }
+    let name_of = |p: &str| match p.to_lowercase().as_str() {
+        "windows" => "Windows".to_string(),
+        "macos" => "macOS".to_string(),
+        "linux" => "Linux".to_string(),
+        "android" => "Android".to_string(),
+        "ios" => "iOS".to_string(),
+        other => other.to_string(),
+    };
+    let names: Vec<String> = platforms.iter().map(|p| name_of(p)).collect();
+    if names.len() == 1 && names[0] == "Windows" && !arches.is_empty() {
+        let arch_names: Vec<String> = arches.iter().map(|a| match a.to_lowercase().as_str() {
+            "x64" | "x86_64" | "amd64" => "x64".to_string(),
+            "arm64" | "aarch64" => "ARM64".to_string(),
+            "x86" | "i386" | "ia32" => "x86".to_string(),
+            other => other.to_string(),
+        }).collect();
+        return format!("Windows · {}", arch_names.join(" / "));
+    }
+    names.join(" / ")
+}
+
 fn installed_version(app: &AppState, item: &DiscoveryItem) -> Option<String> {
     app.programs.iter()
         .find(|p| p.name.trim().eq_ignore_ascii_case(item.program.trim()))
@@ -1039,34 +1097,64 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         _ => {}
     }
 
-    // 顶部概览
-    ui.card().w_fill().p(16.0).gap(8.0).children(|ui| {
-        ui.row().w_fill().gap(12.0).items_center().children(|ui| {
-            let cover_color = { let th = ui.theme(); th.accent.mix(th.surface, 0.7) };
-                ui.column().w(56.0).h(56.0).center().rounded_lg().bg(cover_color).children(|ui| {
-                ui.icon(tag_icon(&item));
-            });
-            ui.column().w_fill().gap(4.0).children(|ui| {
-                ui.row().gap(8.0).items_center().children(|ui| {
-                    ui.heading(&item.program);
-                    ui.badge("GitHub Release");
-                    if in_source { ui.badge("已在更新源").success(); }
-                    if let Some(v) = &installed { ui.badge(format!("已装 {}", v)).success(); }
-                    if item.prerelease { ui.badge("预发布").warning(); }
-                });
-                ui.text(format!("{} · {} · {} · {}", item.repo,
-                    if item.license.is_empty() { "—" } else { &item.license },
-                    if item.tag.is_empty() { format!("v{}", item.latest_version) } else { item.tag.clone() },
-                    if item.release_date.is_empty() { "日期未提供".to_string() } else { item.release_date.clone() })).text_sm().muted();
-                ui.text(super::wrap_long(&item.description)).w_fill();
-                ui.row().gap(10.0).items_center().children(|ui| {
-                    ui.text(format!("★ {} stars", stars_text(item.stars))).text_sm();
-                    if !item.latest_version.is_empty() { ui.text(format!("最新正式版 {}", item.latest_version)).text_sm(); }
-                    ui.text(format!("{} 个发布资产", item.assets.len())).text_sm().muted();
+    // 顶部概览：图标 + 标题/标签 + 仓库/许可/平台/类别 + 五列统计
+    {
+        let t = ui.theme();
+        let tone: &str = if item.tone.is_empty() { "green" } else { item.tone.as_str() };
+        let (cover_bg, cover_fg) = cover_colors(&t, tone);
+        let category = item.topics.first().map(|tp| topic_label(tp)).unwrap_or("开源");
+        let license = if item.license.is_empty() { "—" } else { item.license.as_str() };
+        let latest = if item.latest_version.is_empty() { "—".to_string() } else { item.latest_version.clone() };
+        let date_short: String = item.release_date.chars().take(10).collect();
+        let date_short = if date_short.is_empty() { "—".to_string() } else { date_short };
+        let rec_asset = item.assets.iter().find(|a| a.recommended)
+            .or_else(|| item.assets.iter().find(|a| a.id == app.discover.selected_asset))
+            .or_else(|| item.assets.first());
+        let rec_size = match rec_asset {
+            Some(a) if a.size > 0 => stackcore::util::human_size(a.size),
+            _ => "—".to_string(),
+        };
+        let stats: [(&str, String); 5] = [
+            ("Stars", stars_text(item.stars)),
+            ("最新稳定版", latest),
+            ("推荐安装包大小", rec_size),
+            ("发布日期", date_short),
+            ("发布资产", item.assets.len().to_string()),
+        ];
+        let hero_style = Style::column().w_fill().px(20.0).py(18.0).gap(0.0)
+            .bg_gradient(cpui::Gradient::linear(135.0, super::signal_wash_top(&t), t.surface))
+            .border(1.0, super::signal_border(&t)).rounded(14.0);
+        ui.container(hero_style).children(|ui| {
+            ui.row().w_fill().gap(16.0).items_start().children(|ui| {
+                ui.container(Style::row().w(86.0).h(86.0).center().rounded(22.0).bg(cover_bg).border(1.0, cover_bg))
+                    .children(|ui| { let _ = ui.icon(tag_icon(&item)).size(40.0).text_color(cover_fg); });
+                ui.column().w_fill().gap(0.0).children(|ui| {
+                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                        ui.text(&item.program).font_semibold().text_size(23.0).text_color(t.foreground);
+                        tag(ui, "GitHub Release", Tone::Github);
+                        if let Some(v) = &installed { tag(ui, format!("已装 {}", v), Tone::Ok); }
+                        if item.prerelease { tag(ui, "预发布", Tone::Warn); }
+                        if in_source { tag(ui, "已在更新源", Tone::Ok); }
+                    });
+                    ui.container(Style::row().w_fill().pt(3.0)).children(|ui| {
+                        ui.text(super::wrap_long(&format!("{} · {} · Windows x64 · {}", item.repo, license, category)))
+                            .text_size(12.0).mono().muted().w_fill();
+                    });
+                    ui.container(Style::row().w_fill().pt(8.0)).children(|ui| {
+                        ui.text(super::wrap_long(&item.description)).text_size(13.0).text_color(super::ink2(&t)).w_fill();
+                    });
+                    ui.row().w_fill().gap(18.0).pt(12.0).items_start().children(|ui| {
+                        for (label, value) in &stats {
+                            ui.column().gap(1.0).children(|ui| {
+                                ui.text(value.as_str()).font_semibold().text_size(16.0).text_color(t.foreground);
+                                ui.text(*label).text_size(11.5).muted();
+                            });
+                        }
+                    });
                 });
             });
         });
-    });
+    }
 
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         // 左列
@@ -1128,12 +1216,28 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             });
 
             crate::pages::card(ui, "历史版本", "先选版本，再看对应的资产与说明", |ui| {
-                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    tag(ui, "当前", Tone::Ok);
-                    ui.text(if item.tag.is_empty() { format!("v{}", item.latest_version) } else { item.tag.clone() }).font_semibold();
-                    if !item.release_date.is_empty() { ui.text(format!("· {}", item.release_date)).text_sm().muted(); }
+                let t = ui.theme();
+                let ver = if item.tag.is_empty() { format!("v{}", item.latest_version) } else { item.tag.clone() };
+                let date_short: String = item.release_date.chars().take(10).collect();
+                let note = match (date_short.is_empty(), item.prerelease) {
+                    (true, true) => "预发布 · 当前仅展示最新发布的资产与说明".to_string(),
+                    (true, false) => "稳定版 · 当前仅展示最新发布的资产与说明".to_string(),
+                    (false, true) => format!("{} · 预发布 · 当前仅展示最新发布的资产与说明", date_short),
+                    (false, false) => format!("{} · 稳定版 · 当前仅展示最新发布的资产与说明", date_short),
+                };
+                ui.row().w_fill().gap(10.0).items_center().children(|ui| {
+                    ui.column().w_fill().gap(1.0).children(|ui| {
+                        ui.row().gap(6.0).items_center().children(|ui| {
+                            tag(ui, "当前", Tone::Ok);
+                            ui.text(ver.as_str()).text_size(12.0).mono().font_semibold().text_color(t.foreground);
+                        });
+                        ui.text(note).text_size(11.5).muted().w_fill();
+                    });
+                    if ui.button("全部 Releases").outline().small().icon(IconName::ExternalLink).clicked() {
+                        stackcore::util::open_url(&format!("https://github.com/{}/releases", item.repo));
+                    }
                 });
-                ui.text("历史版本列表由 GitHub Releases 提供；当前仅展示最新发布的资产与说明。").text_sm().muted().w_fill();
+                ui.text("历史版本列表由 GitHub Releases 提供；这里展示当前最新发布，完整记录可在 Releases 里查看。").text_sm().muted().w_fill();
             });
             crate::pages::card(ui, "README", "仓库原文节选 · 只展示与安装有关的部分", |ui| {
                 let readme = if item.readme.trim().is_empty() { item.description.clone() } else { item.readme.clone() };
@@ -1157,30 +1261,86 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         // 右列
         ui.column().w(300.0).gap(14.0).children(|ui| {
             crate::pages::card(ui, "这个发布", "", |ui| {
-                crate::pages::kv(ui, "仓库", &item.repo);
+                let mut open_repo = false;
+                {
+                    let t = ui.theme();
+                    ui.container(Style::row().w_fill().gap(10.0).items_center().px(11.0).py(10.0).rounded(9.0).border(1.0, t.border).bg(t.muted))
+                        .children(|ui| {
+                            let _ = ui.icon(IconName::GitBranch).size(18.0).text_color(super::ink2(&t));
+                            ui.column().w_fill().gap(1.0).children(|ui| {
+                                ui.text(&item.repo).text_size(12.0).mono().text_color(t.foreground).truncate();
+                                ui.text(format!("github.com/{}", item.repo)).text_size(11.0).muted().truncate();
+                            });
+                            if item.status == "ok" { tag(ui, "高置信", Tone::Ok); }
+                            else if !item.error.is_empty() { tag(ui, "数据异常", Tone::Warn); }
+                            else { tag(ui, "待核对", Tone::Neutral); }
+                        });
+                }
+                if ui.button("仓库直达").link().icon(IconName::ExternalLink).clicked() { open_repo = true; }
                 crate::pages::kv(ui, "许可证", if item.license.is_empty() { "—" } else { &item.license });
                 crate::pages::kv(ui, "Stars", &stars_text(item.stars));
-                crate::pages::kv(ui, "最新标签", if item.tag.is_empty() { "—" } else { &item.tag });
+                let tag_line = if !item.tag.is_empty() { item.tag.clone() } else if !item.latest_version.is_empty() { format!("v{}", item.latest_version) } else { "—".to_string() };
+                crate::pages::kv(ui, "最新标签", &tag_line);
                 crate::pages::kv(ui, "发布时间", if item.release_date.is_empty() { "—" } else { &item.release_date });
-                crate::pages::kv(ui, "平台", "Windows · x64 / ARM64");
+                let platform_line = platform_summary(&item);
+                crate::pages::kv(ui, "平台", &platform_line);
+                let mut colls: Vec<String> = item.collections.iter().map(|c| collection_label(c).to_string()).collect();
+                if saved { colls.push("我收进的".to_string()); }
+                if !colls.is_empty() { crate::pages::kv(ui, "所在合集", &colls.join(" · ")); }
                 if let Some(v) = &installed { crate::pages::kv(ui, "本地版本", v); }
-                if !item.latest_version.is_empty() { crate::pages::kv(ui, "最新版本", &item.latest_version); }
                 if ui.button(if saved { "移出合集" } else { "收进合集" }).outline().icon(IconName::Tag).clicked() {
                     toggle_saved(&mut app.discover, &repo);
                 }
+                if open_repo { stackcore::util::open_url(&format!("https://github.com/{}", repo)); }
             });
             crate::pages::card(ui, "下载与校验", "先选源，再下载", |ui| {
-                let mirror = app.db.settings.mirror_url.trim();
-                crate::pages::kv(ui, "下载源", if mirror.is_empty() { "直连 GitHub（官方）" } else { "已配置镜像（失败回直连）" });
+                let t = ui.theme();
+                // 安装包摘要行：取当前选中的资产（与左列「选择安装包」联动）
+                let selected = item.assets.iter().find(|a| a.id == app.discover.selected_asset)
+                    .or_else(|| item.assets.iter().find(|a| a.recommended))
+                    .or_else(|| item.assets.first());
+                if let Some(a) = selected {
+                    let tone: &str = if item.tone.is_empty() { "green" } else { item.tone.as_str() };
+                    let (cover_bg, cover_fg) = cover_colors(&t, tone);
+                    let kind = asset_kind(a);
+                    let size_text = if a.size > 0 { stackcore::util::human_size(a.size) } else { "大小未知".to_string() };
+                    ui.container(Style::row().w_fill().gap(10.0).items_start().px(12.0).py(12.0).rounded(10.0).border(1.0, t.border).bg(t.muted))
+                        .children(|ui| {
+                            ui.container(Style::row().w(38.0).h(38.0).center().rounded(10.0).bg(cover_bg))
+                                .children(|ui| { let _ = ui.icon(tag_icon(&item)).size(19.0).text_color(cover_fg); });
+                            ui.column().w_fill().gap(2.0).children(|ui| {
+                                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+                                    ui.text(super::wrap_long(&a.name)).text_size(13.0).font_semibold().w_fill().truncate();
+                                    if a.recommended { tag(ui, "推荐", Tone::Ok); }
+                                });
+                                ui.text(format!("{} · {}", kind, size_text)).text_size(11.0).mono().muted().w_fill();
+                            });
+                        });
+                } else {
+                    ui.text("这个发布没有可下载的资产。").text_sm().muted();
+                }
+                // 下载源行：展示当前源，就地更换（跳到网络与下载设置）
+                let mirror = app.db.settings.mirror_url.trim().trim_end_matches('/').to_string();
+                let source_text = if mirror.is_empty() { "直连 GitHub（官方）".to_string() } else { format!("镜像 {}", mirror) };
+                let mut change_source = false;
+                {
+                    let (ink, muted) = (super::ink2(&t), t.muted_foreground);
+                    ui.row().w_fill().gap(12.0).items_center().children(|ui| {
+                        ui.text("下载源").text_size(13.0).text_color(muted).w(88.0);
+                        ui.text(super::wrap_long(&source_text)).text_size(13.0).text_color(ink).w_fill().selectable();
+                        if ui.button("更换").link().clicked() { change_source = true; }
+                    });
+                }
+                crate::pages::kv(ui, "镜像策略", if mirror.is_empty() { "直连；可在设置里配置加速镜像" } else { "镜像优先，失败自动回直连" });
                 crate::pages::kv(ui, "完整性", "SHA-256 对照 GitHub digest");
                 crate::pages::kv(ui, "签名", "Windows 代码签名 · 发布者匹配");
                 crate::pages::kv(ui, "读取状态", &format!("采集于 {} · {}", if item.fetched_at == 0 { "—".to_string() } else { item.fetched_at.to_string() }, if item.error.is_empty() { "正常" } else { &item.error }));
                 ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                    if ui.button("更换").outline().small().clicked() { open_network_settings(app); }
                     if ui.button("打开仓库主页").outline().small().icon(IconName::ExternalLink).clicked() {
                         stackcore::util::open_url(&format!("https://github.com/{}", item.repo));
                     }
                 });
+                if change_source { open_network_settings(app); }
             });
             crate::pages::card(ui, "下载并安装会做什么", "每一步都能在追踪里看到", |ui| {
                 let check_color = super::signal_ink(&ui.theme());
