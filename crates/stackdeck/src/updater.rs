@@ -34,6 +34,7 @@ pub struct SelfUpdateState {
     pub install_ready: bool,
     pub want_download: bool,
     pub manual_check: bool,
+    pub show_update_dialog: bool,
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {

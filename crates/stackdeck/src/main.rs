@@ -322,12 +322,17 @@ impl AppState {
                         self.self_update.status = format!("发现新版本 v{}", ver);
                         self.self_update.error.clear();
                         self.self_update.available = Some(info);
+                        if !manual && self.db.settings.update.auto_download {
+                            self.self_update.want_download = true;
+                        }
+                        if manual { self.self_update.show_update_dialog = true; }
                     }
                     Ok(None) => {
                         self.self_update.available = None;
                         self.self_update.downloaded_path = None;
-                        self.self_update.status = "已是最新版本".into();
-                        if manual { self.notify("当前已是最新版本", false); }
+                        let ver = env!("CARGO_PKG_VERSION");
+                        self.self_update.status = format!("已是最新版本 v{}", ver);
+                        if manual { self.notify(format!("已是最新版本 v{}", ver), false); }
                     }
                     Err(e) => {
                         self.self_update.error = e.clone();
@@ -659,10 +664,20 @@ impl App for AppState {
                                 });
                             if resp.clicked() { self.page = Page::Settings; }
                             ui.spacer();
-                            let (_, ver) = ui.container(Style::row().px(4.0).py(2.0).rounded(4.0)).children_with_response(|ui| {
-                                ui.text(format!("v{}", env!("CARGO_PKG_VERSION"))).text_size(11.0).mono().text_color(Color::hex(0x93ADA1));
-                            });
-                            if ver.clicked() { crate::start_self_update_check(ui, self, true); }
+                            let checking_ver = self.self_update.checking;
+                            let ver_hover = Color::hex(0xFFFFFF).alpha(0.08);
+                            let (_, ver) = ui.container(Style::row().min_h(24.0).items_center().px(6.0).py(2.0).rounded(4.0))
+                                .hover(move |s| s.bg(ver_hover))
+                                .children_with_response(|ui| {
+                                    ui.text(if checking_ver { "检查中…".to_string() } else { format!("v{}", env!("CARGO_PKG_VERSION")) })
+                                        .text_size(11.0).mono()
+                                        .text_color(if checking_ver { Color::hex(0x35E0A4) } else { Color::hex(0x93ADA1) });
+                                });
+                            if ver.hovered() { ui.set_cursor(cpui::CursorIcon::Pointer); }
+                            if ver.clicked() {
+                                self.notify("正在检查 StackDeck 更新…", false);
+                                if !self.self_update.busy { crate::start_self_update_check(ui, self, true); }
+                            }
                         });
                     });
             });
@@ -742,6 +757,32 @@ impl App for AppState {
                 }
             });
         });
+
+        if self.self_update.show_update_dialog {
+            if let Some(info) = self.self_update.available.clone() {
+                ui.open_dialog("update_available");
+                let notes: String = info.notes.lines().take(5).collect::<Vec<_>>().join("\n");
+                let mut desc = format!("新版本 v{} 已发布。", info.version);
+                if !notes.trim().is_empty() { desc.push_str("\n"); desc.push_str(&notes.chars().take(320).collect::<String>()); desc.push('\n'); }
+                desc.push_str("\n是否前往「设置 → 更新」下载并安装？");
+                let confirmed = ui.alert_dialog("update_available", format!("发现新版本 v{}", info.version))
+                    .description(desc)
+                    .confirm("前往更新")
+                    .cancel("稍后")
+                    .confirmed();
+                if ui.dialog_dismissed("update_available") { self.self_update.show_update_dialog = false; }
+                if confirmed {
+                    self.self_update.show_update_dialog = false;
+                    self.page = Page::Settings;
+                    self.settings_page.section = 8;
+                    self.settings_page.scroll_to = Some(9);
+                    self.settings_page.jump_delay = 1;
+                    self.settings_page.query.clear();
+                }
+            } else {
+                self.self_update.show_update_dialog = false;
+            }
+        }
 
         if let Some((text, error)) = self.toast.take() {
             if error { ui.toast(&text).danger(); } else { ui.toast(&text).success(); }

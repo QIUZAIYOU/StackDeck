@@ -104,8 +104,8 @@ fn anchor_card(ui: &mut Ui<'_>, _target: Option<usize>, idx: usize, positions: &
 }
 
 const GROUP_ICONS: [IconName; 12] = [
-    IconName::Gear, IconName::WindowMaximize, IconName::Trash, IconName::Globe, IconName::Database, IconName::Shield,
-    IconName::Link, IconName::Bell, IconName::Refresh, IconName::Info, IconName::Terminal, IconName::WindowMaximize,
+    IconName::Gear, IconName::Palette, IconName::Trash, IconName::Globe, IconName::Database, IconName::Shield,
+    IconName::Link, IconName::Bell, IconName::Refresh, IconName::Info, IconName::Terminal, IconName::Power,
 ];
 
 const CARD_KEYS: [&str; 14] = [
@@ -118,7 +118,7 @@ const CARD_KEYS: [&str; 14] = [
     "权限与安全 数字签名 未签名 管理员",
     "网络 http 代理 下载镜像",
     "桌面通知 通知 提醒位置 时长",
-    "更新 自动检查 stackdeck",
+    "更新 自动检查 stackdeck 检查更新 新版本 下载并安装 发布说明 自动下载",
     "StackDeck 更新 新版本 下载并安装 发布说明",
     "关于 版本 数据目录 程序数量 许可",
     "诊断日志 日志目录 日志文件 打开日志 清空日志",
@@ -126,7 +126,7 @@ const CARD_KEYS: [&str; 14] = [
 ];
 
 fn group_cards(i: usize) -> &'static [usize] {
-    match i { 0 => &[0], 1 => &[1], 2 => &[2], 3 => &[3, 4], 4 => &[5], 5 => &[6], 6 => &[7], 7 => &[8], 8 => &[9, 10], 9 => &[11], 10 => &[12], _ => &[13] }
+    match i { 0 => &[0], 1 => &[1], 2 => &[2], 3 => &[3, 4], 4 => &[5], 5 => &[6], 6 => &[7], 7 => &[8], 8 => &[9], 9 => &[11], 10 => &[12], _ => &[13] }
 }
 
 const CARD_ANCHORS: [usize; 12] = [0, 1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13];
@@ -322,53 +322,64 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             ui.number_input(&mut app.settings_page.draft.notify_duration_secs, 0..=120).w(120.0);
                         });
                     });
+                    let checking = app.self_update.checking;
+                    let last_checked = app.db.settings.update.last_checked_at_ms;
+                    let status_line = if checking { "正在检查 StackDeck 更新…".to_string() }
+                        else if !app.self_update.error.is_empty() { format!("检查更新失败：{}", app.self_update.error) }
+                        else if let Some(info) = &app.self_update.available { format!("发现新版本 v{}。", info.version) }
+                        else if !app.self_update.status.is_empty() { format!("{}。", app.self_update.status.trim_end_matches('。')) }
+                        else if last_checked > 0 { format!("上次检查：{}。", super::format_time(last_checked / 1000)) }
+                        else { "尚未检查更新。".to_string() };
                     anchor_card(ui, target, 9, &mut positions, card_vis[9], "更新", "", |ui| {
-                        setting_row(ui, "启动时自动检查 StackDeck 更新", "按设置的间隔检查 GitHub Release 的 latest.json。", |ui| {
-                            switch(ui, &mut app.settings_page.draft.update.auto_check);
-                        });
-                        setting_row(ui, "自动检查间隔（小时）", "两次自更新检查之间的最短间隔。", |ui| {
-                            ui.number_input(&mut app.settings_page.draft.update.interval_hours, 1..=720).w(120.0);
-                        });
-                    });
-                    anchor_card(ui, target, 10, &mut positions, card_vis[10], "StackDeck 更新", &format!("当前版本 v{}", env!("CARGO_PKG_VERSION")), |ui| {
-                        ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
-                        let avail = app.self_update.available.clone();
-                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                            if let Some(info) = &avail { tag(ui, format!("新版本 v{}", info.version), Tone::Ok); } else { tag(ui, "GitHub Release 自动更新", Tone::Neutral); }
-                            ui.spacer();
-                            if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
-                                stackcore::util::open_url(RELEASES_URL);
-                            }
-                            if ui.button("检查更新").outline().icon(IconName::Refresh).disabled(app.self_update.busy).loading(app.self_update.checking).clicked() {
+                        let desc = format!("{}新版本从本项目的 GitHub Releases 获取，安装前校验发布签名。", status_line);
+                        setting_row(ui, "检查 StackDeck 更新", &desc, |ui| {
+                            if ui.button(if checking { "检查中…" } else { "检查更新" }).primary().small()
+                                .disabled(app.self_update.busy).loading(checking).clicked()
+                            {
                                 crate::start_self_update_check(ui, app, true);
                             }
                         });
-                        if !app.self_update.status.is_empty() { ui.text(&app.self_update.status).text_sm(); }
-                        if app.self_update.downloading { ui.progress(app.self_update.progress.map(|p| p as f64)); ui.text("下载完成后会校验安装包，再启动安装器替换程序。").text_sm().muted(); }
-                        if let Some(info) = avail {
-                            kv(ui, "新版本", &info.version);
-                            if !info.pub_date.is_empty() { kv(ui, "发布时间", &info.pub_date); }
-                            if !info.notes.is_empty() { let notes: String = info.notes.chars().take(700).collect(); ui.text(super::wrap_long(&notes)).text_size(12.0).muted().selectable().w_fill(); }
-                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                                if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
-                                    app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
-                                }
-                                if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
-                                    stackcore::util::open_url(RELEASES_URL);
-                                }
-                            });
-                        }
-                        if !app.self_update.error.is_empty() {
-                            ui.alert(&app.self_update.error).danger().title("StackDeck 更新失败");
-                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                                ui.text("自动更新未完成，可前往 GitHub Releases 手动下载最新安装包。").text_size(12.0).muted().w_fill();
-                                if ui.button("前往 Releases 下载").primary().icon(IconName::ExternalLink).clicked() {
-                                    stackcore::util::open_url(RELEASES_URL);
-                                }
-                            });
-                        }
-                        ui.text("更新包来自 GitHub Latest Release，下载后需通过签名校验才会安装；自动更新失败时可点「打开发布页」手动下载。").text_sm().muted();
+                        setting_row(ui, "自动检查更新", "在后台按下面的间隔查询新版本，只提示，不自动安装。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.update.auto_check);
                         });
+                        setting_row(ui, "检查间隔", "关闭自动检查时，只能手动检查。", |ui| {
+                            let opts = [(6u32, "每 6 小时"), (12u32, "每 12 小时"), (24u32, "每天一次"), (168u32, "每周一次")];
+                            ui.select(&mut app.settings_page.draft.update.interval_hours, &opts).w(150.0);
+                        });
+                        setting_row(ui, "自动下载更新", "后台发现新版本时先下载并通过签名校验；安装仍由你确认。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.update.auto_download);
+                        });
+                        let avail = app.self_update.available.clone();
+                        if app.self_update.downloading || avail.is_some() || !app.self_update.error.is_empty() {
+                            ui.column().w_fill().px(16.0).pt(4.0).pb(16.0).gap(8.0).children(|ui| {
+                                if app.self_update.downloading {
+                                    ui.progress(app.self_update.progress.map(|p| p as f64));
+                                    ui.text("下载完成后会校验安装包，再启动安装器替换程序。").text_sm().muted();
+                                }
+                                if let Some(info) = avail {
+                                    kv(ui, "新版本", &info.version);
+                                    if !info.pub_date.is_empty() { kv(ui, "发布时间", &info.pub_date); }
+                                    if !info.notes.is_empty() { let notes: String = info.notes.chars().take(700).collect(); ui.text(super::wrap_long(&notes)).text_size(12.0).muted().selectable().w_fill(); }
+                                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                        if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
+                                            app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
+                                        }
+                                        if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
+                                            stackcore::util::open_url(RELEASES_URL);
+                                        }
+                                    });
+                                }
+                                if !app.self_update.error.is_empty() {
+                                    ui.alert(&app.self_update.error).danger().title("StackDeck 更新失败");
+                                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                        ui.text("自动更新未完成，可前往 GitHub Releases 手动下载最新安装包。").text_size(12.0).muted().w_fill();
+                                        if ui.button("前往 Releases 下载").primary().icon(IconName::ExternalLink).clicked() {
+                                            stackcore::util::open_url(RELEASES_URL);
+                                        }
+                                    });
+                                }
+                            });
+                        }
                     });
                     anchor_card(ui, target, 11, &mut positions, card_vis[11], "关于", "", |ui| {
                         ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
