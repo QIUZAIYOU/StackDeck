@@ -256,11 +256,32 @@ struct UpRow {
     source_url: String,
 }
 
+fn update_program_key(program: &str, package_id: &str) -> String {
+    let base = if program.trim().is_empty() { package_id } else { program };
+    base.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// 版本号相同时优先选更省事、更可靠的来源。
+fn update_source_priority(kind: &str) -> u8 {
+    match kind { "GitHub" => 0, "Winget" => 1, "网页" => 2, "Chocolatey" => 3, _ => 4 }
+}
+
+/// Chocolatey / Scoop 只有在命令确实可用时才参与升级，避免选中后必然失败。
+fn update_source_ready(kind: &str) -> bool {
+    match kind {
+        "Chocolatey" => stackcore::chocolatey::available(),
+        "Scoop" => stackcore::scoop::available(),
+        _ => true,
+    }
+}
+
 fn collect_updates(app: &AppState) -> Vec<UpRow> {
-    let mut out = Vec::new();
+    let mut all: Vec<UpRow> = Vec::new();
     for s in &app.db.sources {
-        let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
-        out.push(UpRow { kind: "GitHub", id: s.id.clone(), package_id: String::new(), program: s.program.clone(),
+        if stackcore::store::is_self_text(&s.repo) || stackcore::store::is_self_text(&s.program) { continue; }
+        let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
+        all.push(UpRow { kind: "GitHub", id: s.id.clone(), package_id: String::new(), program: s.program.clone(),
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: s.prerelease, downloaded: s.download_ready,
             release_notes: s.release_notes.clone(), release_date: s.release_date.clone(), asset: s.asset.clone(),
@@ -268,8 +289,10 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
             source_url: if s.repo.trim().is_empty() { s.asset_url.clone() } else { format!("https://github.com/{}/releases/latest", s.repo.trim()) } });
     }
     for s in &app.db.web_sources {
-        let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
-        out.push(UpRow { kind: "网页", id: s.id.clone(), package_id: String::new(),
+        if stackcore::store::is_self_text(&s.name) || stackcore::store::is_self_text(&s.program) || stackcore::store::is_self_text(&s.url) { continue; }
+        let avail = !s.local_version.is_empty() && !s.latest_version.is_empty()
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
+        all.push(UpRow { kind: "网页", id: s.id.clone(), package_id: String::new(),
             program: if s.program.is_empty() { s.name.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
@@ -281,8 +304,10 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
             source_url: if s.url.is_empty() { s.version_source_url.clone() } else { s.url.clone() } });
     }
     for s in &app.db.winget_sources {
-        let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
-        out.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
+        if stackcore::store::is_self_text(&s.package_id) || stackcore::store::is_self_text(&s.program) { continue; }
+        let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
+        all.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
@@ -290,8 +315,11 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
             source_url: match s.package_id.split_once('.') { Some((a, b)) => format!("https://winget.run/pkg/{}/{}", a, b), None => format!("https://winget.run/pkg/{}", s.package_id) } });
     }
     for s in &app.db.chocolatey_sources {
-        let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
-        out.push(UpRow { kind: "Chocolatey", id: s.id.clone(), package_id: s.package_id.clone(),
+        if stackcore::store::is_self_text(&s.package_id) || stackcore::store::is_self_text(&s.program) { continue; }
+        let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version)
+            && update_source_ready("Chocolatey");
+        all.push(UpRow { kind: "Chocolatey", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
@@ -299,15 +327,36 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
             source_url: format!("https://community.chocolatey.org/packages/{}", s.package_id) });
     }
     for s in &app.db.scoop_sources {
-        let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
-        out.push(UpRow { kind: "Scoop", id: s.id.clone(), package_id: s.package_id.clone(),
+        if stackcore::store::is_self_text(&s.package_id) || stackcore::store::is_self_text(&s.program) { continue; }
+        let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version)
+            && update_source_ready("Scoop");
+        all.push(UpRow { kind: "Scoop", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
             release_notes: String::new(), release_date: String::new(), asset: String::new(), repo: String::new(), asset_url: String::new(), asset_sha256: String::new(),
             source_url: format!("https://scoop.sh/#/apps?q={}", s.package_id) });
     }
-    out
+    // 同一程序只保留一个可执行的更新来源：版本号最高优先；版本相同按 GitHub > Winget > 网页 > Chocolatey > Scoop。
+    let mut order: Vec<String> = Vec::new();
+    let mut best: std::collections::HashMap<String, UpRow> = std::collections::HashMap::new();
+    for r in all {
+        if !r.available { continue; }
+        let key = update_program_key(&r.program, &r.package_id);
+        match best.get(&key) {
+            None => { order.push(key.clone()); best.insert(key, r); }
+            Some(cur) => {
+                let replace = match stackcore::updates::compare_version(&r.latest, &cur.latest) {
+                    std::cmp::Ordering::Greater => true,
+                    std::cmp::Ordering::Less => false,
+                    std::cmp::Ordering::Equal => update_source_priority(r.kind) < update_source_priority(cur.kind),
+                };
+                if replace { best.insert(key, r); }
+            }
+        }
+    }
+    order.into_iter().filter_map(|k| best.remove(&k)).collect()
 }
 
 /// 在可更新列表里找某个已安装程序对应的更新行 key。
@@ -445,7 +494,10 @@ fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String>
             let v = stackcore::web_updates::install_downloaded(id)?;
             Ok(v.get("message").and_then(Value::as_str).unwrap_or("升级已完成").to_string())
         }
-        "Winget" => stackcore::winget::upgrade(package_id),
+        "Winget" => {
+            let mode = store::load().winget_sources.iter().find(|s| s.id == id).map(|s| s.upgrade_mode.clone()).unwrap_or_default();
+            stackcore::winget::upgrade_with_mode(package_id, &mode)
+        }
         "Chocolatey" => stackcore::chocolatey::upgrade(package_id),
         "Scoop" => stackcore::scoop::upgrade(package_id),
         _ => Err("未知的更新源类型".into()),
@@ -716,7 +768,8 @@ fn update_row(
                             });
                         }
                     } else if let Some((ok, text)) = result {
-                        super::tag(ui, if *ok { "升级成功" } else { "升级失败" }, if *ok { Tone::Ok } else { Tone::Danger });
+                        let manual = !*ok && text.starts_with("需手动处理：");
+                        super::tag(ui, if *ok { "升级成功" } else if manual { "需手动处理" } else { "升级失败" }, if *ok { Tone::Ok } else if manual { Tone::Warn } else { Tone::Danger });
                         if !text.is_empty() { let _ = ui.text(text.chars().take(28).collect::<String>()).text_size(11.0).muted().truncate(); }
                     } else {
                         super::tag(ui, if *checked { "已选中" } else { "待升级" }, if *checked { Tone::Ok } else { Tone::Neutral });
@@ -765,9 +818,10 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             if !app.updates.manual_order.contains(k) { app.updates.manual_order.push(k.clone()); }
         }
     }
-    let (gh, web, wg, ch, sk) = crate::update_counts(&app.db);
-    let available = gh + web + wg + ch + sk;
-    callout(ui, &format!("{} 个更新：GitHub 更新源 {} 个，Winget 更新源 {} 个，网页更新源 {} 个，Chocolatey 更新源 {} 个，Scoop 更新源 {} 个。同一软件多个来源只保留版本号最高的来源；GitHub 源下载后核对 SHA-256，其余来源通过各自包管理器升级。", available, gh, wg, web, ch, sk), true, false);
+    let count_kind = |k: &str| rows_all.iter().filter(|r| r.kind == k).count();
+    let (gh, web, wg, ch, sk) = (count_kind("GitHub"), count_kind("网页"), count_kind("Winget"), count_kind("Chocolatey"), count_kind("Scoop"));
+    let available = rows_all.len();
+    callout(ui, &format!("{} 个更新：GitHub 更新源 {} 个，Winget 更新源 {} 个，网页更新源 {} 个，Chocolatey 更新源 {} 个，Scoop 更新源 {} 个。同一程序只保留一个可用的更新来源（版本号最高优先，其次 GitHub > Winget > 网页 > Chocolatey > Scoop）；未匹配本地版本、未安装对应命令的 Chocolatey / Scoop 来源不参与升级，StackDeck 自身只走设置里的检查更新。", available, gh, wg, web, ch, sk), true, false);
 
     ui.container(cpui::Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
         ui.container(cpui::Style::row().w(420.0)).children(|ui| {
@@ -847,7 +901,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 std::thread::spawn(move || {
                     use std::sync::atomic::Ordering;
                     let total = items.len();
-                    let (mut done, mut ok_n, mut fail_n) = (0usize, 0usize, 0usize);
+                    let (mut done, mut ok_n, mut fail_n, mut manual_n) = (0usize, 0usize, 0usize, 0usize);
                     let mut cancelled = false;
                     let mut stopped_fail_fast = false;
                     for (key, kind, id, package_id, program) in items {
@@ -856,34 +910,44 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         waker.wake();
                         let r = upgrade_row(&kind, &id, &package_id);
                         done += 1;
-                        let (ok, text) = match r { Ok(t) => { ok_n += 1; (true, t) }, Err(e) => { fail_n += 1; (false, e) } };
+                        let (ok, text) = match r {
+                            Ok(t) => { ok_n += 1; (true, t) }
+                            Err(e) => {
+                                if e.starts_with("需手动处理：") { manual_n += 1; } else { fail_n += 1; }
+                                (false, e)
+                            }
+                        };
+                        let is_manual = !ok && text.starts_with("需手动处理：");
                         let _ = tx.send(Msg::UpgradeProgress { key, done, total, label: program, ok, text, running: false });
                         waker.wake();
-                        if !ok && fail_fast {
-                            // 失败即停：同步置位取消标志，后续项不再开始。
+                        if !ok && !is_manual && fail_fast {
+                            // 失败即停：同步置位取消标志，后续项不再开始；需手动处理项不算失败。
                             stopped_fail_fast = true;
                             cancel.store(true, Ordering::SeqCst);
                             break;
                         }
                     }
                     let aborted = cancelled || stopped_fail_fast;
+                    let manual_part = if manual_n > 0 { format!("，需手动处理 {}", manual_n) } else { String::new() };
                     let mut summary = if stopped_fail_fast {
-                        format!("一键更新已中止（失败即停）：完成 {} / {}，成功 {}，失败 {}，剩余 {} 项未执行", done, total, ok_n, fail_n, total.saturating_sub(done))
+                        format!("一键更新已中止（失败即停）：完成 {} / {}，成功 {}{}，失败 {}，剩余 {} 项未执行", done, total, ok_n, manual_part, fail_n, total.saturating_sub(done))
                     } else if cancelled {
-                        format!("一键更新已中止：完成 {} / {}，成功 {}，失败 {}", done, total, ok_n, fail_n)
-                    } else if fail_n == 0 {
+                        format!("一键更新已中止：完成 {} / {}，成功 {}{}，失败 {}", done, total, ok_n, manual_part, fail_n)
+                    } else if fail_n == 0 && manual_n == 0 {
                         format!("一键更新完成：共 {} 个，全部成功", total)
+                    } else if fail_n == 0 {
+                        format!("一键更新完成：共 {} 个，成功 {}{}", total, ok_n, manual_part)
                     } else {
-                        format!("一键更新完成：共 {} 个，成功 {}，失败 {}", total, ok_n, fail_n)
+                        format!("一键更新完成：共 {} 个，成功 {}{}，失败 {}", total, ok_n, manual_part, fail_n)
                     };
                     if auto_restart {
-                        if !aborted && fail_n == 0 && ok_n > 0 {
+                        if !aborted && fail_n == 0 && manual_n == 0 && ok_n > 0 {
                             let _ = stackcore::util::quiet_command("shutdown")
                                 .args(["/r", "/t", "30", "/c", "StackDeck 更新完成，30 秒后重启电脑；运行 shutdown /a 可取消"])
                                 .spawn();
                             summary.push_str("；已安排 30 秒后重启电脑（shutdown /a 可取消）");
                         } else {
-                            summary.push_str("；存在中止或失败项，未重启电脑");
+                            summary.push_str("；存在中止、失败或需手动处理的项，未重启电脑");
                         }
                     }
                     let _ = tx.send(Msg::UpgradeBatchDone { summary, cancelled: aborted });
@@ -1255,17 +1319,21 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 (name, *ok, text.clone())
             }).collect();
             items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+            let is_manual = |ok: bool, text: &str| !ok && text.starts_with("需手动处理：");
             let ok_n = items.iter().filter(|i| i.1).count();
-            let fail_n = items.len().saturating_sub(ok_n);
+            let manual_n = items.iter().filter(|i| is_manual(i.1, &i.2)).count();
+            let fail_n = items.len().saturating_sub(ok_n).saturating_sub(manual_n);
             let mut log = summary.clone();
             for (name, ok, text) in &items {
                 log.push('\n');
-                log.push_str(&format!("{} {}：{}", if *ok { "成功" } else { "失败" }, name, if text.is_empty() { if *ok { "升级成功" } else { "升级失败" } } else { text.as_str() }));
+                let status = if *ok { "成功" } else if is_manual(*ok, text) { "需手动处理" } else { "失败" };
+                log.push_str(&format!("{} {}：{}", status, name, if text.is_empty() { if *ok { "升级成功" } else { "升级失败" } } else { text.as_str() }));
             }
             let _ = ui.dialog("updates_result").title("更新结果").children(|ui| {
                 ui.row().w_fill().gap(8.0).items_center().children(|ui| {
                     ui.text(&summary).font_semibold().text_size(13.0).w_fill();
                     if ok_n > 0 { tag(ui, format!("成功 {}", ok_n), Tone::Ok); }
+                    if manual_n > 0 { tag(ui, format!("需手动处理 {}", manual_n), Tone::Warn); }
                     if fail_n > 0 { tag(ui, format!("失败 {}", fail_n), Tone::Danger); }
                 });
                 ui.text(format!("本次选项：一个失败就停 {} · 装完自动重启电脑 {}", if app.updates.batch_run_fail_fast { "开启" } else { "关闭" }, if app.updates.batch_run_auto_restart { "开启" } else { "关闭" })).text_sm().muted();
@@ -1275,12 +1343,14 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     ui.scroll().w_fill().max_h(320.0).children(|ui| {
                         ui.column().w_fill().gap(6.0).children(|ui| {
                             for (name, ok, text) in &items {
-                                let color = if *ok { Tone::Ok } else { Tone::Danger };
+                                let manual = is_manual(*ok, text);
+                                let color = if *ok { Tone::Ok } else if manual { Tone::Warn } else { Tone::Danger };
                                 let (_, fg) = super::tag_colors(&ui.theme(), color);
+                                let status = if *ok { "升级成功" } else if manual { "需手动处理" } else { "升级失败" };
                                 ui.row().w_fill().gap(8.0).items_start().children(|ui| {
                                     let _ = ui.icon(if *ok { IconName::Check } else { IconName::Warning }).size(14.0).text_color(fg);
                                     ui.column().w_fill().gap(1.0).children(|ui| {
-                                        ui.text(format!("{} {}", name, if *ok { "升级成功" } else { "升级失败" })).text_size(12.0).font_medium();
+                                        ui.text(format!("{} {}", name, status)).text_size(12.0).font_medium();
                                         if !text.is_empty() { ui.text(super::wrap_long(text)).text_size(12.0).muted().w_fill(); }
                                     });
                                 });

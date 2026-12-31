@@ -4,27 +4,22 @@ use std::time::{Duration, Instant};
 
 fn run_winget(args: &[&str], timeout_secs: u64) -> Result<String, String> {
     let mut cmd = crate::util::quiet_command("winget");
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动 winget：{e}"))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => break,
-            None => {
-                if start.elapsed() > Duration::from_secs(timeout_secs) {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("winget 执行超时（{timeout_secs} 秒）"));
-                }
-                std::thread::sleep(Duration::from_millis(120));
-            }
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    let text = format!("{stdout}\n{stderr}").trim().to_string();
-    if out.status.success() { Ok(text) } else { Err(if text.is_empty() { format!("winget 退出码 {:?}", out.status.code()) } else { text.chars().take(700).collect() }) }
+    cmd.args(args);
+    let out = crate::util::run_captured(cmd, timeout_secs, "winget")?;
+    finish_winget(out)
+}
+
+/// 静默 upgrade 专用：带界面弹窗看门狗，安装器弹出确认窗口超过 5 秒就结束进程树。
+fn run_winget_watch_dialog(args: &[&str], timeout_secs: u64) -> Result<String, String> {
+    let mut cmd = crate::util::quiet_command("winget");
+    cmd.args(args);
+    let out = crate::util::run_captured_watch_dialog(cmd, timeout_secs, "winget")?;
+    finish_winget(out)
+}
+
+fn finish_winget(out: crate::util::CapturedOutput) -> Result<String, String> {
+    let text = format!("{}\n{}", out.stdout, out.stderr).trim().to_string();
+    if out.success { Ok(text) } else { Err(if text.is_empty() { format!("winget 退出码 {:?}", out.code) } else { text.chars().take(700).collect() }) }
 }
 
 fn strip_ansi(s: &str) -> String {
@@ -75,7 +70,7 @@ pub fn check_version(package_id: &str) -> Result<String, String> {
 pub fn upgrade(package_id: &str) -> Result<String, String> {
     let id = package_id.trim();
     if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
-    match run_winget(&["upgrade", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 600) {
+    match run_winget_watch_dialog(&["upgrade", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 1800) {
         Ok(text) => Ok(text),
         Err(e) => {
             let l = e.to_lowercase();
@@ -83,8 +78,60 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
                 Err(format!("Winget 没有可用的升级：可能是已是最新、安装架构不匹配，或该包不支持自动升级。原始信息：{}", e.chars().take(320).collect::<String>()))
             } else if l.contains("no installed package found") || l.contains("找不到已安装") {
                 Err(format!("Winget 找不到对应的已安装包，可能安装来源与包 ID 不匹配。原始信息：{}", e.chars().take(320).collect::<String>()))
+            } else if e.contains("弹出窗口等待确认") {
+                Err(manual_upgrade_error(
+                    "安装程序弹出了等待确认的窗口（可能提示先退出正在运行的软件或手动确认）；已结束本次升级，请关闭提示窗口后重试，或改用软件自带的检查更新/手动安装。",
+                    &e,
+                ))
+            } else if is_upgrade_denied(&e) {
+                match package_info(id) {
+                    Ok(info) if needs_interactive(&info) => match install(id, true) {
+                        Ok(_) => Ok(format!("已按 WinGet 清单要求完成交互式安装：{id}")),
+                        Err(install_err) => Err(manual_upgrade_error(
+                            "WinGet 清单禁止自动升级此包，交互式安装未完成；请使用软件自带更新或手动安装最新版。",
+                            &format!("{e}；交互式安装：{install_err}"),
+                        )),
+                    },
+                    Ok(_) => Err(manual_upgrade_error(
+                        "WinGet 清单禁止自动升级此包，清单也未要求交互式安装；请使用软件自带更新或手动安装最新版。",
+                        &e,
+                    )),
+                    Err(info_err) => Err(manual_upgrade_error(
+                        &format!("WinGet 清单禁止自动升级此包，且读取清单信息失败（{info_err}）；请使用软件自带更新或手动安装最新版。"),
+                        &e,
+                    )),
+                }
             } else { Err(e) }
         }
+    }
+}
+
+/// WinGet 是否报告该包清单禁止自动升级。原文可能是中文或英文，统一按小写子串匹配。
+pub fn is_upgrade_denied(text: &str) -> bool {
+    let l = text.to_lowercase();
+    ["无法使用 winget 升级包", "cannot be upgraded using winget", "use the method provided by the publisher", "发布者提供的方法"]
+        .iter()
+        .any(|k| l.contains(k))
+}
+
+/// 需手动处理的错误：上层按「需手动处理：」前缀归类，说明原因并附原始信息前 200 字。
+fn manual_upgrade_error(reason: &str, original: &str) -> String {
+    let snippet: String = original.trim().chars().take(200).collect();
+    if snippet.is_empty() { format!("需手动处理：{reason}") } else { format!("需手动处理：{reason} 原始信息：{snippet}") }
+}
+
+/// 按指定方式升级：interactive 走清单要求的交互式安装（窗口弹出等用户完成），
+/// uninstall_first 先卸载旧版再静默安装（EXE 与 MSIX 登记不一致时使用），其余走标准 upgrade。
+pub fn upgrade_with_mode(package_id: &str, mode: &str) -> Result<String, String> {
+    let id = package_id.trim();
+    if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
+    match mode.trim() {
+        "interactive" => install(id, true),
+        "uninstall_first" => {
+            uninstall(id).map_err(|e| format!("先卸载旧版失败：{e}"))?;
+            install(id, false).map_err(|e| format!("卸载旧版后安装新版失败：{e}"))
+        }
+        _ => upgrade(id),
     }
 }
 
@@ -312,5 +359,36 @@ mod tests {
         assert!(!is_msix(&info));
         let msix = PackageInfo { installer_type: "msix".into(), notes: String::new() };
         assert!(is_msix(&msix));
+    }
+
+    #[test]
+    fn detects_winget_upgrade_denied_messages() {
+        assert!(is_upgrade_denied("无法使用 WinGet 升级包。请使用发布者提供的方法来升级此包。"));
+        assert!(is_upgrade_denied("This package cannot be upgraded using winget."));
+        assert!(is_upgrade_denied("Please use the method provided by the publisher"));
+        assert!(is_upgrade_denied("请使用发布者提供的方法"));
+        assert!(!is_upgrade_denied("No applicable update found"));
+        assert!(!is_upgrade_denied("winget 执行超时（1800 秒），已结束本次升级进程"));
+    }
+
+    #[test]
+    fn manual_upgrade_error_has_prefix_and_truncates_original() {
+        let long = "x".repeat(500);
+        let msg = manual_upgrade_error("清单禁止自动升级", &long);
+        assert!(msg.starts_with("需手动处理："));
+        assert!(msg.contains(&"x".repeat(200)));
+        assert!(!msg.contains(&"x".repeat(201)));
+        assert_eq!(manual_upgrade_error("清单禁止自动升级", "  "), "需手动处理：清单禁止自动升级");
+    }
+
+    #[test]
+    fn dialog_wait_error_maps_to_manual_suffix() {
+        let err = "winget 弹出窗口等待确认（Wechat2013），已结束本次升级进程";
+        let msg = manual_upgrade_error(
+            "安装程序弹出了等待确认的窗口（可能提示先退出正在运行的软件或手动确认）；已结束本次升级，请关闭提示窗口后重试，或改用软件自带的检查更新/手动安装。",
+            err,
+        );
+        assert!(msg.starts_with("需手动处理：安装程序弹出了等待确认的窗口"));
+        assert!(msg.contains("Wechat2013"));
     }
 }

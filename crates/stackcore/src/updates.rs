@@ -395,6 +395,13 @@ pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_
 pub fn guess_repo(p: &Program) -> Vec<(String, String)> {
     // 返回 (仓库, 理由)
     let mut out = Vec::new();
+    // StackDeck 自身的更新由软件内「检查更新」负责，不猜成更新源。
+    if crate::store::is_self_text(&p.name)
+        || crate::store::is_self_text(&p.publisher)
+        || p.repo.as_deref().map(crate::store::is_self_text).unwrap_or(false)
+    {
+        return out;
+    }
     // 商店包的发布者是证书主题，不是 GitHub 组织；也不靠猜。
     if p.provenance == Some(Provenance::Store) { return out; }
     let pub_l = p.publisher.to_lowercase();
@@ -408,7 +415,10 @@ pub fn guess_repo(p: &Program) -> Vec<(String, String)> {
         .replace(" software", "")
         .replace(' ', "");
     if valid_repo(&format!("{}/{}", org, name_slug)) {
-        out.push((format!("{}/{}", org, name_slug), "按发布者与程序名推测".to_string()));
+        let repo = format!("{}/{}", org, name_slug);
+        if !crate::store::is_self_text(&repo) {
+            out.push((repo, "按发布者与程序名推测".to_string()));
+        }
     }
     out
 }
@@ -541,6 +551,12 @@ mod tests {
         assert!(guess_repo(&cert).is_empty());
         let normal = Program { name: "Argus".into(), publisher: "Argus Contributors".into(), ..Default::default() };
         assert_eq!(guess_repo(&normal), vec![("arguscontributors/argus".to_string(), "按发布者与程序名推测".to_string())]);
+        let self_prog = Program { name: "StackDeck".into(), publisher: "QIUZAIYOU".into(), ..Default::default() };
+        assert!(guess_repo(&self_prog).is_empty());
+        let self_pub = Program { name: "StackDeck".into(), publisher: "StackDeck Contributors".into(), ..Default::default() };
+        assert!(guess_repo(&self_pub).is_empty());
+        let self_repo = Program { name: "Argus".into(), publisher: "Argus Contributors".into(), repo: Some("qiuzaiyou/stackdeck".into()), ..Default::default() };
+        assert!(guess_repo(&self_repo).is_empty());
     }
 
     #[test]

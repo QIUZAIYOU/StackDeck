@@ -128,6 +128,59 @@ pub struct GithubSource {
     pub download_ready: bool,
 }
 
+/// 字符串是否指向 StackDeck 自身（id、仓库、程序名、URL 等标识字段统一走这里）。
+pub fn is_self_text(s: &str) -> bool {
+    let l = s.trim().to_lowercase();
+    !l.is_empty() && (l.contains("stackdeck") || l.contains("栈台") || l.contains("qiuzaiyou/stackdeck"))
+}
+
+impl GithubSource {
+    pub fn is_self(&self) -> bool {
+        [self.id.as_str(), self.repo.as_str(), self.program.as_str(), self.asset.as_str(), self.asset_url.as_str()]
+            .iter().any(|s| is_self_text(s))
+    }
+}
+
+impl WebSource {
+    pub fn is_self(&self) -> bool {
+        [
+            self.id.as_str(), self.name.as_str(), self.program.as_str(), self.bound_program_id.as_str(),
+            self.url.as_str(), self.version_source_url.as_str(), self.direct_download_url.as_str(),
+            self.download_url.as_str(), self.download_filename.as_str(), self.asset.as_str(),
+        ].iter().any(|s| is_self_text(s))
+    }
+}
+
+impl WingetSource {
+    pub fn is_self(&self) -> bool {
+        [self.id.as_str(), self.package_id.as_str(), self.program.as_str()].iter().any(|s| is_self_text(s))
+    }
+}
+
+impl ChocolateySource {
+    pub fn is_self(&self) -> bool {
+        [self.id.as_str(), self.package_id.as_str(), self.program.as_str()].iter().any(|s| is_self_text(s))
+    }
+}
+
+impl ScoopSource {
+    pub fn is_self(&self) -> bool {
+        [self.id.as_str(), self.package_id.as_str(), self.bucket.as_str(), self.program.as_str()]
+            .iter().any(|s| is_self_text(s))
+    }
+}
+
+/// 从数据库的五个更新源列表里移除所有指向 StackDeck 自身的条目，返回移除总数。
+pub fn purge_self_sources(db: &mut Db) -> usize {
+    let mut removed = 0usize;
+    let n = db.sources.len(); db.sources.retain(|s| !s.is_self()); removed += n - db.sources.len();
+    let n = db.web_sources.len(); db.web_sources.retain(|s| !s.is_self()); removed += n - db.web_sources.len();
+    let n = db.winget_sources.len(); db.winget_sources.retain(|s| !s.is_self()); removed += n - db.winget_sources.len();
+    let n = db.chocolatey_sources.len(); db.chocolatey_sources.retain(|s| !s.is_self()); removed += n - db.chocolatey_sources.len();
+    let n = db.scoop_sources.len(); db.scoop_sources.retain(|s| !s.is_self()); removed += n - db.scoop_sources.len();
+    removed
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct HistoryEntry {
     pub id: String,
@@ -300,7 +353,14 @@ pub fn load() -> Db {
     let p = crate::paths::db_path();
     if let Ok(s) = std::fs::read_to_string(&p) {
         match serde_json::from_str::<Db>(&s) {
-            Ok(d) => return d,
+            Ok(mut d) => {
+                let removed = purge_self_sources(&mut d);
+                if removed > 0 {
+                    crate::diagnostics::info("store", &format!("已移除 {} 个 StackDeck 自身更新源", removed));
+                    if let Err(e) = save(&d) { crate::diagnostics::warn("store", &format!("写回清理后的数据库失败：{e}")); }
+                }
+                return d;
+            }
             Err(e) => crate::diagnostics::warn("store", &format!("数据库解析失败，暂用默认设置：{}；{e}", p.to_string_lossy())),
         }
     }
@@ -470,5 +530,73 @@ mod tests {
             "captures": [], "repo": []
         })).unwrap();
         assert!(db.history.is_empty());
+    }
+
+    #[test]
+    fn is_self_text_matches_stackdeck_identifiers() {
+        assert!(is_self_text("QIUZAIYOU/StackDeck"));
+        assert!(is_self_text("  stackdeck  "));
+        assert!(is_self_text("栈台托盘"));
+        assert!(is_self_text("https://github.com/qiuzaiyou/stackdeck"));
+        assert!(is_self_text("winget-qiuzaiyou.stackdeck"));
+        assert!(!is_self_text(""));
+        assert!(!is_self_text("   "));
+        assert!(!is_self_text("microsoft/PowerToys"));
+    }
+
+    #[test]
+    fn is_self_checks_each_source_type() {
+        let gh = GithubSource { id: "src-x".into(), repo: "QIUZAIYOU/StackDeck".into(), program: "StackDeck".into(), local_version: String::new(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: String::new(), confidence: String::new(), reason: String::new(), checked_at: 0, download_ready: false };
+        assert!(gh.is_self());
+        let gh_other = GithubSource { id: "src-microsoft_powertoys".into(), repo: "microsoft/PowerToys".into(), program: "PowerToys".into(), ..gh.clone() };
+        assert!(!gh_other.is_self());
+
+        let web = WebSource { id: "web-x".into(), name: "某工具".into(), url: "https://example.com/dl".into(), ..Default::default() };
+        assert!(!web.is_self());
+        let web_self = WebSource { id: "web-stackdeck".into(), name: "StackDeck".into(), ..Default::default() };
+        assert!(web_self.is_self());
+        let web_url = WebSource { id: "web-x".into(), url: "https://github.com/QIUZAIYOU/StackDeck/releases".into(), ..Default::default() };
+        assert!(web_url.is_self());
+        let web_vsrc = WebSource { id: "web-x".into(), version_source_url: "https://example.com/stackdeck/changelog".into(), ..Default::default() };
+        assert!(web_vsrc.is_self());
+        let web_direct = WebSource { id: "web-x".into(), direct_download_url: "https://example.com/StackDeck-Setup.exe".into(), ..Default::default() };
+        assert!(web_direct.is_self());
+
+        let winget = WingetSource { id: "winget-x".into(), package_id: "QIUZAIYOU.StackDeck".into(), ..Default::default() };
+        assert!(winget.is_self());
+        let winget_other = WingetSource { id: "winget-git_git".into(), package_id: "Git.Git".into(), program: "Git".into(), ..Default::default() };
+        assert!(!winget_other.is_self());
+
+        let choco = ChocolateySource { id: "choco-x".into(), package_id: "stackdeck".into(), ..Default::default() };
+        assert!(choco.is_self());
+        let choco_other = ChocolateySource { id: "choco-git".into(), package_id: "git".into(), program: "Git".into(), ..Default::default() };
+        assert!(!choco_other.is_self());
+
+        let scoop = ScoopSource { id: "scoop-x".into(), package_id: "stackdeck".into(), bucket: "extras".into(), ..Default::default() };
+        assert!(scoop.is_self());
+        let scoop_bucket = ScoopSource { id: "scoop-x".into(), package_id: "foo".into(), bucket: "stackdeck".into(), ..Default::default() };
+        assert!(scoop_bucket.is_self());
+    }
+
+    #[test]
+    fn purge_self_sources_removes_only_self_entries() {
+        let mut db = Db { version: 1, settings: Settings::default(), ..Default::default() };
+        db.sources.push(GithubSource { id: "src-stackdeck_stackdeck".into(), repo: "QIUZAIYOU/StackDeck".into(), program: "StackDeck".into(), local_version: String::new(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: String::new(), confidence: String::new(), reason: String::new(), checked_at: 0, download_ready: false });
+        db.sources.push(GithubSource { id: "src-git".into(), repo: "git-for-windows/git".into(), program: "Git".into(), local_version: String::new(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: String::new(), confidence: String::new(), reason: String::new(), checked_at: 0, download_ready: false });
+        db.web_sources.push(WebSource { id: "web-stackdeck".into(), name: "StackDeck".into(), ..Default::default() });
+        db.web_sources.push(WebSource { id: "web-tool".into(), name: "Tool".into(), url: "https://example.com".into(), ..Default::default() });
+        db.winget_sources.push(WingetSource { id: "winget-x".into(), package_id: "QIUZAIYOU.StackDeck".into(), ..Default::default() });
+        db.winget_sources.push(WingetSource { id: "winget-git".into(), package_id: "Git.Git".into(), ..Default::default() });
+        db.chocolatey_sources.push(ChocolateySource { id: "choco-x".into(), package_id: "stackdeck".into(), ..Default::default() });
+        db.chocolatey_sources.push(ChocolateySource { id: "choco-git".into(), package_id: "git".into(), ..Default::default() });
+        db.scoop_sources.push(ScoopSource { id: "scoop-x".into(), package_id: "stackdeck".into(), ..Default::default() });
+        db.scoop_sources.push(ScoopSource { id: "scoop-git".into(), package_id: "git".into(), ..Default::default() });
+        assert_eq!(purge_self_sources(&mut db), 5);
+        assert_eq!(db.sources.len(), 1);
+        assert_eq!(db.web_sources.len(), 1);
+        assert_eq!(db.winget_sources.len(), 1);
+        assert_eq!(db.chocolatey_sources.len(), 1);
+        assert_eq!(db.scoop_sources.len(), 1);
+        assert_eq!(purge_self_sources(&mut db), 0);
     }
 }

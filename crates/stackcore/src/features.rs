@@ -442,7 +442,9 @@ pub fn auto_discover_sources() -> Vec<String> {
     let mut db = store::load(); let mut added = Vec::new();
     if let Ok(list) = inventory::list_programs() {
         for p in list.iter() {
+            if store::is_self_text(&p.name) || store::is_self_text(&p.publisher) || p.repo.as_deref().map(store::is_self_text).unwrap_or(false) { continue; }
             let Some(repo) = crate::updates::lookup_known(&p.name) else { continue; };
+            if store::is_self_text(&repo) { continue; }
             if db.sources.iter().any(|s| s.repo.eq_ignore_ascii_case(&repo)) { continue; }
             db.sources.push(store::GithubSource { id: format!("src-{}", util::slug(&repo)), repo: repo.clone(), program: p.name.clone(), local_version: p.version.clone(), latest_version: String::new(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: "ok".into(), confidence: "high".into(), reason: "自动发现：内置官方仓库映射".into(), checked_at: 0, download_ready: false });
             added.push(repo);

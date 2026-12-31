@@ -20,18 +20,12 @@ fn fetch(url: &str) -> Result<String, String> {
 
 fn run_scoop(args: &[&str], timeout_secs: u64) -> Result<String, String> {
     let mut cmd = crate::util::quiet_command("scoop");
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动 scoop：{e}（需先安装 Scoop）"))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait().map_err(|e| e.to_string())? {
-            Some(_) => break,
-            None => { if start.elapsed() > Duration::from_secs(timeout_secs) { let _ = child.kill(); let _ = child.wait(); return Err(format!("scoop 执行超时（{timeout_secs} 秒）")); } std::thread::sleep(Duration::from_millis(120)); }
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
-    if out.status.success() { Ok(text) } else { Err(if text.is_empty() { format!("scoop 退出码 {:?}", out.status.code()) } else { text.chars().take(700).collect() }) }
+    cmd.args(args);
+    let out = crate::util::run_captured(cmd, timeout_secs, "scoop").map_err(|e| {
+        if e.starts_with("无法启动") { format!("{e}（需先安装 Scoop）") } else { e }
+    })?;
+    let text = format!("{}\n{}", out.stdout, out.stderr).trim().to_string();
+    if out.success { Ok(text) } else { Err(if text.is_empty() { format!("scoop 退出码 {:?}", out.code) } else { text.chars().take(700).collect() }) }
 }
 
 /// 检查 scoop 是否可用；结果短时缓存，避免每次列更新源都启动一次 scoop 进程。
@@ -95,7 +89,7 @@ pub fn list_installed() -> Result<Vec<(String, String)>, String> {
 
 pub fn upgrade(app: &str) -> Result<String, String> {
     let id = clean_id(app)?;
-    if !available() { return Err("未检测到 scoop 命令：Scoop 源可以查询版本，但执行升级前需要先安装 Scoop（https://scoop.sh）。".into()); }
+    if !available() { return Err("需手动处理：本机未安装 Scoop，无法自动升级；请先安装 Scoop（https://scoop.sh）或手动更新该程序。".into()); }
     run_scoop(&["update", id.as_str()], 600)
 }
 

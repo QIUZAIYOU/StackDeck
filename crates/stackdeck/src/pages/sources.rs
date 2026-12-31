@@ -5,6 +5,8 @@ use stackcore::updates;
 use crate::{AppState, Msg};
 use super::{Tone, page_header, stats_row, panel, card, empty_state, callout, chip_tab, tag, format_time};
 
+const SELF_SOURCE_ERR: &str = "StackDeck 自身的更新由软件内的检查更新负责，不能添加为更新源。";
+
 #[derive(Default)]
 pub struct SourcesState {
     pub tab: u8,
@@ -129,6 +131,7 @@ fn remove_one(kind: &str, id: &str) -> Result<String, String> {
 fn add_github(repo: &str, program: &str) -> Result<String, String> {
     let repo = repo.trim();
     if !updates::valid_repo(repo) { return Err("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()); }
+    if store::is_self_text(repo) || store::is_self_text(program) { return Err(SELF_SOURCE_ERR.into()); }
     let mut db = store::load();
     let id = format!("src-{}", stackcore::util::slug(repo));
     if db.sources.iter().any(|s| s.id == id) { return Err("这个 GitHub 更新源已经存在".into()); }
@@ -153,6 +156,7 @@ fn add_web_full(name: &str, url: &str, program: &str, version_regex: &str, downl
     if !(url.starts_with("http://") || url.starts_with("https://")) { return Err("链接必须以 http:// 或 https:// 开头".into()); }
     let auto_name = url.trim_start_matches("https://").trim_start_matches("http://").split('/').next().unwrap_or("网页更新源").to_string();
     let name = if name.trim().is_empty() { auto_name } else { name.trim().to_string() };
+    if [name.as_str(), url, program, version_source, direct_url].iter().any(|s| store::is_self_text(s)) { return Err(SELF_SOURCE_ERR.into()); }
     let mut db = store::load();
     let id = format!("web-{}", stackcore::util::slug(&name));
     if db.web_sources.iter().any(|s| s.id == id) { return Err("这个网页更新源已经存在".into()); }
@@ -165,6 +169,7 @@ fn add_web_full(name: &str, url: &str, program: &str, version_regex: &str, downl
 
 fn add_winget(package_id: &str, program: &str) -> Result<String, String> {
     let id_in = package_id.trim(); if id_in.is_empty() { return Err("请填写 Winget 包 ID".into()); }
+    if store::is_self_text(id_in) || store::is_self_text(program) { return Err(SELF_SOURCE_ERR.into()); }
     let id = format!("winget-{}", stackcore::util::slug(id_in));
     let mut db = store::load(); if db.winget_sources.iter().any(|s| s.id == id) { return Err("这个 Winget 更新源已经存在".into()); }
     let installed = stackcore::winget::list_installed().unwrap_or_default();
@@ -179,6 +184,7 @@ fn add_winget(package_id: &str, program: &str) -> Result<String, String> {
 
 fn add_choco(package_id: &str, program: &str) -> Result<String, String> {
     let id_in = package_id.trim(); if id_in.is_empty() { return Err("请填写 Chocolatey 包 ID".into()); }
+    if store::is_self_text(id_in) || store::is_self_text(program) { return Err(SELF_SOURCE_ERR.into()); }
     let id = format!("choco-{}", stackcore::util::slug(id_in));
     let mut db = store::load(); if db.chocolatey_sources.iter().any(|s| s.id == id) { return Err("这个 Chocolatey 更新源已经存在".into()); }
     let installed = stackcore::chocolatey::list_installed().unwrap_or_default();
@@ -191,6 +197,7 @@ fn add_choco(package_id: &str, program: &str) -> Result<String, String> {
 
 fn add_scoop(app_name: &str, program: &str) -> Result<String, String> {
     let id_in = app_name.trim(); if id_in.is_empty() { return Err("请填写 Scoop 应用名".into()); }
+    if store::is_self_text(id_in) || store::is_self_text(program) { return Err(SELF_SOURCE_ERR.into()); }
     let id = format!("scoop-{}", stackcore::util::slug(id_in));
     let mut db = store::load(); if db.scoop_sources.iter().any(|s| s.id == id) { return Err("这个 Scoop 更新源已经存在".into()); }
     let installed = stackcore::scoop::list_installed().unwrap_or_default();
@@ -204,9 +211,9 @@ fn add_scoop(app_name: &str, program: &str) -> Result<String, String> {
 fn auto_match_pkg(kind: &str) -> Result<String, String> {
     let mut db = store::load(); let mut added = 0usize;
     match kind {
-        "winget" => { for r in stackcore::winget::list_installed().unwrap_or_default() { if r.id.trim().is_empty() { continue; } let id = format!("winget-{}", stackcore::util::slug(&r.id)); if db.winget_sources.iter().any(|s| s.id == id) { continue; } db.winget_sources.push(WingetSource { id, package_id: r.id.clone(), program: r.name.clone(), local_version: r.version.clone(), latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0, upgrade_mode: String::new() }); added += 1; } }
-        "choco" => { for (name, ver) in stackcore::chocolatey::list_installed().unwrap_or_default() { let id = format!("choco-{}", stackcore::util::slug(&name)); if db.chocolatey_sources.iter().any(|s| s.id == id) { continue; } db.chocolatey_sources.push(ChocolateySource { id, package_id: name.clone(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
-        _ => { for (name, ver) in stackcore::scoop::list_installed().unwrap_or_default() { let id = format!("scoop-{}", stackcore::util::slug(&name)); if db.scoop_sources.iter().any(|s| s.id == id) { continue; } db.scoop_sources.push(ScoopSource { id, package_id: name.clone(), bucket: String::new(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
+        "winget" => { for r in stackcore::winget::list_installed().unwrap_or_default() { if r.id.trim().is_empty() { continue; } if store::is_self_text(&r.id) || store::is_self_text(&r.name) { continue; } let id = format!("winget-{}", stackcore::util::slug(&r.id)); if db.winget_sources.iter().any(|s| s.id == id) { continue; } db.winget_sources.push(WingetSource { id, package_id: r.id.clone(), program: r.name.clone(), local_version: r.version.clone(), latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0, upgrade_mode: String::new() }); added += 1; } }
+        "choco" => { for (name, ver) in stackcore::chocolatey::list_installed().unwrap_or_default() { if store::is_self_text(&name) { continue; } let id = format!("choco-{}", stackcore::util::slug(&name)); if db.chocolatey_sources.iter().any(|s| s.id == id) { continue; } db.chocolatey_sources.push(ChocolateySource { id, package_id: name.clone(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
+        _ => { for (name, ver) in stackcore::scoop::list_installed().unwrap_or_default() { if store::is_self_text(&name) { continue; } let id = format!("scoop-{}", stackcore::util::slug(&name)); if db.scoop_sources.iter().any(|s| s.id == id) { continue; } db.scoop_sources.push(ScoopSource { id, package_id: name.clone(), bucket: String::new(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
     }
     store::save(&db)?; Ok(format!("已自动匹配并绑定 {} 个 {} 更新源", added, kind))
 }
@@ -237,8 +244,14 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     let programs = stackcore::inventory::list_programs().unwrap_or_default();
                     let mut out: Vec<(String, String, String)> = Vec::new();
                     for p in &programs {
-                        if let Some(repo) = updates::lookup_known(&p.name) { out.push((p.name.clone(), repo, "已知清单命中".into())); }
-                        else { for (repo, why) in updates::guess_repo(p) { out.push((p.name.clone(), repo, why)); } }
+                        if store::is_self_text(&p.name) || store::is_self_text(&p.publisher) { continue; }
+                        if let Some(repo) = updates::lookup_known(&p.name) {
+                            if !store::is_self_text(&repo) { out.push((p.name.clone(), repo, "已知清单命中".into())); }
+                        } else {
+                            for (repo, why) in updates::guess_repo(p) {
+                                if !store::is_self_text(&repo) { out.push((p.name.clone(), repo, why)); }
+                            }
+                        }
                     }
                     Msg::SourceGuesses(out)
                 });
@@ -248,7 +261,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 crate::spawn_job(ui, &app.tx, || match super::inventory::check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
             }
         });
-    let n_gh = app.db.sources.len(); let n_wg = app.db.winget_sources.len(); let n_ch = app.db.chocolatey_sources.len(); let n_sc = app.db.scoop_sources.len(); let n_web = app.db.web_sources.len();
+    let n_gh = app.db.sources.iter().filter(|s| !s.is_self()).count(); let n_wg = app.db.winget_sources.iter().filter(|s| !s.is_self()).count(); let n_ch = app.db.chocolatey_sources.iter().filter(|s| !s.is_self()).count(); let n_sc = app.db.scoop_sources.iter().filter(|s| !s.is_self()).count(); let n_web = app.db.web_sources.iter().filter(|s| !s.is_self()).count();
     if app.loading && n_gh + n_wg + n_ch + n_sc + n_web == 0 {
         super::loading_skeleton(ui, "正在读取更新源…", 8);
         return;
@@ -267,11 +280,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             if status == "paused" { c_paused += 1 }
         };
         match app.sources.tab {
-            0 => for s in &app.db.sources { count(s.prerelease, &s.status); },
-            1 => for s in &app.db.winget_sources { count(false, &s.status); },
-            2 => for s in &app.db.chocolatey_sources { count(false, &s.status); },
-            3 => for s in &app.db.scoop_sources { count(false, &s.status); },
-            _ => for s in &app.db.web_sources { count(false, &s.status); },
+            0 => for s in app.db.sources.iter().filter(|s| !s.is_self()) { count(s.prerelease, &s.status); },
+            1 => for s in app.db.winget_sources.iter().filter(|s| !s.is_self()) { count(false, &s.status); },
+            2 => for s in app.db.chocolatey_sources.iter().filter(|s| !s.is_self()) { count(false, &s.status); },
+            3 => for s in app.db.scoop_sources.iter().filter(|s| !s.is_self()) { count(false, &s.status); },
+            _ => for s in app.db.web_sources.iter().filter(|s| !s.is_self()) { count(false, &s.status); },
         }
     }
     ui.container(Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
@@ -306,6 +319,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             ui.scroll().w_fill().max_h(240.0).children(|ui| {
                 ui.column().w_fill().gap(0.0).children(|ui| {
                     for (program, repo, why) in guesses.iter().take(80) {
+                        if store::is_self_text(program) || store::is_self_text(repo) { continue; }
                         ui.row().w_fill().gap(8.0).items_center().px(8.0).py(6.0).children(|ui| {
                             let _ = ui.text(program).text_size(12.0).w_fill().truncate();
                             let _ = ui.text(repo).text_size(12.0).mono().w(220.0).truncate();
@@ -347,6 +361,7 @@ fn source_filter_ok(filter: u8, prerelease: bool, status: &str) -> bool {
 fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
     let sf = app.sources.filter;
     let all_rows: Vec<(String, String, String, String, String, String, bool, bool, u64, bool, String)> = app.db.sources.iter()
+        .filter(|s| !s.is_self())
         .map(|s| {
             let avail = std::cmp::Ordering::Greater == updates::compare_version(&s.latest_version, &s.local_version) && !s.latest_version.is_empty() && !s.local_version.is_empty();
             (s.id.clone(), s.program.clone(), s.repo.clone(), s.local_version.clone(), s.latest_version.clone(), s.reason.clone(), s.status == "ok", avail, s.checked_at, s.prerelease, s.status.clone())
@@ -584,7 +599,7 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
     }
     if check_all { app.sources.busy = true; crate::spawn_job(ui, &app.tx, || match super::inventory::check_all_sources() { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
     let rows: Vec<(String, String, String, String, String, String, String, String)> = app.db.web_sources.iter()
-        .filter(|s| (q.is_empty() || s.name.to_lowercase().contains(q) || s.program.to_lowercase().contains(q) || s.url.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+        .filter(|s| !s.is_self() && (q.is_empty() || s.name.to_lowercase().contains(q) || s.program.to_lowercase().contains(q) || s.url.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
         .map(|s| {
             let bound = if let Some(p) = app.programs.iter().find(|p| !s.bound_program_id.is_empty() && p.id == s.bound_program_id) {
                 format!("已绑定：{} · {}", p.name, if p.version.is_empty() { "—".to_string() } else { p.version.clone() })
@@ -707,11 +722,11 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
         crate::spawn_job(ui, &app.tx, move || match auto_match_pkg(&k) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
     }
     let rows: Vec<(String, String, String, String, String, String, String)> = match kind {
-        "winget" => app.db.winget_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+        "winget" => app.db.winget_sources.iter().filter(|s| !s.is_self() && (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
             .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
-        "choco" => app.db.chocolatey_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+        "choco" => app.db.chocolatey_sources.iter().filter(|s| !s.is_self() && (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
             .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
-        _ => app.db.scoop_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+        _ => app.db.scoop_sources.iter().filter(|s| !s.is_self() && (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
             .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
     };
     if rows.is_empty() { empty_state(ui, &format!("还没有 {} 更新源", label), "在上方填写包名后点「添加并核对」，或点「自动匹配已安装程序」。"); return; }
@@ -899,24 +914,28 @@ fn save_edit(kind: &str, id: &str, f: EditFields) -> Result<String, String> {
             src.repo = f.repo.trim().to_string();
             src.asset = f.asset.trim().to_string();
             src.prerelease = f.prerelease;
+            if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
             src.repo.clone()
         }
         "winget" => {
             let src = db.winget_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Winget 更新源")?;
             src.program = program;
             src.package_id = f.package_id.trim().to_string();
+            if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
             src.package_id.clone()
         }
         "choco" => {
             let src = db.chocolatey_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Chocolatey 更新源")?;
             src.program = program;
             src.package_id = f.package_id.trim().to_string();
+            if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
             src.package_id.clone()
         }
         "scoop" => {
             let src = db.scoop_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Scoop 更新源")?;
             src.program = program;
             src.package_id = f.package_id.trim().to_string();
+            if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
             src.package_id.clone()
         }
         "web" => {
@@ -930,6 +949,7 @@ fn save_edit(kind: &str, id: &str, f: EditFields) -> Result<String, String> {
             src.version_source_regex = f.web_version_source_regex.trim().to_string();
             src.manual_version = f.web_manual_version.trim().to_string();
             src.direct_download_url = f.web_direct_url.trim().to_string();
+            if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
             src.name.clone()
         }
         _ => return Err("未知更新源".into()),
@@ -952,9 +972,11 @@ fn batch_apply_github(ids: &[String], set_pre: bool, pre: bool, set_program: boo
     let mut db = store::load();
     let token = stackcore::features::stored_github_token();
     let want_program = program.trim();
+    if set_program && !want_program.is_empty() && store::is_self_text(want_program) { return Err(SELF_SOURCE_ERR.into()); }
     let mut changed = 0usize;
     for slot in db.sources.iter_mut() {
         if !ids.iter().any(|id| id == &slot.id) { continue; }
+        if slot.is_self() { continue; }
         if set_program && !want_program.is_empty() { slot.program = want_program.to_string(); }
         if check {
             let checked = updates::check_source(slot, token.as_deref());
@@ -1063,6 +1085,12 @@ fn edit_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
         app.notify(e, true);
         return;
     }
+    let self_hit = match kind.as_str() {
+        "github" => store::is_self_text(app.sources.edit_repo.trim()) || store::is_self_text(app.sources.edit_program.trim()),
+        "winget" | "choco" | "scoop" => store::is_self_text(app.sources.edit_package_id.trim()) || store::is_self_text(app.sources.edit_program.trim()),
+        _ => store::is_self_text(&app.sources.edit_web_name) || store::is_self_text(&app.sources.edit_program) || store::is_self_text(&app.sources.edit_web_url) || store::is_self_text(&app.sources.edit_web_version_source) || store::is_self_text(&app.sources.edit_web_direct_url),
+    };
+    if self_hit { app.notify(SELF_SOURCE_ERR, true); return; }
     let fields = EditFields {
         program: app.sources.edit_program.clone(),
         repo: app.sources.edit_repo.clone(),
@@ -1158,7 +1186,7 @@ fn web_bind_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
 
 fn batch_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
     if !app.sources.batch_open { return; }
-    let sources: Vec<(String, String, String, bool)> = app.db.sources.iter().map(|s| (s.id.clone(), s.repo.clone(), s.program.clone(), s.prerelease)).collect();
+    let sources: Vec<(String, String, String, bool)> = app.db.sources.iter().filter(|s| !s.is_self()).map(|s| (s.id.clone(), s.repo.clone(), s.program.clone(), s.prerelease)).collect();
     if app.sources.batch_checked.len() != sources.len() || app.sources.batch_checked.iter().zip(&sources).any(|((id, _), (sid, ..))| id != sid) {
         app.sources.batch_checked = sources.iter().map(|(id, ..)| (id.clone(), false)).collect();
     }

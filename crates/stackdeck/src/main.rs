@@ -550,12 +550,34 @@ pub fn search_kbd(ui: &mut Ui<'_>) {
 }
 
 fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
-    let gh = db.sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
-    let web = db.web_sources.iter().filter(|s| stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
-    let wg = db.winget_sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
-    let ch = db.chocolatey_sources.iter().filter(|s| s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
-    let sk = db.scoop_sources.iter().filter(|s| stackcore::updates::is_newer(&s.local_version, &s.latest_version)).count();
-    (gh, web, wg, ch, sk)
+    // 去重后的待升级程序计数：同一程序多个来源只算一次，版本号最高优先，版本相同按 GitHub > Winget > 网页 > Chocolatey > Scoop。
+    fn priority(kind: &str) -> u8 { match kind { "GitHub" => 0, "Winget" => 1, "网页" => 2, "Chocolatey" => 3, _ => 4 } }
+    let mut best: std::collections::HashMap<String, (&'static str, String)> = std::collections::HashMap::new();
+    let mut consider = |program: &str, package_id: &str, local: &str, latest: &str, kind: &'static str, ok: bool| {
+        if !ok || local.trim().is_empty() || latest.trim().is_empty() || !stackcore::updates::is_newer(local, latest) { return; }
+        if stackcore::store::is_self_text(program) || stackcore::store::is_self_text(package_id) { return; }
+        let base = if program.trim().is_empty() { package_id } else { program };
+        let key = base.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let replace = match best.get(&key) {
+            None => true,
+            Some((cur_kind, cur_latest)) => match stackcore::updates::compare_version(latest, cur_latest) {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => priority(kind) < priority(cur_kind),
+            },
+        };
+        if replace { best.insert(key, (kind, latest.to_string())); }
+    };
+    for s in &db.sources { consider(&s.program, &s.repo, &s.local_version, &s.latest_version, "GitHub", s.status == "ok"); }
+    for s in &db.web_sources {
+        let program = if s.program.trim().is_empty() { s.name.as_str() } else { s.program.as_str() };
+        consider(program, &s.url, &s.local_version, &s.latest_version, "网页", true);
+    }
+    for s in &db.winget_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Winget", s.status == "ok"); }
+    for s in &db.chocolatey_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Chocolatey", s.status == "ok"); }
+    for s in &db.scoop_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Scoop", s.status == "ok"); }
+    let count = |k: &str| best.values().filter(|(kind, _)| *kind == k).count();
+    (count("GitHub"), count("网页"), count("Winget"), count("Chocolatey"), count("Scoop"))
 }
 
 fn update_count(db: &store::Db) -> usize {
@@ -1125,9 +1147,12 @@ fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) 
                         app.notify("正在停止更新…", false);
                     }
                     for (name, ok, text) in &steps {
+                        let manual = !*ok && text.starts_with("需手动处理：");
                         ui.row().w_fill().gap(6.0).items_start().children(|ui| {
-                            let _ = ui.text(if *ok { "✓" } else { "✕" }).text_size(11.5).text_color(if *ok { t.accent } else { t.danger });
-                            ui.text(pages::wrap_long(&format!("{} · {}", name, if text.is_empty() { "已完成" } else { text.as_str() }))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
+                            let mark = if *ok { "✓" } else if manual { "!" } else { "✕" };
+                            let mark_color = if *ok { t.accent } else if manual { Color::hex(0xF0B443) } else { t.danger };
+                            let _ = ui.text(mark).text_size(11.5).text_color(mark_color);
+                            ui.text(pages::wrap_long(&format!("{} · {}", name, if text.is_empty() { if *ok { "已完成" } else { "失败" } } else { text.as_str() }))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
                         });
                     }
                     if !current.is_empty() {
@@ -1139,7 +1164,8 @@ fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) 
                 });
             } else if let Some(summary) = &last_summary {
                 let ok_n = steps.iter().filter(|(_, ok, _)| *ok).count();
-                let fail_n = steps.len().saturating_sub(ok_n);
+                let manual_n = steps.iter().filter(|(_, ok, text)| !*ok && text.starts_with("需手动处理：")).count();
+                let fail_n = steps.len().saturating_sub(ok_n).saturating_sub(manual_n);
                 ui.container(Style::column().w_fill().gap(6.0).p(10.0).rounded(10.0).bg(t.muted).border(1.0, t.border)).children(|ui| {
                     ui.row().w_fill().items_center().gap(8.0).children(|ui| {
                         ui.text("更新任务").font_semibold().text_size(12.5);
@@ -1148,14 +1174,18 @@ fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) 
                     });
                     ui.text(pages::wrap_long(summary)).text_size(12.0).text_color(pages::ink2(&t)).w_fill();
                     if !steps.is_empty() {
-                        ui.text(format!("完成 {} 个 · 成功 {} 个 · 失败 {} 个", steps.len(), ok_n, fail_n)).text_size(11.5).muted();
+                        let manual_part = if manual_n > 0 { format!(" · 需手动处理 {} 个", manual_n) } else { String::new() };
+                        ui.text(format!("完成 {} 个 · 成功 {} 个{} · 失败 {} 个", steps.len(), ok_n, manual_part, fail_n)).text_size(11.5).muted();
                     }
                     ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(t.border)).children(|ui| {
                         ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(t.accent));
                     });
                     for (name, ok, text) in &steps {
+                        let manual = !*ok && text.starts_with("需手动处理：");
                         ui.row().w_fill().gap(6.0).items_start().children(|ui| {
-                            let _ = ui.text(if *ok { "✓" } else { "✕" }).text_size(11.5).text_color(if *ok { t.accent } else { t.danger });
+                            let mark = if *ok { "✓" } else if manual { "!" } else { "✕" };
+                            let mark_color = if *ok { t.accent } else if manual { Color::hex(0xF0B443) } else { t.danger };
+                            let _ = ui.text(mark).text_size(11.5).text_color(mark_color);
                             ui.text(pages::wrap_long(&format!("{} · {}", name, if text.is_empty() { if *ok { "已完成" } else { "失败" } } else { text.as_str() }))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
                         });
                     }
