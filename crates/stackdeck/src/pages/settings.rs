@@ -368,8 +368,18 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                     if !info.pub_date.is_empty() { kv(ui, "发布时间", &info.pub_date); }
                                     if !info.notes.is_empty() { let notes: String = info.notes.chars().take(700).collect(); ui.text(super::wrap_long(&notes)).text_size(12.0).muted().selectable().w_fill(); }
                                     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                                        if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
-                                            app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
+                                        let ready = app.self_update.downloaded_path.is_some() && !app.self_update.downloading && !app.self_update.installing;
+                                        if ui.button(if ready { "立即安装" } else { "下载并安装更新" }).primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading || app.self_update.installing).clicked() {
+                                            app.self_update.error.clear();
+                                            if ready {
+                                                app.self_update.install_ready = true;
+                                                app.self_update.installing = true;
+                                            } else {
+                                                app.self_update.install_after_download = true;
+                                                app.self_update.want_download = true;
+                                                app.self_update.busy = true;
+                                                app.self_update.status = format!("准备下载 v{}…", info.version);
+                                            }
                                         }
                                         if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
                                             stackcore::util::open_url(RELEASES_URL);

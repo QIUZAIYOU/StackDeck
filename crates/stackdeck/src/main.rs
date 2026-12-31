@@ -72,6 +72,7 @@ pub enum Msg {
     BgChecked(usize),
     SelfUpdateChecked(Result<Option<updater::UpdateInfo>, String>, bool),
     SelfUpdateReady(Result<std::path::PathBuf, String>),
+    SelfUpdateProgress { downloaded: u64, total: Option<u64> },
     UpgradeProgress { key: String, done: usize, total: usize, label: String, ok: bool, text: String, running: bool },
     UpgradeBatchDone { summary: String, cancelled: bool },
     SourceGuesses(Vec<(String, String, String)>),
@@ -340,6 +341,14 @@ impl AppState {
                         }
                         self.self_update.status = format!("发现新版本 v{}", ver);
                         self.self_update.error.clear();
+                        self.self_update.downloaded = 0;
+                        self.self_update.total = None;
+                        self.self_update.progress = None;
+                        self.self_update.install_after_download = false;
+                        if self.self_update.downloaded_version != info.version {
+                            self.self_update.downloaded_path = None;
+                            self.self_update.downloaded_version.clear();
+                        }
                         self.self_update.available = Some(info);
                         if !manual && self.db.settings.update.auto_download {
                             self.self_update.want_download = true;
@@ -349,6 +358,11 @@ impl AppState {
                     Ok(None) => {
                         self.self_update.available = None;
                         self.self_update.downloaded_path = None;
+                        self.self_update.downloaded_version.clear();
+                        self.self_update.downloaded = 0;
+                        self.self_update.total = None;
+                        self.self_update.progress = None;
+                        self.self_update.install_after_download = false;
                         let ver = env!("CARGO_PKG_VERSION");
                         self.self_update.status = format!("已是最新版本 v{}", ver);
                         if manual { self.notify(format!("已是最新版本 v{}", ver), false); }
@@ -360,16 +374,23 @@ impl AppState {
                     }
                 }
             }
+            Msg::SelfUpdateProgress { downloaded, total } => {
+                self.self_update.downloaded = downloaded;
+                self.self_update.total = total;
+                self.self_update.progress = total.filter(|t| *t > 0).map(|t| (downloaded.min(t) as f32 / t as f32).clamp(0.0, 1.0));
+            }
             Msg::SelfUpdateReady(r) => {
                 self.self_update.downloading = false;
                 self.self_update.busy = false;
                 match r {
                     Ok(path) => {
                         self.self_update.downloaded_path = Some(path);
+                        self.self_update.downloaded_version = self.self_update.available.as_ref().map(|i| i.version.clone()).unwrap_or_default();
                         self.self_update.progress = Some(1.0);
+                        self.self_update.downloaded = self.self_update.total.unwrap_or(self.self_update.downloaded);
                         self.self_update.status = "更新包已下载并通过签名校验".into();
                         self.self_update.error.clear();
-                        self.self_update.install_ready = true;
+                        self.self_update.install_ready = self.self_update.install_after_download;
                     }
                     Err(e) => {
                         self.self_update.error = e.clone();
@@ -527,34 +548,53 @@ impl App for AppState {
         }
         if self.self_update.want_download {
             self.self_update.want_download = false;
-            if self.self_update.downloaded_path.is_some() {
+            if self.self_update.downloaded_path.is_some() && self.self_update.install_after_download {
                 self.self_update.install_ready = true;
-            } else if let Some(info) = self.self_update.available.clone() {
-                if !self.self_update.downloading {
-                    self.self_update.downloading = true;
-                    self.self_update.busy = true;
-                    self.self_update.status = format!("正在下载并校验 v{}…", info.version);
-                    let tx = self.tx.clone();
-                    let waker = ui.waker();
-                    std::thread::spawn(move || {
-                        let r = updater::download_and_verify(&info, |_, _| {});
-                        let _ = tx.send(Msg::SelfUpdateReady(r));
-                        waker.wake();
-                    });
+            } else if self.self_update.downloaded_path.is_none() {
+                if let Some(info) = self.self_update.available.clone() {
+                    if !self.self_update.downloading {
+                        self.self_update.downloading = true;
+                        self.self_update.busy = true;
+                        self.self_update.error.clear();
+                        self.self_update.downloaded = 0;
+                        self.self_update.total = None;
+                        self.self_update.progress = None;
+                        self.self_update.status = format!("正在下载并校验 v{}…", info.version);
+                        let tx = self.tx.clone();
+                        let waker = ui.waker();
+                        let tx_progress = tx.clone();
+                        let waker_progress = waker.clone();
+                        std::thread::spawn(move || {
+                            let mut last = Instant::now() - Duration::from_millis(500);
+                            let r = updater::download_and_verify(&info, move |downloaded, total| {
+                                if last.elapsed() >= Duration::from_millis(120) {
+                                    last = Instant::now();
+                                    let _ = tx_progress.send(Msg::SelfUpdateProgress { downloaded, total });
+                                    waker_progress.wake();
+                                }
+                            });
+                            let _ = tx.send(Msg::SelfUpdateReady(r));
+                            waker.wake();
+                        });
+                    }
                 }
             }
         }
         if self.self_update.install_ready {
             self.self_update.install_ready = false;
+            self.self_update.installing = true;
             if let Some(path) = self.self_update.downloaded_path.clone() {
                 match updater::launch_installer(&path) {
                     Ok(()) => { ui.quit(); return; }
                     Err(e) => {
+                        self.self_update.installing = false;
                         self.self_update.error = e.clone();
                         self.self_update.status = "启动更新安装器失败".into();
                         self.notify(e, true);
                     }
                 }
+            } else {
+                self.self_update.installing = false;
             }
         }
 
@@ -777,31 +817,7 @@ impl App for AppState {
             });
         });
 
-        if self.self_update.show_update_dialog {
-            if let Some(info) = self.self_update.available.clone() {
-                ui.open_dialog("update_available");
-                let notes: String = info.notes.lines().take(5).collect::<Vec<_>>().join("\n");
-                let mut desc = format!("新版本 v{} 已发布。", info.version);
-                if !notes.trim().is_empty() { desc.push_str("\n"); desc.push_str(&notes.chars().take(320).collect::<String>()); desc.push('\n'); }
-                desc.push_str("\n是否前往「设置 → 更新」下载并安装？");
-                let confirmed = ui.alert_dialog("update_available", format!("发现新版本 v{}", info.version))
-                    .description(desc)
-                    .confirm("前往更新")
-                    .cancel("稍后")
-                    .confirmed();
-                if ui.dialog_dismissed("update_available") { self.self_update.show_update_dialog = false; }
-                if confirmed {
-                    self.self_update.show_update_dialog = false;
-                    self.page = Page::Settings;
-                    self.settings_page.section = 8;
-                    self.settings_page.scroll_to = Some(9);
-                    self.settings_page.jump_delay = 1;
-                    self.settings_page.query.clear();
-                }
-            } else {
-                self.self_update.show_update_dialog = false;
-            }
-        }
+        update_dialog(self, ui);
 
         if let Some((text, error)) = self.toast.take() {
             if error { ui.toast(&text).danger(); } else { ui.toast(&text).success(); }
@@ -877,6 +893,124 @@ impl App for AppState {
                 }
             }
         }
+    }
+}
+
+const RELEASES_URL: &str = "https://github.com/QIUZAIYOU/StackDeck/releases/latest";
+
+fn clean_note_text(s: &str) -> String {
+    s.replace("**", "").replace('`', "")
+}
+
+/// 把更新说明的 Markdown 文本排成标题、段落与项目符号列表。
+fn release_notes_ui(ui: &mut Ui<'_>, notes: &str) {
+    let t = ui.theme();
+    ui.text("更新说明").text_size(11.5).muted();
+    let text = if notes.trim().is_empty() { "尚未获取发布说明。" } else { notes };
+    ui.scroll().w_fill().max_h(210.0).children(|ui| {
+        ui.column().w_fill().gap(3.0).children(|ui| {
+            for line in text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).take(80) {
+                let bullet = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or_else(|| line.strip_prefix("+ "));
+                if let Some(rest) = bullet {
+                    let clean = clean_note_text(rest);
+                    ui.row().w_fill().gap(6.0).items_start().children(|ui| {
+                        let _ = ui.text("•").text_size(12.0).muted();
+                        ui.text(pages::wrap_long(&clean)).text_size(12.0).text_color(pages::ink2(&t)).w_fill().line_clamp(3);
+                    });
+                } else {
+                    let heading = line.starts_with('#');
+                    let clean = clean_note_text(line.trim_start_matches('#').trim_start());
+                    if heading {
+                        let _ = ui.text(pages::wrap_long(&clean)).text_size(12.5).font_semibold().text_color(t.foreground).w_fill();
+                    } else {
+                        ui.text(pages::wrap_long(&clean)).text_size(12.0).text_color(pages::ink2(&t)).w_fill();
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn update_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    if !app.self_update.show_update_dialog { return; }
+    let Some(info) = app.self_update.available.clone() else {
+        app.self_update.show_update_dialog = false;
+        return;
+    };
+    let downloading = app.self_update.downloading;
+    let installing = app.self_update.installing;
+    let error = app.self_update.error.clone();
+    let downloaded = app.self_update.downloaded_path.is_some();
+    let downloaded_now = app.self_update.downloaded;
+    let total = app.self_update.total;
+    let progress = app.self_update.progress;
+    let phase = if downloading { "downloading" } else if installing { "installing" } else if !error.is_empty() { "error" } else if downloaded { "downloaded" } else { "available" };
+    let mut close = false;
+    let mut action = 0u8; // 1 = 下载/重试，2 = 立即安装
+    ui.open_dialog("stackdeck_update");
+    let _ = ui.dialog("stackdeck_update").title("StackDeck 更新").children(|ui| {
+        let t = ui.theme();
+        ui.column().w_fill().gap(10.0).children(|ui| {
+            let head = match phase {
+                "downloading" => "正在下载更新",
+                "installing" => "正在安装更新",
+                "downloaded" => "新版本已就绪",
+                "error" => "更新没有完成",
+                _ => "发现新版本",
+            };
+            ui.row().w_fill().items_center().gap(8.0).children(|ui| {
+                ui.text(format!("{} v{}", head, info.version)).font_semibold().text_size(15.0);
+            });
+            ui.text(format!("当前版本 v{} → 新版本 v{}", env!("CARGO_PKG_VERSION"), info.version)).text_size(12.0).muted();
+            ui.container(Style::column().w_fill().gap(6.0).p(10.0).rounded(10.0).bg(t.muted).border(1.0, t.border)).children(|ui| {
+                release_notes_ui(ui, &info.notes);
+            });
+            let mb = |v: u64| format!("{:.1}", v as f64 / 1_048_576.0);
+            let status_text = match phase {
+                "downloading" => match total.filter(|t| *t > 0) {
+                    Some(t) => format!("正在下载更新包：{} / {} MB · {:.0}%", mb(downloaded_now), mb(t), progress.unwrap_or(0.0) * 100.0),
+                    None => format!("正在下载更新包：已下载 {} MB…", mb(downloaded_now)),
+                },
+                "installing" => "更新包已下载并通过签名校验，正在启动安装程序；StackDeck 会自动重启。".to_string(),
+                "downloaded" => "更新包已下载并通过签名校验，点击立即安装即可重启更新。".to_string(),
+                "error" => format!("更新没有完成：{}", if error.trim().is_empty() { "请稍后重试。".to_string() } else { error.clone() }),
+                _ => "下载并安装后会自动重启 StackDeck，安装过程不需要再手动确认。".to_string(),
+            };
+            let status_color = if phase == "error" { Color::hex(0xE0786A) } else { t.muted_foreground };
+            ui.text(pages::wrap_long(&status_text)).text_size(12.0).text_color(status_color).w_fill();
+            if downloading { ui.progress(progress.map(|p| p as f64)); }
+            if installing { ui.progress(Some(1.0)); }
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                let later = if downloading || installing { "后台继续" } else { "稍后" };
+                if ui.button(later).outline().clicked() { close = true; }
+                if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
+                    stackcore::util::open_url(RELEASES_URL);
+                }
+                ui.spacer();
+                let (label, enabled) = if downloading { ("正在下载…", false) }
+                    else if installing { ("正在安装…", false) }
+                    else if phase == "downloaded" { ("立即安装", true) }
+                    else if phase == "error" { ("重试下载", true) }
+                    else { ("下载并安装", true) };
+                if ui.button(label).primary().disabled(!enabled).loading(downloading || installing).clicked() {
+                    action = if phase == "downloaded" { 2 } else { 1 };
+                }
+            });
+        });
+    });
+    if close { ui.close_dialog("stackdeck_update"); app.self_update.show_update_dialog = false; }
+    else if ui.dialog_dismissed("stackdeck_update") { app.self_update.show_update_dialog = false; }
+    if action == 1 {
+        app.self_update.error.clear();
+        app.self_update.installing = false;
+        app.self_update.install_after_download = true;
+        app.self_update.busy = true;
+        app.self_update.status = format!("准备下载 v{}…", info.version);
+        app.self_update.want_download = true;
+    } else if action == 2 {
+        app.self_update.error.clear();
+        app.self_update.install_ready = true;
+        app.self_update.installing = true;
     }
 }
 
