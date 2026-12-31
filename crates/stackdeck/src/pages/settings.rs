@@ -19,11 +19,14 @@ pub struct SettingsState {
     pub dirs_ready: bool,
     /// 从其他页面跳到某个设置分组时，先等布局稳定一帧再滚动。
     pub jump_delay: u8,
+    pub repair_copy: String,
+    pub login_status: String,
+    pub login_status_loaded: bool,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
-        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false, jump_delay: 0 }
+        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false, jump_delay: 0, repair_copy: String::new(), login_status: String::new(), login_status_loaded: false }
     }
 }
 
@@ -122,7 +125,7 @@ const CARD_KEYS: [&str; 14] = [
     "StackDeck 更新 新版本 下载并安装 发布说明",
     "关于 版本 数据目录 程序数量 许可",
     "诊断日志 日志目录 日志文件 打开日志 清空日志",
-    "启动与托盘 开机自启 计划任务 托盘 启动",
+    "启动与托盘 开机自启 计划任务 托盘 启动 修复安装登记 快捷方式 图标 卸载登记 登录启动项",
 ];
 
 fn group_cards(i: usize) -> &'static [usize] {
@@ -146,6 +149,10 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         app.settings_page.data_dir_input = stackcore::paths::data_dir().to_string_lossy().to_string();
         app.settings_page.repo_dir_input = stackcore::paths::repo_dir().to_string_lossy().to_string();
         app.settings_page.dirs_ready = true;
+    }
+    if !app.settings_page.login_status_loaded {
+        app.settings_page.login_status_loaded = true;
+        crate::spawn_job(ui, &app.tx, || Msg::AutostartStatus(crate::autostart::status_text()));
     }
     let q = app.settings_page.query.trim().to_lowercase();
     let card_vis: [bool; 14] = std::array::from_fn(|i| q.is_empty() || CARD_KEYS[i].to_lowercase().contains(&q));
@@ -408,11 +415,19 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                     anchor_card(ui, target, 13, &mut positions, card_vis[13], "启动与托盘", "", |ui| {
-                        setting_row(ui, "随 Windows 启动", "优先创建登录计划任务（最高权限、驻留托盘）；失败回退到当前用户 HKCU Run 项。", |ui| {
+                        setting_row_ctl(ui, "登录 Windows 后自动启动 StackDeck", "登记当前用户的登录计划任务，登录后以最高权限自动启动（带 --tray 参数）并驻留托盘；关闭后不会开机启动，也不影响手动打开。", 160.0, |ui| {
                             switch(ui, &mut app.settings_page.draft.start_with_windows);
                         });
-                        setting_row(ui, "关闭窗口时退回托盘", "关闭主窗口时只隐藏到托盘；从托盘菜单选择「退出」才会退出程序。", |ui| {
-                            switch(ui, &mut app.settings_page.draft.autostart_tray);
+                        let login_text = if app.settings_page.login_status.is_empty() { "正在读取登录启动项状态…".to_string() } else { app.settings_page.login_status.clone() };
+                        setting_row_ctl(ui, "登录启动项状态", &login_text, 0.0, |_ui| {});
+                        let repair_base = "重建桌面与开始菜单快捷方式（含图标）、卸载登记、应用搜索登记和登录启动项。如果快捷方式图标异常、卸载其他副本后系统搜不到 StackDeck 或开机自启失败，点这里修复。";
+                        let repair_desc = if app.settings_page.repair_copy.is_empty() { repair_base.to_string() } else { format!("{} {}", repair_base, app.settings_page.repair_copy) };
+                        setting_row_ctl(ui, "修复安装登记", &repair_desc, 140.0, |ui| {
+                            if ui.button("修复安装登记").outline().small().disabled(app.settings_page.busy).loading(app.settings_page.busy).clicked() {
+                                app.settings_page.busy = true;
+                                app.settings_page.repair_copy = "正在修复安装登记与图标…".into();
+                                crate::spawn_job(ui, &app.tx, || Msg::RepairInstall(crate::repair::repair_install_registration()));
+                            }
                         });
                     });
 

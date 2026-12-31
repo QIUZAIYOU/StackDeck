@@ -62,6 +62,17 @@ pub fn migrate_legacy_if_needed() {
     }
 }
 
+/// 供设置页读取当前登录启动项状态（不修改任何登记）。
+pub fn status_text() -> String {
+    if task_exists() {
+        "已登记登录计划任务：登录后自动启动并驻留托盘。".into()
+    } else if registry::get_str("HKCU", STARTUP_KEY, "StackDeck").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+        "已登记当前用户的登录启动项（计划任务未登记）。".into()
+    } else {
+        "当前用户没有 StackDeck 登录启动项。".into()
+    }
+}
+
 pub fn apply(enabled: bool) -> Result<String, String> {
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("找不到程序路径：{e}"))?;

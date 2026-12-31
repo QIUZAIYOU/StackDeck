@@ -2,6 +2,7 @@
 
 mod autostart;
 mod pages;
+mod repair;
 mod theme;
 mod updater;
 
@@ -77,6 +78,8 @@ pub enum Msg {
     InstallProgress { repo: String, source_id: String, step: u8, message: String },
     InstallDone { repo: String, program: String, result: Result<String, String> },
     MirrorLatency(Vec<(String, String)>),
+    AutostartStatus(String),
+    RepairInstall(Result<String, String>),
 }
 
 pub struct AppState {
@@ -287,6 +290,22 @@ impl AppState {
                     }
                     self.need_reload = true;
                 }
+            }
+            Msg::AutostartStatus(text) => { self.settings_page.login_status = text; }
+            Msg::RepairInstall(r) => {
+                self.settings_page.busy = false;
+                self.settings_page.login_status_loaded = false;
+                match r {
+                    Ok(text) => {
+                        self.settings_page.repair_copy = text.clone();
+                        self.notify(text, false);
+                    }
+                    Err(e) => {
+                        self.settings_page.repair_copy = format!("修复失败：{e}");
+                        self.notify(format!("修复安装登记失败：{e}"), true);
+                    }
+                }
+                self.need_reload = true;
             }
             Msg::MirrorLatency(list) => {
                 self.discover.mirror_testing = false;
