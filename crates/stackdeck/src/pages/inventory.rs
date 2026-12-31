@@ -670,7 +670,9 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "操作存根", "历史与回滚",
         "每次升级、卸载、迁移和驱动操作都会留下记录，写清改了什么、结果如何，以及能不能回滚。",
         |ui| {
-            if ui.button("刷新").outline().icon(IconName::Refresh).loading(app.loading).clicked() { app.need_reload = true; }
+            if ui.button("查看还原点").outline().icon(IconName::History).clicked() {
+                let _ = stackcore::util::quiet_command("rstrui.exe").spawn();
+            }
             if ui.button("创建系统还原点").primary().icon(IconName::ShieldCheck).clicked() {
                 crate::spawn_job(ui, &app.tx, || match stackcore::features::restore_point("StackDeck 手动备份") {
                     Ok(m) => Msg::Done(Ok(m)), Err(e) => Msg::Done(Err(format!("创建还原点失败：{e}")))
@@ -739,6 +741,9 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     if !(h.rollback_state == "available" && h.undo.is_some()) {
                         ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("这条记录没有可用的回滚快照。").text_size(12.0).muted(); });
                     }
+                    callout(ui, "回滚会关掉正在跑的程序再动手。没保存的文档会丢，先自己存一下。", false, true);
+                    ui.text("系统还原点").text_size(12.0).font_semibold();
+                    ui.text("可在 Windows 系统还原中查看最近一次的自动还原点与占用量。").text_sm().muted();
                 });
             } else {
                 panel(ui, "", "", |ui| empty_state(ui, "还没有选中记录", "在左侧点一条操作记录查看详情。"));
@@ -810,7 +815,13 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 if list.is_empty() { empty_state(ui, "还没有操作记录", "升级、卸载、迁移等操作会写入这里。"); return; }
                 ui.scroll().w_fill().max_h(620.0).children(|ui| {
                     ui.column().w_fill().gap(12.0).children(|ui| {
+                        let mut last_date = String::new();
                         for h in &list {
+                            let date = super::format_time(h.created).chars().take(10).collect::<String>();
+                            if date != last_date {
+                                ui.row().w_fill().items_center().children(|ui| { ui.text(&date).text_sm().font_semibold(); ui.spacer(); });
+                                last_date = date;
+                            }
                             let color = if h.result == "ok" { Tone::Ok } else if h.result == "warn" { Tone::Warn } else { Tone::Danger };
                             let (_, fg) = super::tag_colors(&ui.theme(), color);
                             ui.row().w_fill().gap(10.0).items_start().children(|ui| {
