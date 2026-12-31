@@ -12,20 +12,42 @@ const UNINSTALL_VIEWS: [(&str, &str, bool); 3] = [
 
 
 const LIST_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
-static LIST_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<Program>)>>> = std::sync::OnceLock::new();
+static LIST_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, u64, Vec<Program>)>>> = std::sync::OnceLock::new();
+static LIST_SCAN: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+static LIST_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 写操作（卸载、迁移、安装、升级）或手动强制刷新后调用，下一次读取重新枚举。
+/// 写操作（卸载、迁移、安装、升级）或手动强制刷新后调用，下一次读取重新枚举。只标记失效，不等待正在进行的枚举。
 pub fn invalidate_cache() {
-    if let Some(lock) = LIST_CACHE.get() { if let Ok(mut g) = lock.lock() { *g = None; } }
+    LIST_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Some(lock) = LIST_CACHE.get() {
+        if let Ok(mut g) = lock.try_lock() { *g = None; }
+    }
 }
 
-/// 读取程序清单：30 秒内复用同一份真实枚举结果。锁在枚举期间持有，因此并发调用只会真正枚举一次，其余等待同一结果。
+/// 读取程序清单：30 秒内复用同一份真实枚举结果。枚举只由一个线程执行，其余调用等待扫描锁；
+/// 缓存锁只在读写结果时短暂持有，界面线程调用 invalidate_cache 不会被耗时枚举阻塞。
 pub fn list_programs() -> std::result::Result<Vec<Program>, String> {
-    let lock = LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-    let mut guard = lock.lock().map_err(|_| "程序清单缓存锁失效".to_string())?;
-    if let Some((at, ref cached)) = *guard { if at.elapsed() < LIST_CACHE_TTL { return Ok(cached.clone()); } }
+    use std::sync::atomic::Ordering;
+    let cache = LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let gen = LIST_GENERATION.load(Ordering::SeqCst);
+    {
+        let g = cache.lock().map_err(|_| "程序清单缓存锁失效".to_string())?;
+        if let Some((at, entry_gen, cached)) = &*g {
+            if *entry_gen == gen && at.elapsed() < LIST_CACHE_TTL { return Ok(cached.clone()); }
+        }
+    }
+    let scan = LIST_SCAN.get_or_init(|| std::sync::Mutex::new(()));
+    let _scan = scan.lock().map_err(|_| "程序清单扫描锁失效".to_string())?;
+    let gen = LIST_GENERATION.load(Ordering::SeqCst);
+    {
+        let g = cache.lock().map_err(|_| "程序清单缓存锁失效".to_string())?;
+        if let Some((at, entry_gen, cached)) = &*g {
+            if *entry_gen == gen && at.elapsed() < LIST_CACHE_TTL { return Ok(cached.clone()); }
+        }
+    }
     let fresh = list_programs_uncached()?;
-    *guard = Some((std::time::Instant::now(), fresh.clone()));
+    let mut g = cache.lock().map_err(|_| "程序清单缓存锁失效".to_string())?;
+    *g = Some((std::time::Instant::now(), gen, fresh.clone()));
     Ok(fresh)
 }
 
@@ -298,7 +320,7 @@ mod tests {
     #[test]
     fn fresh_inventory_cache_is_reused_and_invalidation_clears_it() {
         let lock = LIST_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-        *lock.lock().unwrap() = Some((std::time::Instant::now(), vec![Program { name: "__cache_probe__".into(), ..Default::default() }]));
+        *lock.lock().unwrap() = Some((std::time::Instant::now(), LIST_GENERATION.load(std::sync::atomic::Ordering::SeqCst), vec![Program { name: "__cache_probe__".into(), ..Default::default() }]));
         let got = list_programs().unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].name, "__cache_probe__");

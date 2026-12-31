@@ -44,18 +44,6 @@ fn prov_tag(p: &Program) -> Option<(&'static str, Tone)> {
     }
 }
 
-fn latest_for(app: &AppState, p: &Program) -> Option<String> {
-    for s in &app.db.sources {
-        if s.status != "ok" { continue; }
-        if stackcore::updates::installed_program_for(s, std::slice::from_ref(p)).is_some()
-            && stackcore::updates::is_newer(&p.version, &s.latest_version)
-        {
-            return Some(s.latest_version.clone());
-        }
-    }
-    None
-}
-
 struct SoftData {
     id: String, name: String, version: String, latest: Option<String>, sub: String,
     prov: Option<(&'static str, Tone)>, traced: bool, running: bool, location: String,
@@ -92,7 +80,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut rows: Vec<SoftData> = Vec::new();
     let q = app.software.query.trim().to_lowercase();
     for p in &app.programs {
-        let latest = latest_for(app, p);
+        let latest = app.latest_versions.get(&p.id).cloned();
         if !super::app_matches_filter(p, app.software.filter) { continue; }
         if !q.is_empty() && !p.name.to_lowercase().contains(&q) && !p.publisher.to_lowercase().contains(&q) && !p.install_location.to_lowercase().contains(&q) && !p.version.to_lowercase().contains(&q) { continue; }
         rows.push(SoftData {
@@ -251,21 +239,30 @@ pub(crate) fn check_all_sources() -> Result<String, String> {
     let token = stackcore::features::stored_github_token();
     let mut n = 0usize;
     if !db.sources.is_empty() {
+        // 限制同时核对的线程数，避免几十个网络请求同时压上来拖慢整机与界面。
+        let workers = db.sources.len().min(8).max(1);
+        let chunk = (db.sources.len() + workers - 1) / workers;
         let checked: Vec<GithubSource> = std::thread::scope(|scope| {
-            let handles: Vec<_> = db.sources.iter().map(|s| {
-                let s = s.clone(); let tok = token.clone();
-                scope.spawn(move || stackcore::updates::check_source(&s, tok.as_deref()))
+            let handles: Vec<_> = db.sources.chunks(chunk).map(|part| {
+                let part: Vec<GithubSource> = part.to_vec();
+                let tok = token.clone();
+                scope.spawn(move || part.into_iter().map(|s| stackcore::updates::check_source(&s, tok.as_deref())).collect::<Vec<_>>())
             }).collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
         });
         let mut fresh = store::load();
         for c in checked { if let Some(slot) = fresh.sources.iter_mut().find(|s| s.id == c.id) { *slot = c; n += 1; } }
         let _ = store::save(&fresh);
     }
     if !db.web_sources.is_empty() {
+        let workers = db.web_sources.len().min(8).max(1);
+        let chunk = (db.web_sources.len() + workers - 1) / workers;
         let checked: Vec<store::WebSource> = std::thread::scope(|scope| {
-            let handles: Vec<_> = db.web_sources.iter().map(|s| { let s = s.clone(); scope.spawn(move || stackcore::web_updates::check_source(&s)) }).collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+            let handles: Vec<_> = db.web_sources.chunks(chunk).map(|part| {
+                let part: Vec<store::WebSource> = part.to_vec();
+                scope.spawn(move || part.into_iter().map(|s| stackcore::web_updates::check_source(&s)).collect::<Vec<_>>())
+            }).collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
         });
         let mut fresh = store::load();
         for c in checked { if let Some(slot) = fresh.web_sources.iter_mut().find(|s| s.id == c.id) { *slot = c; n += 1; } }

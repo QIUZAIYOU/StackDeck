@@ -17,11 +17,13 @@ pub struct SettingsState {
     pub data_dir_input: String,
     pub repo_dir_input: String,
     pub dirs_ready: bool,
+    /// 从其他页面跳到某个设置分组时，先等布局稳定一帧再滚动。
+    pub jump_delay: u8,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
-        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false }
+        Self { draft: Settings::default(), synced: false, busy: false, token: String::new(), section: 0, scroll_to: None, query: String::new(), data_dir_input: String::new(), repo_dir_input: String::new(), dirs_ready: false, jump_delay: 0 }
     }
 }
 
@@ -184,7 +186,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         });
         // 右侧设置卡片列：独立滚动，左侧分组固定（设计稿 .side-nav sticky）
         ui.column().w_fill().h_fill().children(|ui| {
-            let target = app.settings_page.scroll_to;
+            let jump_delay = app.settings_page.jump_delay;
+            let target = if jump_delay > 0 { None } else { app.settings_page.scroll_to };
             let mut positions: Vec<(usize, f32)> = Vec::new();
             let (_, area) = ui.scroll().w_fill().h_fill().children_with_response(|ui| {
             ui.column().w_fill().gap(14.0).pr(12.0).pb(26.0).children(|ui| {
@@ -427,28 +430,34 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             });
             });
             });
-            // 分组点击：把目标卡片滚到视口顶部（留 6px 余量）
-            let viewport_y = area.rect().y;
-            if let Some(want) = target {
-                if let Some((_, y)) = positions.iter().find(|(i, _)| *i == want) {
-                    let current = ui.scroll_offset(&area);
-                    let offset = (*y - viewport_y + current - 6.0).max(0.0);
-                    ui.set_scroll_offset(&area, offset);
-                }
-            } else if !q.is_empty() {
-                // 搜索过滤时停留在当前高亮，不随滚动改写
+            if jump_delay > 0 {
+                // 首次进入设置页时卡片位置还未完成布局，保留目标，下一帧再滚动。
+                app.settings_page.jump_delay -= 1;
+                ui.request_repaint_after(std::time::Duration::from_millis(30));
             } else {
-                // 滚动跟随：以视口上缘 +24px 为基准，取最后一个已到达的分组
-                let probe = viewport_y + 24.0;
-                let mut active = 0usize;
-                for (g, &card_idx) in CARD_ANCHORS.iter().enumerate() {
-                    if let Some((_, y)) = positions.iter().find(|(i, _)| *i == card_idx) {
-                        if *y <= probe { active = g; }
+                // 分组点击：把目标卡片滚到视口顶部（留 6px 余量）
+                let viewport_y = area.rect().y;
+                if let Some(want) = target {
+                    if let Some((_, y)) = positions.iter().find(|(i, _)| *i == want) {
+                        let current = ui.scroll_offset(&area);
+                        let offset = (*y - viewport_y + current - 6.0).max(0.0);
+                        ui.set_scroll_offset(&area, offset);
                     }
+                } else if !q.is_empty() {
+                    // 搜索过滤时停留在当前高亮，不随滚动改写
+                } else {
+                    // 滚动跟随：以视口上缘 +24px 为基准，取最后一个已到达的分组
+                    let probe = viewport_y + 24.0;
+                    let mut active = 0usize;
+                    for (g, &card_idx) in CARD_ANCHORS.iter().enumerate() {
+                        if let Some((_, y)) = positions.iter().find(|(i, _)| *i == card_idx) {
+                            if *y <= probe { active = g; }
+                        }
+                    }
+                    if app.settings_page.section != active { app.settings_page.section = active; }
                 }
-                if app.settings_page.section != active { app.settings_page.section = active; }
+                app.settings_page.scroll_to = None;
             }
         });
     });
-    app.settings_page.scroll_to = None;
 }

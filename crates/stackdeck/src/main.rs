@@ -53,6 +53,8 @@ pub struct Snapshot {
     pub db: store::Db,
     pub programs: Vec<Program>,
     pub repo: Vec<RepoItem>,
+    pub pending_notify: Option<(String, String)>,
+    pub latest: std::collections::HashMap<String, String>,
 }
 
 pub enum Msg {
@@ -74,6 +76,7 @@ pub enum Msg {
     SourceGuesses(Vec<(String, String, String)>),
     InstallProgress { repo: String, source_id: String, step: u8, message: String },
     InstallDone { repo: String, program: String, result: Result<String, String> },
+    MirrorLatency(Vec<(String, String)>),
 }
 
 pub struct AppState {
@@ -82,6 +85,9 @@ pub struct AppState {
     pub page: Page,
     pub started: bool,
     pub loading: bool,
+    pub snapshot_busy: bool,
+    pub latest_versions: std::collections::HashMap<String, String>,
+    pub waker: Option<cpui::Waker>,
     pub need_reload: bool,
     pub toast: Option<(String, bool)>,
     pub appearance_dirty: bool,
@@ -122,6 +128,9 @@ impl AppState {
             page: Page::Discover,
             started: false,
             loading: false,
+            snapshot_busy: false,
+            latest_versions: std::collections::HashMap::new(),
+            waker: None,
             need_reload: false,
             toast: None,
             appearance_dirty: false,
@@ -161,29 +170,18 @@ impl AppState {
         match msg {
             Msg::Snapshot(Ok(s)) => {
                 self.loading = false;
+                self.snapshot_busy = false;
                 self.db = s.db;
                 self.programs = s.programs;
                 self.repo = s.repo;
+                self.latest_versions = s.latest;
+                if let Some(n) = s.pending_notify { self.pending_notify = Some(n); }
                 self.settings_page.sync(&self.db.settings);
                 self.appearance_dirty = true;
-                let (gh, web, wg, ch, sk) = update_counts(&self.db);
-                let total = gh + web + wg + ch + sk;
-                if total > 0 && self.db.settings.desktop_notify {
-                    let sig = format!("{total}:{gh}:{web}:{wg}:{ch}:{sk}");
-                    if sig != self.db.settings.notify_last_signature {
-                        self.pending_notify = Some((
-                            format!("发现 {} 个软件更新", total),
-                            format!("GitHub {} · 网页 {} · Winget {} · Chocolatey {} · Scoop {}", gh, web, wg, ch, sk),
-                        ));
-                        self.db.settings.notify_last_signature = sig.clone();
-                        let mut db = store::load();
-                        db.settings.notify_last_signature = sig;
-                        let _ = store::save(&db);
-                    }
-                }
             }
             Msg::Snapshot(Err(e)) => {
                 self.loading = false;
+                self.snapshot_busy = false;
                 self.notify(format!("读取本机数据失败：{e}"), true);
             }
             Msg::Feed(v) => self.discover.on_feed(v),
@@ -290,6 +288,10 @@ impl AppState {
                     self.need_reload = true;
                 }
             }
+            Msg::MirrorLatency(list) => {
+                self.discover.mirror_testing = false;
+                self.discover.mirror_latency = list.into_iter().collect();
+            }
             Msg::SourceGuesses(list) => {
                 self.sources.busy = false;
                 let n = list.len();
@@ -384,14 +386,49 @@ pub fn start_self_update_check(ui: &mut Ui<'_>, app: &mut AppState, manual: bool
 }
 
 fn spawn_snapshot(ui: &mut Ui<'_>, app: &mut AppState) {
+    if app.snapshot_busy { return; }
+    app.snapshot_busy = true;
     app.loading = true;
     let tx = app.tx.clone();
     let waker = ui.waker();
     std::thread::spawn(move || {
-        let db = store::load();
-        let programs = stackcore::inventory::list_programs().unwrap_or_default();
-        let repo = store::index_repo();
-        let _ = tx.send(Msg::Snapshot(Ok(Snapshot { db, programs, repo })));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut db = store::load();
+            let programs = stackcore::inventory::list_programs().unwrap_or_default();
+            let repo = store::index_repo();
+            let mut pending_notify = None;
+            let (gh, web, wg, ch, sk) = update_counts(&db);
+            let total = gh + web + wg + ch + sk;
+            if total > 0 && db.settings.desktop_notify {
+                let sig = format!("{total}:{gh}:{web}:{wg}:{ch}:{sk}");
+                if sig != db.settings.notify_last_signature {
+                    pending_notify = Some((
+                        format!("发现 {} 个软件更新", total),
+                        format!("GitHub {} · 网页 {} · Winget {} · Chocolatey {} · Scoop {}", gh, web, wg, ch, sk),
+                    ));
+                    db.settings.notify_last_signature = sig;
+                    let _ = store::save(&db);
+                }
+            }
+            let mut latest = std::collections::HashMap::new();
+            for p in &programs {
+                for s in &db.sources {
+                    if s.status != "ok" { continue; }
+                    if stackcore::updates::installed_program_for(s, std::slice::from_ref(p)).is_some()
+                        && stackcore::updates::is_newer(&p.version, &s.latest_version)
+                    {
+                        latest.insert(p.id.clone(), s.latest_version.clone());
+                        break;
+                    }
+                }
+            }
+            Snapshot { db, programs, repo, pending_notify, latest }
+        }));
+        let msg = match result {
+            Ok(s) => Msg::Snapshot(Ok(s)),
+            Err(_) => Msg::Snapshot(Err("刷新本机数据时出现异常".into())),
+        };
+        let _ = tx.send(msg);
         waker.wake();
     });
 }
@@ -419,13 +456,14 @@ impl App for AppState {
         while let Ok(msg) = self.rx.try_recv() {
             self.handle(msg);
         }
+        if self.waker.is_none() { self.waker = Some(ui.waker()); }
         if !self.started {
             self.started = true;
             spawn_snapshot(ui, self);
             let tx = self.tx.clone();
             pages::discover::load_feed(ui, &tx, &mut self.discover);
         }
-        if self.need_reload {
+        if self.need_reload && !self.snapshot_busy {
             self.need_reload = false;
             spawn_snapshot(ui, self);
         }
@@ -500,7 +538,7 @@ impl App for AppState {
         if !self.bg_paused && !self.bg_check_busy {
             let now = Instant::now();
             if now >= self.next_bg_check {
-                let interval = Duration::from_secs(store::load().settings.check_interval_hours.max(1) as u64 * 3600);
+                let interval = Duration::from_secs(self.db.settings.check_interval_hours.max(1) as u64 * 3600);
                 self.next_bg_check = now + interval;
                 self.bg_check_busy = true;
                 let tx = self.tx.clone();
@@ -712,7 +750,9 @@ impl App for AppState {
 
     fn close_requested(&mut self, _window: Window) -> bool {
         if self.db.settings.autostart_tray && self.tray.is_some() {
+            // 关闭窗口时退回托盘：refused 后框架不会调用 update，需要主动唤醒一次处理隐藏。
             self.pending_hide = true;
+            if let Some(waker) = &self.waker { waker.wake(); }
             false
         } else {
             true
@@ -789,7 +829,7 @@ fn main() -> Result<(), cpui::Error> {
             None
         }
     };
-    autostart::migrate_legacy_if_needed();
+    std::thread::spawn(|| autostart::migrate_legacy_if_needed());
     let db = store::load();
     let appearance = theme::appearance(&db.settings.theme);
     let start_hidden = std::env::args().any(|a| a == "--tray");

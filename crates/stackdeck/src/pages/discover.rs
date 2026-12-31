@@ -55,6 +55,8 @@ pub struct DiscoveryState {
     pub install_percent: Option<f64>,
     pub install_started: Option<Instant>,
     pub install_elapsed: Option<Duration>,
+    pub mirror_latency: std::collections::HashMap<String, String>,
+    pub mirror_testing: bool,
 }
 
 impl Default for DiscoveryState {
@@ -104,6 +106,8 @@ impl Default for DiscoveryState {
             install_percent: None,
             install_started: None,
             install_elapsed: None,
+            mirror_latency: std::collections::HashMap::new(),
+            mirror_testing: false,
         }
     }
 }
@@ -282,7 +286,7 @@ fn card(ui: &mut Ui<'_>, item: &DiscoveryItem, installed: Option<&str>, in_sourc
         .shadow(6.0, 1.0, cpui::Color::hex(0x0D1E18).alpha(if t.is_dark() { 0.3 } else { 0.05 }));
     ui.container(style).children(|ui| {
         // disc-card-top：40×40 封面 + 名称/仓库
-        ui.row().w_fill().gap(10.0).items_start().children(|ui| {
+        ui.row().w_fill().gap(10.0).items_start().min_h(40.0).children(|ui| {
             let tone = ACCENTS[(item.repo.len() + item.program.len()) % ACCENTS.len()];
             let (cover_bg, cover_fg) = cover_colors(&t, tone);
             ui.container(Style::row().w(40.0).h(40.0).center().rounded(11.0).bg(cover_bg).border(1.0, cover_bg))
@@ -301,18 +305,18 @@ fn card(ui: &mut Ui<'_>, item: &DiscoveryItem, installed: Option<&str>, in_sourc
             });
         });
         // disc-card-desc：两行，12px，最小高度 36
-        ui.container(Style::row().w_fill().min_h(36.0)).children(|ui| {
+        ui.container(Style::row().w_fill().h(36.0)).children(|ui| {
             let desc_color = super::ink2(&t);
             let desc_text = if item.description.is_empty() { "暂无简介".to_string() } else { item.description.clone() };
-            ui.text(super::wrap_long(&desc_text)).text_size(12.0).text_color(desc_color).w_fill();
+            ui.text(super::wrap_long(&desc_text)).text_size(12.0).text_color(desc_color).w_fill().line_clamp(2);
         });
         // disc-card-tags
-        ui.row().w_fill().gap(4.0).items_center().children(|ui| {
+        ui.row().w_fill().h(22.0).gap(4.0).items_center().children(|ui| {
             for tp in item.topics.iter().take(2) { tag(ui, topic_label(tp), Tone::Neutral); }
             if !item.license.is_empty() { tag(ui, &item.license, Tone::Neutral); }
         });
         // disc-card-meta：stars / 版本+日期
-        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+        ui.row().w_fill().h(17.0).gap(8.0).items_center().children(|ui| {
             ui.text(format!("★ {}", stars_text(item.stars))).text_size(11.5).muted();
             ui.spacer();
             let ver = if item.latest_version.is_empty() { "等待刷新".to_string() }
@@ -321,7 +325,7 @@ fn card(ui: &mut Ui<'_>, item: &DiscoveryItem, installed: Option<&str>, in_sourc
         });
         // disc-card-foot：状态 + 操作
         ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+        ui.row().w_fill().h(28.0).gap(8.0).items_center().children(|ui| {
             let (dot_color, status) = if item.status == "error" { (cpui::Color::hex(0xE0786A), "读取失败".to_string()) }
                 else if in_source { (cpui::Color::hex(0x35E0A4), "在更新源".to_string()) }
                 else if let Some(v) = installed { (cpui::Color::hex(0x35E0A4), format!("已装 {} · x64 安装包", v)) }
@@ -616,6 +620,49 @@ fn collection_row(ui: &mut Ui<'_>, icon: IconName, label: &str, count: usize, on
     resp.clicked()
 }
 
+fn probe_mirrors() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (key, url) in [("direct", "https://github.com"), ("ghfast", "https://ghfast.top"), ("ghproxy", "https://gh-proxy.com")] {
+        let start = Instant::now();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
+        match agent.get(url).header("User-Agent", "StackDeck").call() {
+            Ok(_) => out.push((key.to_string(), format!("{} ms", start.elapsed().as_millis()))),
+            Err(_) => out.push((key.to_string(), "不可用".to_string())),
+        }
+    }
+    out
+}
+
+fn mirror_row(ui: &mut Ui<'_>, name: &str, badge: Option<(&str, Tone)>, sub: &str, latency: &str, on: bool) -> bool {
+    let t = ui.theme();
+    let bg = if on { super::signal_soft(&t) } else { cpui::Color::hex(0xFFFFFF).alpha(0.0) };
+    let border = if on { super::signal_border(&t) } else { cpui::Color::hex(0xFFFFFF).alpha(0.0) };
+    let hover_bg = if on { bg } else { t.muted };
+    let (_, resp) = ui.container(Style::row().w_fill().gap(8.0).items_center().px(8.0).py(6.0).rounded(8.0).bg(bg).border(1.0, border))
+        .hover(move |s| s.bg(hover_bg))
+        .children_with_response(|ui| {
+            ui.container(Style::row().w(14.0).h(14.0).center().rounded(7.0).border(1.5, if on { super::signal_ink(&t) } else { t.border_strong }))
+                .children(|ui| { if on { ui.container(Style::row().w(7.0).h(7.0).rounded(4.0).bg(super::signal_ink(&t))); } });
+            ui.column().w_fill().gap(1.0).children(|ui| {
+                ui.row().gap(5.0).items_center().children(|ui| {
+                    ui.text(name).text_size(12.5).text_color(t.foreground);
+                    if let Some((txt, tone)) = badge { tag(ui, txt, tone); }
+                });
+                ui.text(sub).text_size(11.0).muted().truncate();
+            });
+            ui.text(latency).text_size(11.0).mono().muted().truncate();
+        });
+    resp.clicked()
+}
+
+fn open_network_settings(app: &mut AppState) {
+    app.page = Page::Settings;
+    app.settings_page.section = 6;
+    app.settings_page.scroll_to = Some(7);
+    app.settings_page.jump_delay = 1;
+    app.settings_page.query.clear();
+}
+
 fn sidebar(app: &mut AppState, ui: &mut Ui<'_>) {
     let feed = app.discover.feed.clone();
     let saved_n = app.discover.saved.len();
@@ -652,24 +699,63 @@ fn sidebar(app: &mut AppState, ui: &mut Ui<'_>) {
         }
         if let Some(repo) = open { let tx = app.tx.clone(); open_detail(ui, &tx, &mut app.discover, &repo); }
     });
-    // 下载镜像
-    let mirror = app.db.settings.mirror_url.trim().to_string();
+    // 下载镜像（对齐设计稿：镜像清单 + 单选 + 测速；选择即时保存）
+    let mirror = app.db.settings.mirror_url.trim().trim_end_matches('/').to_string();
+    let selected_mirror = if mirror.is_empty() { "direct" }
+        else if mirror.starts_with("https://ghfast.top") { "ghfast" }
+        else if mirror.starts_with("https://gh-proxy.com") { "ghproxy" }
+        else { "custom" };
     super::card(ui, "下载镜像", "仅加速，仍校验", |ui| {
-        if !mirror.is_empty() {
-            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                super::live_dot(ui, Tone::Ok);
-                ui.column().w_fill().gap(1.0).children(|ui| { ui.row().gap(5.0).children(|ui| { ui.text("已配置下载镜像").text_sm(); tag(ui, "当前", Tone::Warn); }); ui.text(&mirror).text_sm().muted().truncate(); });
-            });
+        let latency = app.discover.mirror_latency.clone();
+        let mut pick: Option<String> = None;
+        let rows: [(&str, &str, Option<(&str, Tone)>, &str); 4] = [
+            ("direct", "", Some(("官方", Tone::Ok)), "release-assets.githubusercontent.com"),
+            ("ghfast", "https://ghfast.top/", Some(("社区", Tone::Warn)), "{url} 代理模板"),
+            ("ghproxy", "https://gh-proxy.com/", Some(("社区", Tone::Warn)), "{url} 代理模板"),
+            ("custom", "", None, "使用 {url} / {owner} / {repo} / {ref} / {path}"),
+        ];
+        let names = ["直连 GitHub", "ghfast.top", "gh-proxy.com", "自定义模板"];
+        for (i, (key, prefix, badge, sub)) in rows.iter().enumerate() {
+            let on = selected_mirror == *key;
+            let lat = if *key == "custom" { if on { "自定义".to_string() } else { "未配置".to_string() } }
+                else { latency.get(*key).cloned().unwrap_or_else(|| "— ms".to_string()) };
+            if mirror_row(ui, names[i], *badge, sub, &lat, on) {
+                if *key == "custom" { open_network_settings(app); } else { pick = Some(prefix.to_string()); }
+            }
         }
+        let mut open_settings = false;
         ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-            super::live_dot(ui, if mirror.is_empty() { Tone::Ok } else { Tone::Neutral });
-            ui.column().w_fill().gap(1.0).children(|ui| { ui.row().gap(5.0).children(|ui| { ui.text("直连 GitHub").text_sm(); tag(ui, "官方", Tone::Ok); }); ui.text("release-assets.githubusercontent.com").text_sm().muted().truncate(); });
-        });
-        ui.row().gap(8.0).items_center().children(|ui| {
-            if ui.button("镜像设置").outline().small().clicked() { app.page = crate::Page::Settings; app.settings_page.section = 6; }
-            ui.text(if mirror.is_empty() { "当前：直连 GitHub（官方）" } else { "当前：已配置镜像（失败回直连）" }).text_sm().muted();
+            let testing = app.discover.mirror_testing;
+            if ui.button(if testing { "测速中…" } else { "测速" }).outline().small().disabled(testing).clicked() {
+                app.discover.mirror_testing = true;
+                let tx = app.tx.clone();
+                crate::spawn_job(ui, &tx, || Msg::MirrorLatency(probe_mirrors()));
+            }
+            if ui.button("镜像设置").outline().small().clicked() { open_settings = true; }
+            ui.spacer();
+            let now = match selected_mirror {
+                "direct" => "直连 GitHub（官方）".to_string(),
+                "ghfast" => "ghfast.top".to_string(),
+                "ghproxy" => "gh-proxy.com".to_string(),
+                _ => format!("自定义（{}）", if mirror.is_empty() { "未配置" } else { &mirror }),
+            };
+            ui.text(super::wrap_long(&format!("当前：{}", now))).text_size(11.5).muted().truncate();
         });
         ui.text("下载仍按 GitHub Release 提供的 SHA-256 与 Windows 代码签名核对；镜像失败会自动回落到直连。").text_sm().muted();
+        if let Some(v) = pick {
+            app.db.settings.mirror_url = v.clone();
+            if app.settings_page.synced { app.settings_page.draft.mirror_url = v.clone(); }
+            let label = if v.is_empty() { "已切换为直连 GitHub".to_string() } else { format!("已切换下载镜像：{}", v.trim_end_matches('/')) };
+            crate::spawn_job(ui, &app.tx, move || {
+                let mut db = stackcore::store::load();
+                db.settings.mirror_url = v;
+                match stackcore::store::save(&db) {
+                    Ok(()) => Msg::Done(Ok(label)),
+                    Err(e) => Msg::Done(Err(format!("保存下载镜像设置失败：{e}"))),
+                }
+            });
+        }
+        if open_settings { open_network_settings(app); }
     });
     callout(ui, "先校验，再安装。每个安装包都记录来源仓库、版本号、资产名和摘要；下载后与直连地址的 digest 对得上才允许安装。", true, false);
 }

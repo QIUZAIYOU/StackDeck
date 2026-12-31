@@ -307,13 +307,31 @@ pub fn load() -> Db {
     Db { version: 1, settings: Settings::default(), ..Default::default() }
 }
 
+static SAVE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
 pub fn save(db: &Db) -> std::result::Result<(), String> {
     crate::paths::ensure().map_err(|e| { let msg = format!("创建数据目录失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
     let p = crate::paths::db_path();
     // 紧凑 JSON：写入更快、文件更小；读取仍走同一 serde 结构。
     let s = serde_json::to_string(db).map_err(|e| { let msg = format!("序列化数据库失败：{e}"); crate::diagnostics::error("store", &msg); msg })?;
     if std::fs::read_to_string(&p).map(|old| old == s).unwrap_or(false) { return Ok(()); }
-    std::fs::write(&p, s).map_err(|e| { let msg = format!("写入数据库失败（{}）：{e}", p.to_string_lossy()); crate::diagnostics::error("store", &msg); msg })
+    let _guard = SAVE_LOCK.get_or_init(|| std::sync::Mutex::new(())).lock().map_err(|_| "数据库写入锁失效".to_string())?;
+    if std::fs::read_to_string(&p).map(|old| old == s).unwrap_or(false) { return Ok(()); }
+    // 先写临时文件再原子替换，避免并发写入或中途失败留下半个 JSON。
+    let tmp = p.with_extension(format!("json.tmp-{}", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, &s) {
+        let _ = std::fs::remove_file(&tmp);
+        let msg = format!("写入数据库失败（{}）：{e}", p.to_string_lossy());
+        crate::diagnostics::error("store", &msg);
+        return Err(msg);
+    }
+    if let Err(e) = std::fs::rename(&tmp, &p) {
+        let _ = std::fs::remove_file(&tmp);
+        let msg = format!("替换数据库失败（{}）：{e}", p.to_string_lossy());
+        crate::diagnostics::error("store", &msg);
+        return Err(msg);
+    }
+    Ok(())
 }
 
 pub fn add_history(db: &mut Db, entry: HistoryEntry) {
