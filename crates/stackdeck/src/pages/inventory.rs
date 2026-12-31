@@ -28,11 +28,14 @@ pub struct UpdatesState {
     pub row_progress: std::collections::HashMap<String, (bool, String)>,
     pub running_key: Option<String>,
     pub last_summary: Option<String>,
+    pub confirm_batch: bool,
+    pub pending_upgrade: Option<(String, String, String, String, String)>,
+    pub result_shown: bool,
 }
 #[derive(Default)]
-pub struct HistoryState { pub query: String, pub selected: Option<String>, pub filter: u8 }
+pub struct HistoryState { pub query: String, pub selected: Option<String>, pub filter: u8, pub pending_rollback: Option<String> }
 #[derive(Default)]
-pub struct ActivityState { pub query: String, pub kind: String, pub fail_only: bool }
+pub struct ActivityState { pub query: String, pub kind: String, pub fail_only: bool, pub log_open: Option<String> }
 
 fn prov_tag(p: &Program) -> Option<(&'static str, Tone)> {
     match p.provenance {
@@ -341,9 +344,13 @@ fn kind_filter_num(kind: &str) -> u8 {
     match kind { "GitHub" => 1, "网页" => 2, "Winget" => 3, "Chocolatey" => 4, "Scoop" => 5, _ => 0 }
 }
 
+fn rollback_tag(state: &str) -> (&'static str, Tone) {
+    match state { "available" => ("可回滚", Tone::Ok), "rolled_back" => ("已回滚", Tone::Neutral), _ => ("不可回滚", Tone::Neutral) }
+}
+
 fn update_row(
     ui: &mut Ui<'_>, key: &str, program: &str, tags: &[(&str, Tone)], sub: &str, ver: &str,
-    checked: &mut bool, order: Option<usize>, active: bool, running: bool, result: Option<&(bool, String)>,
+    checked: &mut bool, order: Option<usize>, active: bool, running: bool, progress: Option<f32>, result: Option<&(bool, String)>,
 ) -> (bool, bool) {
     let t = ui.theme();
     let row_bg = if active { if t.is_dark() { cpui::Color::hex(0x122C23) } else { cpui::Color::hex(0xEFF8F4) } } else { t.surface };
@@ -377,6 +384,15 @@ fn update_row(
                     super::version_chip(ui, ver, true);
                     if running {
                         super::tag(ui, "正在升级…", Tone::Warn);
+                        if let Some(p) = progress {
+                            let p = p.clamp(0.0, 1.0);
+                            ui.row().gap(5.0).items_center().children(|ui| {
+                                ui.container(cpui::Style::row().w(72.0).h(4.0).rounded(2.0).bg(t.muted)).children(|ui| {
+                                    ui.container(cpui::Style::row().w(cpui::Sizing::Percent(p)).h(4.0).rounded(2.0).bg(t.accent));
+                                });
+                                let _ = ui.text(format!("{:.0}%", p * 100.0)).text_size(11.0).mono().muted();
+                            });
+                        }
                     } else if let Some((ok, text)) = result {
                         super::tag(ui, if *ok { "升级成功" } else { "升级失败" }, if *ok { Tone::Ok } else { Tone::Danger });
                         if !text.is_empty() { let _ = ui.text(text.chars().take(28).collect::<String>()).text_size(11.0).muted().truncate(); }
@@ -405,7 +421,8 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
             let label = if sel_n > 0 { format!("一键更新选中 ({})", sel_n) } else { "一键更新选中".to_string() };
             if ui.button(label).primary().icon(IconName::Download).disabled(sel_n == 0 || running || app.updates.busy).clicked() {
-                app.updates.batch_request = true;
+                app.updates.confirm_batch = true;
+                ui.open_dialog("updates_batch_confirm");
             }
         });
     let rows_all = collect_updates(app);
@@ -484,6 +501,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 app.updates.row_progress.clear();
                 app.updates.running_key = None;
                 app.updates.last_summary = None;
+                app.updates.result_shown = false;
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 app.updates.batch_cancel = Some(cancel.clone());
                 let tx = app.tx.clone();
@@ -548,14 +566,15 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
 
     let mut selected_idx: usize = app.updates.detail_key.as_ref().and_then(|k| rows.iter().position(|r| &key_of(r) == k)).unwrap_or(0);
     if selected_idx >= rows.len() { selected_idx = 0; }
-    let mut upgrade: Option<(String, String, String)> = None;
     let mut verify_dl: Option<String> = None;
     let mut toggle_key: Option<(String, bool)> = None;
     let mut toggle_all = false;
     let mut new_detail: Option<String> = None;
+    let mut edit_source: Option<(u8, String)> = None;
     let running_batch = app.updates.batch_running;
     let sel_count = app.updates.selected.len();
     let all_sel = !rows.is_empty() && rows.iter().all(|r| app.updates.selected.contains(&key_of(r)));
+    let batch_ratio = if app.updates.batch_total > 0 { (app.updates.batch_done as f32 / app.updates.batch_total as f32).clamp(0.0, 1.0) } else { 0.0 };
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             list_toolbar_panel(ui, &format!("待升级 {} 个，已选中 {} 个", available, sel_count), "更新列表", |ui| {
@@ -583,7 +602,8 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             let dl = if r.kind == "GitHub" { if r.downloaded { " · 已下载" } else { " · 未下载" } } else { "" };
                             let sub = format!("{} · 本地 {} → 源上 {}{}", if r.reason.is_empty() { "已核对" } else { &r.reason }, if r.local.is_empty() { "—" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest }, dl);
                             let ver = format!("{} → {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest });
-                            let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, result);
+                            let progress = if running_this { Some(batch_ratio) } else { None };
+                            let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, progress, result);
                             if toggled { toggle_key = Some((key.clone(), cb)); }
                             if clicked { new_detail = Some(key.clone()); }
                         }
@@ -617,7 +637,8 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             }
                         }
                         if ui.button(format!("一键更新到 {}", if r.latest.is_empty() { "最新版" } else { &r.latest })).primary().icon(IconName::Download).clicked() {
-                            upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone()));
+                            app.updates.pending_upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone(), r.program.clone(), r.latest.clone()));
+                            ui.open_dialog("updates_single_confirm");
                         }
                     }
                 }, |ui| {
@@ -641,23 +662,115 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     ui.container(cpui::Style::row().w_fill().pt(8.0)).children(|ui| { ui.text("更新源").text_size(13.0).font_semibold(); });
                     kv(ui, "来源", r.kind);
                     if !r.package_id.is_empty() { kv(ui, "包 ID", &r.package_id); }
+                    ui.row().w_fill().gap(8.0).items_center().pt(4.0).children(|ui| {
+                        if ui.button("编辑更新源").outline().small().icon(IconName::Edit).clicked() {
+                            let tab = match r.kind { "GitHub" => 0u8, "Winget" => 1, "Chocolatey" => 2, "Scoop" => 3, _ => 4 };
+                            let query = if !r.program.is_empty() { r.program.clone() } else if !r.package_id.is_empty() { r.package_id.clone() } else { r.id.clone() };
+                            edit_source = Some((tab, query));
+                        }
+                        let _ = ui.text("跳转到更新源页修改配置").text_sm().muted();
+                    });
                 });
             } else {
                 panel(ui, "", "", |ui| empty_state(ui, "没有选中的更新", "在左侧选择一条更新查看详情。"));
             }
         });
     });
+    if let Some((tab, query)) = edit_source {
+        app.sources.tab = tab;
+        app.sources.query = query;
+        app.page = crate::Page::Sources;
+    }
     if let Some(id) = verify_dl {
         app.updates.busy = true;
         crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
             Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
         });
     }
-    if let Some((kind, id, pid)) = upgrade {
-        app.updates.busy = true;
-        crate::spawn_job(ui, &app.tx, move || {
-            match upgrade_row(&kind, &id, &pid) { Ok(text) => Msg::Done(Ok(format!("升级完成：{}", text))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) }
-        });
+    if app.updates.confirm_batch {
+        let n = app.updates.selected.len();
+        let mut chosen: Vec<String> = rows_all.iter()
+            .filter(|r| r.available && app.updates.selected.contains(&format!("{}-{}", r.kind, r.id)))
+            .map(|r| format!("{}  {} → {}", r.program, if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest }))
+            .collect();
+        chosen.sort();
+        let mut desc = format!("将按当前顺序依次升级选中的 {} 个程序。升级前会写入操作快照，单个失败不会影响已完成的项。", n);
+        for line in chosen.iter().take(8) { desc.push('\n'); desc.push_str("• "); desc.push_str(line); }
+        if chosen.len() > 8 { desc.push_str(&format!("\n其余 {} 个未逐一列出。", chosen.len() - 8)); }
+        if ui.alert_dialog("updates_batch_confirm", format!("升级这 {} 个程序？", n))
+            .description(desc).cancel("取消").confirm("开始升级").confirmed()
+        {
+            app.updates.confirm_batch = false;
+            app.updates.batch_request = true;
+        } else if ui.dialog_dismissed("updates_batch_confirm") {
+            app.updates.confirm_batch = false;
+        }
+    }
+    if let Some((kind, id, pid, program, latest)) = app.updates.pending_upgrade.clone() {
+        let desc = format!("将把 {} 升级到 {}。升级前会写入操作快照，失败可回滚；升级过程中请不要关闭程序。", program, if latest.is_empty() { "最新版本" } else { &latest });
+        if ui.alert_dialog("updates_single_confirm", format!("升级 {}？", program))
+            .description(desc).cancel("取消").confirm("开始升级").confirmed()
+        {
+            app.updates.pending_upgrade = None;
+            app.updates.busy = true;
+            crate::spawn_job(ui, &app.tx, move || {
+                match upgrade_row(&kind, &id, &pid) { Ok(text) => Msg::Done(Ok(format!("升级完成：{}", text))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) }
+            });
+        } else if ui.dialog_dismissed("updates_single_confirm") {
+            app.updates.pending_upgrade = None;
+        }
+    }
+    if !app.updates.batch_running && app.updates.last_summary.is_some() {
+        if !app.updates.result_shown {
+            app.updates.result_shown = true;
+            ui.open_dialog("updates_result");
+        }
+        if ui.is_dialog_open("updates_result") {
+            let summary = app.updates.last_summary.clone().unwrap_or_default();
+            let mut items: Vec<(String, bool, String)> = app.updates.row_progress.iter().map(|(k, (ok, text))| {
+                let name = rows_all.iter().find(|r| format!("{}-{}", r.kind, r.id) == *k).map(|r| r.program.clone()).unwrap_or_else(|| k.clone());
+                (name, *ok, text.clone())
+            }).collect();
+            items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+            let ok_n = items.iter().filter(|i| i.1).count();
+            let fail_n = items.len().saturating_sub(ok_n);
+            let mut log = summary.clone();
+            for (name, ok, text) in &items {
+                log.push('\n');
+                log.push_str(&format!("{} {}：{}", if *ok { "成功" } else { "失败" }, name, if text.is_empty() { if *ok { "升级成功" } else { "升级失败" } } else { text.as_str() }));
+            }
+            let _ = ui.dialog("updates_result").title("更新结果").children(|ui| {
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    ui.text(&summary).font_semibold().text_size(13.0).w_fill();
+                    if ok_n > 0 { tag(ui, format!("成功 {}", ok_n), Tone::Ok); }
+                    if fail_n > 0 { tag(ui, format!("失败 {}", fail_n), Tone::Danger); }
+                });
+                if items.is_empty() {
+                    ui.text("本次没有逐项结果。").text_sm().muted();
+                } else {
+                    ui.scroll().w_fill().max_h(320.0).children(|ui| {
+                        ui.column().w_fill().gap(6.0).children(|ui| {
+                            for (name, ok, text) in &items {
+                                let color = if *ok { Tone::Ok } else { Tone::Danger };
+                                let (_, fg) = super::tag_colors(&ui.theme(), color);
+                                ui.row().w_fill().gap(8.0).items_start().children(|ui| {
+                                    let _ = ui.icon(if *ok { IconName::Check } else { IconName::Warning }).size(14.0).text_color(fg);
+                                    ui.column().w_fill().gap(1.0).children(|ui| {
+                                        ui.text(format!("{} {}", name, if *ok { "升级成功" } else { "升级失败" })).text_size(12.0).font_medium();
+                                        if !text.is_empty() { ui.text(super::wrap_long(text)).text_size(12.0).muted().w_fill(); }
+                                    });
+                                });
+                            }
+                        });
+                    });
+                }
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    ui.spacer();
+                    if ui.button("复制日志").outline().icon(IconName::Copy).clicked() { ui.copy_text(&log); }
+                    if ui.button("关闭").primary().clicked() { ui.close_dialog("updates_result"); }
+                });
+            });
+        }
     }
     ui.row().w_fill().items_center().children(|ui| {
         ui.text("所有升级先写快照，失败可回滚").text_sm().muted();
@@ -702,7 +815,9 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut selected = app.history_page.selected.clone();
     if selected.as_ref().map(|id| !list.iter().any(|h| h.id == *id)).unwrap_or(true) { selected = list.first().map(|h| h.id.clone()); }
     let sel_data = selected.as_ref().and_then(|id| list.iter().find(|h| h.id == *id)).map(|h| (*h).clone());
-    let mut rollback: Option<String> = None;
+    let mut ask_rollback: Option<String> = None;
+    let mut open_manifest = false;
+    let mut create_rp = false;
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             list_panel(ui, "操作记录", &format!("显示 {} 条", list.len()), |ui| {
@@ -711,7 +826,7 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     ui.column().w_fill().gap(0.0).children(|ui| {
                         for h in &list {
                             let (side_text, side_tone) = match h.result.as_str() { "ok" => ("成功", Tone::Ok), "warn" => ("警告", Tone::Warn), _ => ("失败", Tone::Danger) };
-                            let tags = vec![(h.action.as_str(), Tone::Neutral)];
+                            let tags = vec![(h.action.as_str(), Tone::Neutral), rollback_tag(&h.rollback_state)];
                             let sub = format!("{} · {}", h.program, if h.detail.is_empty() { String::new() } else { h.detail.chars().take(100).collect::<String>() });
                             if soft_row(ui, &h.id, IconName::History, &h.title, &tags, &sub, &format_time(h.created), false, Some((side_text, side_tone)), selected.as_deref() == Some(h.id.as_str())) {
                                 selected = Some(h.id.clone());
@@ -728,22 +843,43 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 let tags: Vec<(&str, Tone)> = vec![(h.action.as_str(), Tone::Neutral), (result_text, result_tone)];
                 detail_panel(ui, IconName::History, &h.title, &pub_line, &tags, |ui| {
                     if h.rollback_state == "available" && h.undo.is_some() {
-                        if ui.button("回滚到这条记录").primary().icon(IconName::Rollback).clicked() { rollback = Some(h.id.clone()); }
+                        let label = h.undo.as_ref().map(|u| if u.old_version.is_empty() { "回滚到这条记录".to_string() } else { format!("回滚到 {}", u.old_version) }).unwrap_or_else(|| "回滚到这条记录".to_string());
+                        if ui.button(label).primary().icon(IconName::Rollback).clicked() { ask_rollback = Some(h.id.clone()); }
+                    }
+                    if h.undo.is_some() {
+                        if ui.button("看完整清单").outline().small().icon(IconName::FileText).clicked() { open_manifest = true; }
                     }
                 }, |ui| {
                     kv(ui, "记录 ID", &h.id);
                     kv(ui, "动作", &h.action);
                     kv(ui, "程序", &h.program);
                     kv(ui, "结果", result_text);
-                    kv(ui, "回滚状态", &h.rollback_state);
+                    kv(ui, "回滚状态", rollback_tag(&h.rollback_state).0);
+                    if let Some(undo) = &h.undo {
+                        ui.container(cpui::Style::row().w_fill().mt(8.0)).children(|ui| { ui.text("改动摘要").text_size(11.0).font_semibold().muted().letter_spacing(1.32); });
+                        kv(ui, "文件", &format!("{} 个", undo.moved.len()));
+                        kv(ui, "注册表", &format!("{} 条", undo.regs.len()));
+                        if !undo.created_dirs.is_empty() { kv(ui, "新建目录", &format!("{} 个", undo.created_dirs.len())); }
+                        if !undo.old_version.is_empty() { kv(ui, "回滚目标版本", &undo.old_version); }
+                        if !undo.rollback_asset.is_empty() { kv(ui, "旧安装包", &undo.rollback_asset); }
+                    }
                     ui.container(cpui::Style::row().w_fill().mt(11.0)).children(|ui| { ui.text("详情").text_size(11.0).font_semibold().muted().letter_spacing(1.32); });
                     ui.text(super::wrap_long(&h.detail)).text_size(12.0).selectable().w_fill();
                     if !(h.rollback_state == "available" && h.undo.is_some()) {
                         ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("这条记录没有可用的回滚快照。").text_size(12.0).muted(); });
                     }
                     callout(ui, "回滚会关掉正在跑的程序再动手。没保存的文档会丢，先自己存一下。", false, true);
-                    ui.text("系统还原点").text_size(12.0).font_semibold();
-                    ui.text("可在 Windows 系统还原中查看最近一次的自动还原点与占用量。").text_sm().muted();
+                    let t = ui.theme();
+                    ui.container(cpui::Style::column().w_fill().gap(6.0).p(10.0).mt(2.0).bg(super::signal_wash(&t)).border(1.0, super::signal_border(&t)).rounded(8.0)).children(|ui| {
+                        ui.text("系统还原点").text_size(12.0).font_semibold();
+                        ui.text("可在 Windows 系统还原中查看最近一次的自动还原点与占用量。").text_sm().muted();
+                        ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                            if ui.button("创建还原点").outline().small().icon(IconName::ShieldCheck).clicked() { create_rp = true; }
+                            if ui.button("查看还原点").outline().small().icon(IconName::History).clicked() {
+                                let _ = stackcore::util::quiet_command("rstrui.exe").spawn();
+                            }
+                        });
+                    });
                 });
             } else {
                 panel(ui, "", "", |ui| empty_state(ui, "还没有选中记录", "在左侧点一条操作记录查看详情。"));
@@ -751,10 +887,85 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         });
     });
     app.history_page.selected = selected;
-    if let Some(id) = rollback {
-        crate::spawn_job(ui, &app.tx, move || match stackcore::features::rollback_operation(&id) {
-            Ok(_) => Msg::Done(Ok("已执行回滚".into())), Err(e) => Msg::Done(Err(format!("回滚失败：{e}")))
+    if open_manifest { ui.open_dialog("history_manifest"); }
+    if let Some(id) = ask_rollback {
+        app.history_page.pending_rollback = Some(id);
+        ui.open_dialog("history_rollback_confirm");
+    }
+    if create_rp {
+        crate::spawn_job(ui, &app.tx, || match stackcore::features::restore_point("StackDeck 手动备份") {
+            Ok(m) => Msg::Done(Ok(m)), Err(e) => Msg::Done(Err(format!("创建还原点失败：{e}")))
         });
+    }
+    if let Some(id) = app.history_page.pending_rollback.clone() {
+        let target = app.db.history.iter().find(|h| h.id == id).cloned();
+        if let Some(h) = target {
+            let confirmed = ui.alert_dialog("history_rollback_confirm", format!("回滚 {}？", h.program))
+                .description(format!("按当时记下的清单做逆操作，把「{}」恢复到这条记录之前的状态。回滚会覆盖这之后对该目录的改动；回滚前会先拍一份当前状态，回滚本身也能撤销。", h.title))
+                .cancel("取消").confirm("回滚").danger().confirmed();
+            if confirmed {
+                app.history_page.pending_rollback = None;
+                crate::spawn_job(ui, &app.tx, move || match stackcore::features::rollback_operation(&id) {
+                    Ok(_) => Msg::Done(Ok("已执行回滚".into())), Err(e) => Msg::Done(Err(format!("回滚失败：{e}")))
+                });
+            } else if ui.dialog_dismissed("history_rollback_confirm") {
+                app.history_page.pending_rollback = None;
+            }
+        } else {
+            app.history_page.pending_rollback = None;
+        }
+    }
+    if ui.is_dialog_open("history_manifest") {
+        if let Some(h) = &sel_data {
+            let _ = ui.dialog("history_manifest").title(format!("完整清单 · {}", h.title)).children(|ui| {
+                ui.text(format!("{} · {} · {}", h.action, h.program, format_time(h.created))).text_sm().muted();
+                if let Some(undo) = &h.undo {
+                    if !undo.old_version.is_empty() || !undo.rollback_asset.is_empty() {
+                        ui.text(format!("回滚目标版本：{} · 旧安装包：{}", if undo.old_version.is_empty() { "—" } else { &undo.old_version }, if undo.rollback_asset.is_empty() { "—" } else { &undo.rollback_asset })).text_sm().muted();
+                    }
+                    ui.text(format!("移动的文件（{}）", undo.moved.len())).text_size(12.0).font_semibold();
+                    if undo.moved.is_empty() {
+                        ui.text("无").text_sm().muted();
+                    } else {
+                        ui.scroll().w_fill().max_h(150.0).children(|ui| {
+                            ui.column().w_fill().gap(3.0).children(|ui| {
+                                for (from, to) in &undo.moved {
+                                    ui.text(super::wrap_long(&format!("{} → {}", from, to))).text_size(12.0).selectable().w_fill();
+                                }
+                            });
+                        });
+                    }
+                    ui.text(format!("注册表（{}）", undo.regs.len())).text_size(12.0).font_semibold();
+                    if undo.regs.is_empty() {
+                        ui.text("无").text_sm().muted();
+                    } else {
+                        ui.scroll().w_fill().max_h(150.0).children(|ui| {
+                            ui.column().w_fill().gap(3.0).children(|ui| {
+                                for (path, name, old) in &undo.regs {
+                                    ui.text(super::wrap_long(&format!("{} | {} = {}", path, name, if old.is_empty() { "（空）" } else { old.as_str() }))).text_size(12.0).selectable().w_fill();
+                                }
+                            });
+                        });
+                    }
+                    if !undo.created_dirs.is_empty() {
+                        ui.text(format!("新建目录（{}）", undo.created_dirs.len())).text_size(12.0).font_semibold();
+                        ui.scroll().w_fill().max_h(100.0).children(|ui| {
+                            ui.column().w_fill().gap(3.0).children(|ui| {
+                                for dir in &undo.created_dirs {
+                                    ui.text(super::wrap_long(dir)).text_size(12.0).selectable().w_fill();
+                                }
+                            });
+                        });
+                    }
+                } else {
+                    ui.text("这条记录没有可用的回滚快照。").text_sm().muted();
+                }
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    ui.spacer();
+                    if ui.button("关闭").primary().clicked() { ui.close_dialog("history_manifest"); }
+                });
+            });
+        }
     }
 }
 
@@ -805,10 +1016,11 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ui.spacer();
         if let Some((text, tone)) = &last_checked { tag(ui, text, *tone); }
     });
-    let ok_count = all.iter().filter(|h| h.result == "ok").count();
-    let warn_count = all.iter().filter(|h| h.result == "warn").count();
+    let upgrade_ok = all.iter().filter(|h| h.action == "upgrade" && h.result == "ok").count();
+    let uninstall_ok = all.iter().filter(|h| h.action == "uninstall" && h.result == "ok").count();
     let fail_count = all.iter().filter(|h| h.result != "ok" && h.result != "warn").count();
     let rollback_count = all.iter().filter(|h| h.rollback_state == "available").count();
+    let mut open_log: Option<String> = None;
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             card(ui, "活动记录", &format!("显示最近 {} 条", list.len()), |ui| {
@@ -834,7 +1046,10 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                     });
                                     ui.text(format!("{} · {}", h.action, h.program)).text_sm().muted();
                                     ui.text(super::wrap_long(&h.detail)).text_size(12.0).selectable().w_fill();
-                                    if h.result != "ok" { tag(ui, if h.result == "warn" { "警告" } else { "失败" }, if h.result == "warn" { Tone::Warn } else { Tone::Danger }); }
+                                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                        if h.result != "ok" { tag(ui, if h.result == "warn" { "警告" } else { "失败" }, if h.result == "warn" { Tone::Warn } else { Tone::Danger }); }
+                                        if ui.button("查看完整日志").small().link().icon(IconName::FileText).clicked() { open_log = Some(h.id.clone()); }
+                                    });
                                 });
                             });
                         }
@@ -844,8 +1059,8 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         });
         ui.column().w(380.0).children(|ui| {
             card(ui, "统计", &format!("共 {} 条记录", all.len()), |ui| {
-                kv(ui, "成功", &format!("{} 次", ok_count));
-                kv(ui, "警告", &format!("{} 次", warn_count));
+                kv(ui, "升级成功", &format!("{} 次", upgrade_ok));
+                kv(ui, "卸载成功", &format!("{} 次", uninstall_ok));
                 kv(ui, "失败", &format!("{} 次", fail_count));
                 kv(ui, "可回滚", &format!("{} 条", rollback_count));
                 kv(ui, "记录总数", &all.len().to_string());
@@ -854,6 +1069,38 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             callout(ui, "日志默认保留 90 天，删除清单和回滚快照单独存放，不受日志清理影响。", false, false);
         });
     });
+    if let Some(id) = open_log {
+        app.activity.log_open = Some(id);
+        ui.open_dialog("activity_log");
+    }
+    let log_entry = app.activity.log_open.as_ref().and_then(|id| app.db.history.iter().find(|h| &h.id == id)).cloned();
+    if let Some(h) = log_entry {
+        let mut close_log = false;
+        let _ = ui.dialog("activity_log").title(format!("完整日志 · {}", h.title)).children(|ui| {
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                tag(ui, h.action.as_str(), Tone::Neutral);
+                if h.result == "ok" { tag(ui, "成功", Tone::Ok); } else if h.result == "warn" { tag(ui, "警告", Tone::Warn); } else { tag(ui, "失败", Tone::Danger); }
+                ui.spacer();
+                ui.text(format_time(h.created)).text_sm().mono().muted();
+            });
+            ui.text(format!("{} · {}", h.program, h.title)).text_sm().muted();
+            ui.scroll().w_fill().max_h(360.0).children(|ui| {
+                ui.text(&h.detail).text_size(12.0).selectable().w_fill();
+            });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("复制日志").outline().icon(IconName::Copy).clicked() { ui.copy_text(&h.detail); }
+                ui.spacer();
+                if ui.button("关闭").primary().clicked() { close_log = true; }
+            });
+        });
+        if close_log {
+            ui.close_dialog("activity_log");
+            app.activity.log_open = None;
+        }
+    }
+    if ui.dialog_dismissed("activity_log") {
+        app.activity.log_open = None;
+    }
 }
 
 fn history_last_checked(app: &AppState) -> Option<(String, Tone)> {

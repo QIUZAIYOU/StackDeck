@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/stackcore", "crates/stackdeck", "crates/stackdeck-sign", "installer-ui"]
 
 [workspace.package]
-version = "1.32.19"
+version = "1.32.20"
 edition = "2021"
 rust-version = "1.101"
 

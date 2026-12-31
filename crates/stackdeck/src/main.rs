@@ -8,11 +8,11 @@ mod updater;
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use cpui::{App, AppControl, Bitmap, Color, Gradient, IconName, Locale, Options, Sizing, Style, Ui, Window};
+use cpui::{Align, App, AppControl, Bitmap, Color, Gradient, IconName, Locale, Options, Sizing, Style, Ui, Window};
 use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
 use cpui_notify::{Notification, Notifications};
 use stackcore::model::Program;
-use stackcore::store::{self, RepoItem};
+use stackcore::store::{self, RepoItem, Settings};
 use stackcore::uninstall::Residual;
 use stackcore::migrate::{Assessment, MigrateResult};
 use serde_json::Value;
@@ -81,6 +81,7 @@ pub enum Msg {
     MirrorLatency(Vec<(String, String)>),
     AutostartStatus(String),
     RepairInstall(Result<String, String>),
+    SettingsSaved(Result<Settings, String>),
 }
 
 pub struct AppState {
@@ -110,6 +111,9 @@ pub struct AppState {
     pub drivers_page: pages::manage::DriversState,
     pub sources: pages::sources::SourcesState,
     pub settings_page: pages::settings::SettingsState,
+    /// 设置自动保存：是否已有保存任务在跑，以及防抖到期时间。
+    pub settings_saving: bool,
+    pub settings_save_due: Option<Instant>,
     pub self_update: updater::SelfUpdateState,
     pub instance: Option<SingleInstance>,
     pub tray: Option<Tray>,
@@ -153,6 +157,8 @@ impl AppState {
             drivers_page: pages::manage::DriversState::default(),
             sources: pages::sources::SourcesState::default(),
             settings_page: pages::settings::SettingsState::default(),
+            settings_saving: false,
+            settings_save_due: None,
             self_update: updater::SelfUpdateState::default(),
             instance,
             tray: None,
@@ -307,6 +313,17 @@ impl AppState {
                     }
                 }
                 self.need_reload = true;
+            }
+            Msg::SettingsSaved(r) => {
+                self.settings_saving = false;
+                match r {
+                    Ok(saved) => {
+                        self.db.settings = saved.clone();
+                        self.settings_page.sync(&saved);
+                        self.appearance_dirty = true;
+                    }
+                    Err(e) => self.notify(e, true),
+                }
             }
             Msg::MirrorLatency(list) => {
                 self.discover.mirror_testing = false;
@@ -496,6 +513,47 @@ fn tray_icon() -> Option<Bitmap> {
     Bitmap::from_png(include_bytes!("../assets/icon-32.png")).ok()
 }
 
+/// 设置页改动自动保存：防抖 400ms，只把界面可编辑字段合并进本机设置。
+fn autosave_settings(ui: &mut Ui<'_>, app: &mut AppState) {
+    if !app.settings_page.synced { return; }
+    if !app.settings_page.dirty(&app.db.settings) {
+        app.settings_save_due = None;
+        return;
+    }
+    if app.settings_saving {
+        ui.request_repaint_after(Duration::from_millis(80));
+        return;
+    }
+    let now = Instant::now();
+    let due = *app.settings_save_due.get_or_insert_with(|| now + Duration::from_millis(400));
+    if now < due {
+        ui.request_repaint_after(due - now);
+        return;
+    }
+    app.settings_save_due = None;
+    let draft = app.settings_page.draft.clone();
+    let old_autostart = app.db.settings.start_with_windows;
+    let want_autostart = draft.start_with_windows;
+    let mut merged = app.db.settings.clone();
+    pages::settings::apply_editable(&draft, &mut merged);
+    app.db.settings = merged;
+    app.settings_saving = true;
+    app.appearance_dirty = true;
+    crate::spawn_job(ui, &app.tx, move || {
+        let mut db = store::load();
+        pages::settings::apply_editable(&draft, &mut db.settings);
+        if let Err(e) = store::save(&db) {
+            return Msg::SettingsSaved(Err(format!("保存设置失败：{e}")));
+        }
+        if old_autostart != want_autostart {
+            if let Err(e) = crate::autostart::apply(want_autostart) {
+                return Msg::SettingsSaved(Err(format!("设置已保存，但开机自启设置失败：{e}")));
+            }
+        }
+        Msg::SettingsSaved(Ok(db.settings))
+    });
+}
+
 impl App for AppState {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         while let Ok(msg) = self.rx.try_recv() {
@@ -516,6 +574,7 @@ impl App for AppState {
             self.appearance_dirty = false;
             ui.set_appearance(theme::appearance(&self.db.settings.theme));
         }
+        autosave_settings(ui, self);
 
         // 系统通知：懒创建 + 处理待发通知
         if self.notifications.is_none() {
@@ -781,7 +840,8 @@ impl App for AppState {
                     ui.text(meta).text_size(12.0).muted();
                     ui.spacer();
                     ui.row().gap(2.0).items_center().children(|ui| {
-                        if winbtn(ui, IconName::Checklist, false) { self.page = Page::Updates; }
+                        let tasks_btn = winbtn_resp(ui, IconName::Checklist, self.updates.batch_running);
+                        tasks_popover(self, ui, &tasks_btn);
                         if winbtn(ui, IconName::Minus, false) { ui.minimize_window(); }
                         let maximized = ui.window_maximized();
                         if winbtn(ui, if maximized { IconName::WindowRestore } else { IconName::WindowMaximize }, false) {
@@ -929,6 +989,136 @@ fn release_notes_ui(ui: &mut Ui<'_>, notes: &str) {
                     }
                 }
             }
+        });
+    });
+}
+
+/// 顶栏「当前任务」浮层：更新批量任务与其它操作状态，支持停止更新、清理已完成和关闭。
+fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) {
+    let u = &app.updates;
+    let running = u.batch_running;
+    let total = u.batch_total;
+    let done = u.batch_done;
+    let current = u.batch_current.clone();
+    let last_summary = u.last_summary.clone();
+    let mut steps: Vec<(String, bool, String)> = u.row_progress.iter().map(|(k, (ok, text))| (k.clone(), *ok, text.clone())).collect();
+    steps.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    let has_done = !running && (last_summary.is_some() || done > 0 || !steps.is_empty());
+    let mut others: Vec<(String, String)> = Vec::new();
+    if app.discover.installing {
+        let msg = if app.discover.install_message.is_empty() { "正在安装…".to_string() } else { app.discover.install_message.clone() };
+        others.push((format!("正在安装 {}", app.discover.install_repo), msg));
+    }
+    if app.self_update.downloading {
+        let ver = app.self_update.available.as_ref().map(|i| format!(" v{}", i.version)).unwrap_or_default();
+        let msg = app.self_update.progress.map(|p| format!("已下载 {:.0}%", p * 100.0)).unwrap_or_else(|| "正在下载…".to_string());
+        others.push((format!("正在下载 StackDeck 更新{ver}"), msg));
+    }
+    if app.self_update.installing { others.push(("正在安装 StackDeck 更新".into(), "即将重启".into())); }
+    if app.updates.busy { others.push(("正在处理更新任务".into(), String::new())); }
+    if app.install.busy { others.push(("正在处理安装包仓库操作".into(), String::new())); }
+    if app.uninstall.busy { others.push(("正在卸载或扫描残留".into(), String::new())); }
+    if app.migrate.busy { others.push(("正在评估或迁移程序".into(), String::new())); }
+    if app.drivers_page.busy { others.push(("正在扫描驱动与固件".into(), String::new())); }
+    if app.sources.busy { others.push(("正在核对更新源".into(), String::new())); }
+    if app.settings_page.busy { others.push(("正在执行设置相关操作".into(), String::new())); }
+    let installed_count = app.programs.len();
+    let _ = ui.popover(trigger).w(360.0).align(Align::End).children(|ui| {
+        let t = ui.theme();
+        ui.column().w_fill().gap(8.0).children(|ui| {
+            ui.row().w_fill().items_center().gap(8.0).children(|ui| {
+                ui.text("当前任务").font_semibold().text_size(13.0);
+                ui.text(format!("{} 个进行中 · {} 个已完成", usize::from(running), usize::from(has_done))).text_size(11.5).muted();
+                ui.spacer();
+                if ui.button("清理已完成").small().link().disabled(running || !has_done).clicked() {
+                    app.updates.last_summary = None;
+                    app.updates.row_progress.clear();
+                    app.updates.batch_done = 0;
+                    app.updates.batch_total = 0;
+                    app.updates.batch_current.clear();
+                }
+            });
+            if running {
+                let total_n = total.max(1);
+                let ratio = (done as f32 / total_n as f32).clamp(0.0, 1.0);
+                ui.container(Style::column().w_fill().gap(6.0).p(10.0).rounded(10.0).bg(t.muted).border(1.0, t.border)).children(|ui| {
+                    ui.row().w_fill().items_center().gap(8.0).children(|ui| {
+                        ui.text(format!("更新 {} 个程序", total.max(1))).font_semibold().text_size(12.5);
+                        ui.spacer();
+                        ui.text(format!("进行中 {:.0}%", ratio * 100.0)).text_size(11.5).muted();
+                    });
+                    let idx = (done + 1).min(total.max(1));
+                    let detail = if current.is_empty() { format!("第 {idx}/{total_n} 个 · 正在准备…") } else { format!("第 {idx}/{total_n} 个 · {}", current) };
+                    ui.text(pages::wrap_long(&detail)).text_size(12.0).text_color(pages::ink2(&t)).w_fill();
+                    ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(t.border)).children(|ui| {
+                        ui.container(Style::row().w(Sizing::Percent(ratio)).h(6.0).rounded(3.0).bg(t.accent));
+                    });
+                    if ui.button("停止更新").danger().small().icon(IconName::Close).clicked() {
+                        if let Some(c) = &app.updates.batch_cancel { c.store(true, std::sync::atomic::Ordering::SeqCst); }
+                        app.notify("正在停止更新…", false);
+                    }
+                    for (name, ok, text) in &steps {
+                        ui.row().w_fill().gap(6.0).items_start().children(|ui| {
+                            let _ = ui.text(if *ok { "✓" } else { "✕" }).text_size(11.5).text_color(if *ok { t.accent } else { t.danger });
+                            ui.text(pages::wrap_long(&format!("{} · {}", name, if text.is_empty() { "已完成" } else { text.as_str() }))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
+                        });
+                    }
+                    if !current.is_empty() {
+                        ui.row().w_fill().gap(6.0).items_start().children(|ui| {
+                            let _ = ui.text("…").text_size(11.5).muted();
+                            ui.text(pages::wrap_long(&format!("{} · 正在进行中", current))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
+                        });
+                    }
+                });
+            } else if let Some(summary) = &last_summary {
+                let ok_n = steps.iter().filter(|(_, ok, _)| *ok).count();
+                let fail_n = steps.len().saturating_sub(ok_n);
+                ui.container(Style::column().w_fill().gap(6.0).p(10.0).rounded(10.0).bg(t.muted).border(1.0, t.border)).children(|ui| {
+                    ui.row().w_fill().items_center().gap(8.0).children(|ui| {
+                        ui.text("更新任务").font_semibold().text_size(12.5);
+                        ui.spacer();
+                        ui.text("已完成").text_size(11.5).muted();
+                    });
+                    ui.text(pages::wrap_long(summary)).text_size(12.0).text_color(pages::ink2(&t)).w_fill();
+                    if !steps.is_empty() {
+                        ui.text(format!("完成 {} 个 · 成功 {} 个 · 失败 {} 个", steps.len(), ok_n, fail_n)).text_size(11.5).muted();
+                    }
+                    ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(t.border)).children(|ui| {
+                        ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(t.accent));
+                    });
+                    for (name, ok, text) in &steps {
+                        ui.row().w_fill().gap(6.0).items_start().children(|ui| {
+                            let _ = ui.text(if *ok { "✓" } else { "✕" }).text_size(11.5).text_color(if *ok { t.accent } else { t.danger });
+                            ui.text(pages::wrap_long(&format!("{} · {}", name, if text.is_empty() { if *ok { "已完成" } else { "失败" } } else { text.as_str() }))).text_size(11.5).text_color(pages::ink2(&t)).w_fill();
+                        });
+                    }
+                });
+            } else if !has_done {
+                ui.text("当前没有进行中的任务。").text_size(12.0).muted();
+            }
+            if running && steps.is_empty() {
+                // 批量任务刚启动、还没有步骤结果时给一行提示。
+                ui.text("正在逐个处理选中的更新…").text_size(11.5).muted();
+            }
+            if !others.is_empty() {
+                ui.container(Style::row().w_fill().h(1.0).bg(t.border));
+                ui.text("其他操作").text_size(11.0).muted();
+                for (title, detail) in &others {
+                    ui.row().w_fill().gap(6.0).items_start().children(|ui| {
+                        ui.container(Style::row().w(6.0).h(6.0).rounded(3.0).bg(t.accent).mt(5.0));
+                        ui.column().w_fill().gap(1.0).children(|ui| {
+                            ui.text(pages::wrap_long(title)).text_size(12.0).w_fill();
+                            if !detail.is_empty() { ui.text(pages::wrap_long(detail)).text_size(11.5).muted().w_fill(); }
+                        });
+                    });
+                }
+            }
+            ui.container(Style::row().w_fill().h(1.0).bg(t.border));
+            ui.row().w_fill().items_center().gap(8.0).children(|ui| {
+                ui.text(format!("已安装程序 {} 个", installed_count)).text_size(11.5).muted();
+                ui.spacer();
+                if ui.button("关闭").outline().small().clicked() { ui.close_popover(); }
+            });
         });
     });
 }
@@ -1093,14 +1283,23 @@ fn rail_item(ui: &mut Ui<'_>, page: &mut Page, target: Page, label: &str, icon: 
     if resp.clicked() { *page = target; }
 }
 
-/// 顶栏窗口按钮（设计稿 .winbtn：38×32，圆角 7，图标 15）。
-fn winbtn(ui: &mut Ui<'_>, icon: IconName, _active: bool) -> bool {
+/// 顶栏窗口按钮（设计稿 .winbtn：38×32，圆角 7，图标 15）；dot 为真时右上角显示红点（如批量更新进行中）。
+fn winbtn_resp(ui: &mut Ui<'_>, icon: IconName, dot: bool) -> cpui::Response {
     let t = ui.theme();
     let hover = if t.is_dark() { Color::hex(0x1E2E27) } else { Color::hex(0xE2E7E7) };
     let base = Color::hex(0xFFFFFF).alpha(0.0);
     let icon_color = t.foreground.mix(t.muted_foreground, 0.45);
     let (_, resp) = ui.container(Style::row().w(38.0).h(32.0).center().rounded(7.0).bg(base))
         .hover(move |s| s.bg(hover))
-        .children_with_response(|ui| { let _ = ui.icon(icon).size(15.0).text_color(icon_color); });
-    resp.clicked()
+        .children_with_response(|ui| {
+            let _ = ui.icon(icon).size(15.0).text_color(icon_color);
+            if dot {
+                ui.container(Style::row().w(7.0).h(7.0).rounded(4.0).bg(t.danger).absolute().top(6.0).right(7.0));
+            }
+        });
+    resp
+}
+
+fn winbtn(ui: &mut Ui<'_>, icon: IconName, active: bool) -> bool {
+    winbtn_resp(ui, icon, active).clicked()
 }

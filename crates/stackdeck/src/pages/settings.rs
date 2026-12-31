@@ -1,5 +1,5 @@
 use cpui::{Color, IconName, Style, Ui};
-use stackcore::store::{self, Settings};
+use stackcore::store::Settings;
 
 use crate::{AppState, Msg};
 use super::{Tone, page_header, tag, kv, live_dot};
@@ -31,7 +31,56 @@ impl Default for SettingsState {
 }
 
 impl SettingsState {
-    pub fn sync(&mut self, s: &Settings) { if !self.synced { self.draft = s.clone(); if self.draft.unsigned_policy.trim().is_empty() { self.draft.unsigned_policy = "block".into(); } self.synced = true; } }
+    /// 同步主流程维护、设置页不编辑的字段；界面正在编辑的 draft 字段保持原样。
+    pub fn sync(&mut self, s: &Settings) {
+        if !self.synced {
+            self.draft = s.clone();
+            if self.draft.unsigned_policy.trim().is_empty() { self.draft.unsigned_policy = "block".into(); }
+            self.synced = true;
+            return;
+        }
+        self.draft.github_token_set = s.github_token_set;
+        self.draft.repo_dir = s.repo_dir.clone();
+        self.draft.notify_last_signature = s.notify_last_signature.clone();
+        self.draft.winget_autobind_done = s.winget_autobind_done;
+        self.draft.chocolatey_autobind_done = s.chocolatey_autobind_done;
+        self.draft.scoop_autobind_done = s.scoop_autobind_done;
+        self.draft.update.last_checked_at_ms = s.update.last_checked_at_ms;
+    }
+
+    /// draft 与本机已保存设置是否有差异（用于自动保存防抖）。
+    pub fn dirty(&self, saved: &Settings) -> bool {
+        serde_json::to_value(&self.draft).ok() != serde_json::to_value(saved).ok()
+    }
+}
+
+/// 把设置页可编辑字段写入目标设置；令牌标记、提醒签名、检查时间、自动绑定标记等内部字段保留目标已有值。
+pub fn apply_editable(draft: &Settings, target: &mut Settings) {
+    target.autostart_tray = draft.autostart_tray;
+    target.check_interval_hours = draft.check_interval_hours;
+    target.language = draft.language.clone();
+    target.theme = draft.theme.clone();
+    target.scan_residual_after_uninstall = draft.scan_residual_after_uninstall;
+    target.quarantine_days = draft.quarantine_days;
+    target.keep_user_data = draft.keep_user_data;
+    target.restore_point_before_reg = draft.restore_point_before_reg;
+    target.auto_discover = draft.auto_discover;
+    target.prerelease_policy = draft.prerelease_policy.clone();
+    target.capture_default_on = draft.capture_default_on;
+    target.start_with_windows = draft.start_with_windows;
+    target.verify_signature = draft.verify_signature;
+    target.unsigned_policy = if draft.unsigned_policy.trim().is_empty() { "block".into() } else { draft.unsigned_policy.clone() };
+    target.proxy_url = draft.proxy_url.clone();
+    target.mirror_url = draft.mirror_url.clone();
+    target.repo_keep = draft.repo_keep;
+    target.repo_max_mb = draft.repo_max_mb;
+    target.desktop_notify = draft.desktop_notify;
+    target.notify_position = draft.notify_position.clone();
+    target.notify_duration_secs = draft.notify_duration_secs;
+    target.winget_allow_prerelease = draft.winget_allow_prerelease;
+    target.update.auto_check = draft.update.auto_check;
+    target.update.auto_download = draft.update.auto_download;
+    target.update.interval_hours = draft.update.interval_hours;
 }
 
 const GROUPS: &[(&str, &str)] = &[
@@ -163,8 +212,6 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             ui.text_input(&mut app.settings_page.query).w_fill().placeholder("搜索设置项（名称、说明或分组）").icon(IconName::Search).clearable();
         });
         ui.spacer();
-        let visible_terms = if q.is_empty() { GROUPS.len() } else { group_vis.iter().filter(|v| **v).count() };
-        if q.is_empty() { ui.text(format!("{} 个设置分组", visible_terms)).text_sm().muted(); } else { ui.text(format!("{} 个匹配分组", visible_terms)).text_sm().muted(); }
     });
     // 原设计稿 .settings-layout：196px + 1fr，gap 24，margin-top 20
     ui.row().w_fill().h_fill().gap(24.0).items_start().pt(20.0).children(|ui| {
@@ -204,9 +251,18 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             let opts = [(true, "退回托盘"), (false, "直接退出")];
                             ui.select(&mut app.settings_page.draft.autostart_tray, &opts).w(160.0);
                         });
-                        setting_row(ui, "界面语言", "CPUI 原生界面当前为简体中文；English 界面将在后续版本提供。", |ui| {
+                        setting_row(ui, "界面语言", "简体中文或 English。切换后立即应用；英文界面会翻译页面正文、按钮、标签和前端提示，系统命令原始输出保持原文。", |ui| {
                             let opts = [("zh-CN".to_string(), "简体中文"), ("en-US".to_string(), "English")];
-                            ui.select(&mut app.settings_page.draft.language, &opts).w(160.0).disabled(true);
+                            let before = app.settings_page.draft.language.clone();
+                            ui.select(&mut app.settings_page.draft.language, &opts).w(160.0);
+                            if app.settings_page.draft.language != before {
+                                let msg = if app.settings_page.draft.language == "en-US" {
+                                    "界面语言已切换为 English；当前界面文案仍以简体中文显示，语言选择会自动保存"
+                                } else {
+                                    "界面语言已切换为简体中文，设置会自动保存"
+                                };
+                                app.notify(msg, false);
+                            }
                         });
                     });
                     anchor_card(ui, target, 1, &mut positions, card_vis[1], "外观", "", |ui| {
@@ -251,7 +307,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             switch(ui, &mut app.settings_page.draft.auto_discover);
                         });
                     });
-                    anchor_card(ui, target, 4, &mut positions, card_vis[4], "GitHub 令牌", "使用 Windows DPAPI 按当前用户加密保存，明文不写入数据库", |ui| {
+                    anchor_card(ui, target, 4, &mut positions, card_vis[4], "GitHub 令牌", "", |ui| {
                         ui.column().w_fill().px(16.0).pt(2.0).pb(16.0).gap(8.0).children(|ui| {
                         ui.row().w_fill().gap(8.0).items_center().children(|ui| {
                             if app.settings_page.draft.github_token_set || app.db.settings.github_token_set { tag(ui, "已保存令牌", Tone::Ok); }
@@ -344,11 +400,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             }
                         });
                     });
-                    anchor_card(ui, target, 7, &mut positions, card_vis[7], "网络", "下载镜像只改写 github.com 资产地址，令牌不会发给第三方镜像", |ui| {
-                        setting_row(ui, "下载代理", "更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连。", |ui| {
+                    anchor_card(ui, target, 7, &mut positions, card_vis[7], "网络", "", |ui| {
+                        setting_row(ui, "下载代理", "更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连或使用系统环境。", |ui| {
                             ui.text_input(&mut app.settings_page.draft.proxy_url).w(260.0).placeholder("http://127.0.0.1:7890");
                         });
-                        setting_row(ui, "GitHub 镜像", "只改写 github.com 资产下载地址，例如 https://ghproxy.net；API 核对仍走 GitHub。", |ui| {
+                        setting_row(ui, "GitHub 镜像", "只改写 github.com 资产下载地址，例如 https://ghproxy.net；API 核对仍走 GitHub。使用镜像时不会向第三方发送令牌。", |ui| {
                             ui.text_input(&mut app.settings_page.draft.mirror_url).w(260.0).placeholder("https://mirror.example.com");
                         });
                     });
@@ -356,15 +412,15 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         setting_row(ui, "桌面更新提醒", "后台或手动核对发现新版本时，在桌面弹出提醒；同一批更新只提醒一次，出现新版本后会再次提醒。", |ui| {
                             switch(ui, &mut app.settings_page.draft.desktop_notify);
                         });
-                        setting_row(ui, "提醒出现位置", "选择提醒在桌面上的停靠位置（系统通知样式由 Windows 决定）。", |ui| {
+                        setting_row(ui, "提醒出现位置", "选择提醒在桌面主屏幕上的停靠位置；设置后立即生效，可用下方「发送测试提醒」预览。", |ui| {
                             let opts = [("top-right".to_string(), "右上角"), ("top-left".to_string(), "左上角"), ("bottom-right".to_string(), "右下角"), ("bottom-left".to_string(), "左下角"), ("top-center".to_string(), "顶部居中"), ("bottom-center".to_string(), "底部居中")];
                             ui.select(&mut app.settings_page.draft.notify_position, &opts).w(150.0);
                         });
-                        setting_row(ui, "提醒停留时间", "没有操作时提醒自动收起的时间；选择「不自动消失」时需手动关闭。", |ui| {
+                        setting_row(ui, "提醒停留时间", "没有操作时提醒自动收起的时间；选择「不自动消失」时需手动关闭，鼠标悬停会暂停计时。", |ui| {
                             let opts = [(0u64, "不自动消失"), (5, "5 秒"), (10, "10 秒"), (15, "15 秒"), (30, "30 秒"), (60, "60 秒")];
                             ui.select(&mut app.settings_page.draft.notify_duration_secs, &opts).w(140.0);
                         });
-                        setting_row(ui, "预览提醒", "立即弹出一条提醒，用来确认位置、样式和停留时间是否符合预期。", |ui| {
+                        setting_row(ui, "预览提醒", "立即弹出一条提醒，用来确认当前位置、样式和停留时间是否符合预期。", |ui| {
                             if ui.button("发送测试提醒").outline().small().clicked() {
                                 app.pending_notify = Some(("StackDeck 更新提醒".into(), "有新版本时，会在这里提醒你。".into()));
                             }
@@ -486,29 +542,6 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
 
-            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                if ui.button("保存设置").primary().icon(IconName::Save).disabled(app.settings_page.busy).loading(app.settings_page.busy).clicked() {
-                    let draft = app.settings_page.draft.clone();
-                    let old_autostart = app.db.settings.start_with_windows;
-                    app.settings_page.busy = true;
-                    app.appearance_dirty = true;
-                    crate::spawn_job(ui, &app.tx, move || {
-                        let mut db = store::load();
-                        let want_autostart = draft.start_with_windows;
-                        db.settings = draft;
-                        if let Err(e) = store::save(&db) { return Msg::Done(Err(format!("保存设置失败：{e}"))); }
-                        let mut note = String::new();
-                        if old_autostart != want_autostart {
-                            match crate::autostart::apply(want_autostart) {
-                                Ok(msg) => note = format!("；{msg}"),
-                                Err(e) => return Msg::Done(Err(format!("设置已保存，但开机自启设置失败：{e}"))),
-                            }
-                        }
-                        Msg::Done(Ok(format!("设置已保存{note}")))
-                    });
-                }
-                ui.text("保存后主题、检查间隔、开机自启、代理与镜像设置写入本机。").text_sm().muted();
-            });
             });
             });
             if jump_delay > 0 {
@@ -541,4 +574,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     });
+    // 控件改动落在本帧内；主动约一帧，供 main 的自动保存防抖检测到 draft 与已保存设置的差异。
+    if app.settings_page.dirty(&app.db.settings) {
+        ui.request_repaint_after(std::time::Duration::from_millis(80));
+    }
 }

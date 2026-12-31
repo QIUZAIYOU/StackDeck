@@ -1,4 +1,4 @@
-use cpui::{FileDialog, IconName, Ui};
+use cpui::{Color, FileDialog, IconName, Style, Ui};
 use serde_json::Value;
 use stackcore::migrate::{Assessment, Feasibility, MigrateOptions};
 use stackcore::model::Program;
@@ -6,7 +6,7 @@ use stackcore::store;
 use stackcore::uninstall::{self, Residual};
 
 use crate::{AppState, Msg};
-use super::{Tone, page_header, stats_row, panel, card, list_panel, list_toolbar_panel, detail_panel, empty_state, callout, chip, chip_tab, soft_row, soft_row_action, tag, kv, steps, format_time};
+use super::{Tone, page_header, stats_row, panel, card, list_panel, list_toolbar_panel, detail_panel, empty_state, callout, chip_tab, soft_row, soft_row_action, tag, kv, steps};
 
 #[derive(Default)]
 pub struct UninstallState {
@@ -17,6 +17,14 @@ pub struct UninstallState {
     pub residuals: Vec<Residual>,
     pub residual_checked: Vec<bool>,
     pub residual_program_id: String,
+    pub residual_program: Option<Program>,
+    /// 卸载前确认框对应的程序 id；pending_silent 区分静默卸载与官方窗口。
+    pub pending_confirm: Option<String>,
+    pub pending_silent: bool,
+    /// 强制删除确认框对应的程序 id。
+    pub pending_force: Option<String>,
+    /// 残留扫描完成后请求打开一次残留确认对话框。
+    pub residual_dialog: bool,
 }
 
 impl UninstallState {
@@ -24,9 +32,10 @@ impl UninstallState {
         match r {
             Ok(list) => {
                 self.residual_checked = list.iter().map(|x| !matches!(x.confidence, stackcore::uninstall::Confidence::Guessed)).collect();
+                self.residual_dialog = !list.is_empty();
                 self.residuals = list;
             }
-            Err(_) => { self.residuals.clear(); self.residual_checked.clear(); }
+            Err(_) => { self.residuals.clear(); self.residual_checked.clear(); self.residual_dialog = false; }
         }
     }
 }
@@ -37,6 +46,10 @@ fn confidence_text(c: &stackcore::uninstall::Confidence) -> &'static str {
         stackcore::uninstall::Confidence::Derived => "推导",
         stackcore::uninstall::Confidence::Guessed => "猜测",
     }
+}
+
+fn block_title(ui: &mut Ui<'_>, text: &str) {
+    ui.text(text).text_size(12.0).font_semibold().muted();
 }
 
 fn do_uninstall(p: Program, silent: bool) -> Msg {
@@ -61,22 +74,115 @@ fn do_uninstall(p: Program, silent: bool) -> Msg {
     else { Msg::Done(Err(format!("{} 卸载器退出码 {:?}：{}", p.name, code, out.chars().take(180).collect::<String>()))) }
 }
 
+fn is_unsafe_force_path(path: &str) -> bool {
+    let p = path.trim().trim_end_matches(['\\', '/']);
+    let lower = p.to_lowercase();
+    let b = p.as_bytes();
+    if (b.len() == 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || lower.is_empty() { return true; }
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase();
+    let sys_root = sys_root.trim_end_matches(['\\', '/']);
+    if lower == sys_root || lower == "c:\\windows" || lower == "c:\\program files" || lower == "c:\\program files (x86)" || lower == "c:\\users" { return true; }
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        if lower == profile.trim_end_matches(['\\', '/']).to_lowercase() { return true; }
+    }
+    false
+}
+
+/// 没有官方卸载流程时的强制删除：结束占用进程 → 还原点 → 把追踪/登记命中的文件与目录移入待删区 → 移除卸载登记。
+fn force_delete_worker(p: Program, restore_first: bool) -> Msg {
+    let killed = uninstall::kill_processes_using(&p.install_location);
+    let restore_note = if restore_first {
+        match stackcore::features::restore_point(&format!("StackDeck 强制删除 {} 前备份", p.name)) {
+            Ok(m) => m,
+            Err(e) => return Msg::Done(Err(format!("未能创建还原点，未删除 {}：{e}", p.name))),
+        }
+    } else { "未要求创建还原点".into() };
+    let residuals = uninstall::scan_residual(&p);
+    let date = stackcore::util::now_unix().to_string();
+    let mut moved: Vec<(String, String)> = Vec::new();
+    let mut cleaned: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    for item in &residuals {
+        if matches!(item.confidence, stackcore::uninstall::Confidence::Guessed) {
+            skipped.push(format!("{}（规则猜测项，不自动删除）", item.path));
+            continue;
+        }
+        if !matches!(item.kind.as_str(), "file" | "dir") {
+            skipped.push(format!("{}（{} 暂不自动删除）", item.path, item.kind));
+            continue;
+        }
+        if is_unsafe_force_path(&item.path) {
+            skipped.push(format!("{}（系统或磁盘根目录，拒绝删除）", item.path));
+            continue;
+        }
+        match uninstall::quarantine(item, &date) {
+            Ok(undos) => {
+                for u in undos { if let uninstall::UndoItem::Moved { from, to } = u { moved.push((from, to)); } }
+                cleaned.push(item.path.clone());
+            }
+            Err(e) => skipped.push(format!("{}：{e}", item.path)),
+        }
+    }
+    let mut entry_removed = false;
+    if !p.registry_key.is_empty() && uninstall::remove_entry(&p).is_ok() { entry_removed = true; }
+    stackcore::inventory::invalidate_cache();
+    let now = stackcore::util::now_unix();
+    let mut db = store::load();
+    store::add_history(&mut db, store::HistoryEntry {
+        id: format!("h-{now}-force-delete"),
+        created: now,
+        title: format!("强制删除 {}", p.name),
+        action: "uninstall".into(),
+        program: p.name.clone(),
+        result: if skipped.is_empty() && !cleaned.is_empty() { "ok".into() } else { "warn".into() },
+        detail: format!("结束 {} 个占用进程 · 还原点：{} · 移入待删区 {} 项{} · 移除卸载登记：{}", killed.len(), restore_note, cleaned.len(), if skipped.is_empty() { String::new() } else { format!(" · 跳过：{}", skipped.join("；")) }, if entry_removed { "是" } else { "否" }),
+        undo: if moved.is_empty() { None } else { Some(store::UndoSnapshot { moved, regs: Vec::new(), created_dirs: Vec::new(), old_version: String::new(), rollback_asset: String::new() }) },
+        rollback_state: if cleaned.is_empty() { "none".into() } else { "available".into() },
+    });
+    let _ = store::save(&db);
+    if cleaned.is_empty() {
+        Msg::Done(Err(format!("{} 没有可删除的目录或残留项{}", p.name, if skipped.is_empty() { String::new() } else { format!("：{}", skipped.join("；")) })))
+    } else {
+        Msg::Done(Ok(format!("已强制删除 {}：移入待删区 {} 项{}", p.name, cleaned.len(), if skipped.is_empty() { String::new() } else { format!("，跳过 {} 项", skipped.len()) })))
+    }
+}
+
+fn start_scan_residual(app: &mut AppState, ui: &mut Ui<'_>, p: Program) {
+    app.uninstall.busy = true;
+    app.uninstall.residual_dialog = false;
+    app.uninstall.residual_program_id = p.id.clone();
+    app.uninstall.residual_program = Some(p.clone());
+    app.uninstall.residuals.clear();
+    app.uninstall.residual_checked.clear();
+    crate::spawn_job(ui, &app.tx, move || Msg::Residuals(Ok(uninstall::scan_residual(&p))));
+}
+
+fn start_uninstall(app: &mut AppState, ui: &mut Ui<'_>, p: Program, silent: bool) {
+    app.uninstall.busy = true;
+    app.uninstall.residual_dialog = false;
+    app.uninstall.residual_program_id = p.id.clone();
+    app.uninstall.residual_program = Some(p.clone());
+    app.uninstall.residuals.clear();
+    app.uninstall.residual_checked.clear();
+    crate::spawn_job(ui, &app.tx, move || do_uninstall(p, silent));
+}
+
 pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
+    let header_program = app.uninstall.select.as_ref()
+        .and_then(|id| app.programs.iter().find(|x| x.id == *id))
+        .or_else(|| app.programs.first())
+        .cloned();
     page_header(ui, "卸载引擎", "卸载与残留",
         "先调用程序登记的卸载器，卸载后结合追踪记录和快照比对列出残留，逐条标明来源再清理。",
         |ui| {
             if ui.button("重新扫描残留").outline().icon(IconName::Refresh).disabled(app.uninstall.busy).clicked() {
-                if let Some(p) = app.uninstall.select.as_ref().and_then(|id| app.programs.iter().find(|x| x.id == *id)).cloned() {
-                    app.uninstall.busy = true;
-                    app.uninstall.residual_program_id = p.id.clone();
-                    crate::spawn_job(ui, &app.tx, move || Msg::Residuals(Ok(uninstall::scan_residual(&p))));
-                } else { app.notify("先选中一个程序", true); }
+                if let Some(p) = header_program.clone() { start_scan_residual(app, ui, p); }
+                else { app.notify("先选中一个程序", true); }
             }
-            if ui.button("静默卸载").danger().icon(IconName::Trash).disabled(app.uninstall.busy).clicked() {
-                if let Some(p) = app.uninstall.select.as_ref().and_then(|id| app.programs.iter().find(|x| x.id == *id)).cloned() {
-                    app.uninstall.busy = true;
-                    app.uninstall.residual_program_id = p.id.clone(); app.uninstall.residuals.clear();
-                    crate::spawn_job(ui, &app.tx, move || do_uninstall(p, true));
+            if ui.button("强制删除").danger().icon(IconName::Trash).disabled(app.uninstall.busy).clicked() {
+                if let Some(p) = header_program.clone() {
+                    app.uninstall.pending_force = Some(p.id.clone());
+                    ui.open_dialog("force_delete");
                 } else { app.notify("先选中一个程序", true); }
             }
         });
@@ -94,6 +200,8 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ("隔离区", format!("{} 天", app.db.settings.quarantine_days), "隔离区可从历史恢复".into(), false),
     ]);
     let count_filter = |f: u8| app.programs.iter().filter(|p| match f { 1 => !p.uninstall_string.is_empty(), 2 => p.traced, 3 => !p.traced, _ => true }).count();
+    let mut open_residuals_now = false;
+    let has_residuals = !app.uninstall.residuals.is_empty();
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
         ui.text_input(&mut app.uninstall.query).w(420.0).placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable();
         for (label, f) in [("全部", 0u8), ("有卸载器", 1), ("已追踪", 2), ("未追踪", 3)] {
@@ -101,7 +209,9 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         }
         ui.spacer();
         if app.uninstall.busy { let _ = ui.spinner(); ui.text("正在处理…").text_sm().muted(); }
+        if has_residuals && ui.button("查看残留结果").outline().small().clicked() { open_residuals_now = true; }
     });
+    if open_residuals_now { ui.open_dialog("uninstall_residuals"); }
     let q = app.uninstall.query.trim().to_lowercase();
     let filtered: Vec<usize> = app.programs.iter().enumerate().filter(|(_, p)| {
         let f_ok = match app.uninstall.filter { 1 => !p.uninstall_string.is_empty(), 2 => p.traced, 3 => !p.traced, _ => true };
@@ -144,15 +254,19 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 let mut tags: Vec<(&str, Tone)> = Vec::new();
                 if p.traced { tags.push(("已做安装追踪", Tone::Ok)); } else { tags.push(("未追踪", Tone::Warn)); }
                 if p.running { tags.push(("正在运行", Tone::Warn)); }
+                if !p.uninstall_string.is_empty() { tags.push(("有卸载命令", Tone::Ok)); }
                 detail_panel(ui, IconName::Trash, &p.name, &pub_line, &tags, |ui| {
                     if ui.button("静默卸载").danger().icon(IconName::Trash).disabled(app.uninstall.busy || p.uninstall_string.is_empty()).clicked() { action_uninstall = true; }
                     if ui.button("显示卸载窗口").outline().icon(IconName::WindowMaximize).disabled(app.uninstall.busy || p.uninstall_string.is_empty()).clicked() { action_window = true; }
                     if ui.button("扫描残留").outline().icon(IconName::FileSearch).disabled(app.uninstall.busy).clicked() { action_scan = true; }
                 }, |ui| {
-                    kv(ui, "安装位置", if p.install_location.is_empty() { "未登记" } else { &p.install_location });
+                    block_title(ui, "登记信息");
+                    kv(ui, "安装目录", if p.install_location.is_empty() { "未登记" } else { &p.install_location });
                     kv(ui, "卸载命令", if p.uninstall_string.is_empty() { "未登记" } else { &p.uninstall_string });
                     kv(ui, "静默卸载", if p.quiet_uninstall_string.is_empty() { "未登记（将走交互式）" } else { &p.quiet_uninstall_string });
-                    kv(ui, "注册表键", if p.registry_key.is_empty() { "—" } else { &p.registry_key });
+                    kv(ui, "注册表项", if p.registry_key.is_empty() { "—" } else { &p.registry_key });
+                    block_title(ui, "残留检查");
+                    ui.text("选择「扫描残留」检查追踪记录与登记路径；清理前会移入隔离区，可在历史里恢复。").text_size(12.0).muted();
                 });
             } else {
                 panel(ui, "", "", |ui| empty_state(ui, "还没有选中程序", "在左侧点一行查看卸载信息。"));
@@ -161,22 +275,91 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     });
     app.uninstall.select = selected;
     if let Some(p) = selected_program.clone() {
-        if action_uninstall { app.uninstall.busy = true; app.uninstall.residual_program_id = p.id.clone(); app.uninstall.residuals.clear(); let p2 = p.clone(); crate::spawn_job(ui, &app.tx, move || do_uninstall(p2, true)); }
-        if action_window { app.uninstall.busy = true; app.uninstall.residual_program_id = p.id.clone(); app.uninstall.residuals.clear(); let p2 = p.clone(); crate::spawn_job(ui, &app.tx, move || do_uninstall(p2, false)); }
-        if action_scan { app.uninstall.busy = true; app.uninstall.residual_program_id = p.id.clone(); let p2 = p.clone(); crate::spawn_job(ui, &app.tx, move || Msg::Residuals(Ok(uninstall::scan_residual(&p2)))); }
+        if action_uninstall {
+            app.uninstall.pending_confirm = Some(p.id.clone());
+            app.uninstall.pending_silent = true;
+            ui.open_dialog("uninstall_confirm");
+        } else if action_window {
+            app.uninstall.pending_confirm = Some(p.id.clone());
+            app.uninstall.pending_silent = false;
+            ui.open_dialog("uninstall_confirm");
+        }
+        if action_scan { start_scan_residual(app, ui, p); }
     }
 
+    // 卸载前确认对话框
+    if let Some(pid) = app.uninstall.pending_confirm.clone() {
+        if let Some(p) = app.programs.iter().find(|x| x.id == pid).cloned() {
+            let silent = app.uninstall.pending_silent;
+            let path = if p.install_location.is_empty() { "安装目录未登记".to_string() } else { p.install_location.clone() };
+            let size = if p.size_kb > 0 { stackcore::util::human_size(p.size_kb * 1024) } else { "大小未登记".into() };
+            let desc = format!("先跑官方卸载程序，卸载后按追踪记录和快照比对清理残留。\n{} · {}\n{}；卸载前会创建系统还原点（可在设置中关闭），过程可能需要管理员权限。", path, size, if silent { "本次为静默卸载，执行中请不要关闭 StackDeck" } else { "本次会打开官方卸载窗口，请按向导操作" });
+            let confirmed = ui.alert_dialog("uninstall_confirm", format!("卸载 {}？", p.name))
+                .description(desc)
+                .cancel("取消")
+                .confirm("卸载")
+                .danger()
+                .confirmed();
+            if confirmed {
+                app.uninstall.pending_confirm = None;
+                start_uninstall(app, ui, p, silent);
+            } else if ui.dialog_dismissed("uninstall_confirm") {
+                app.uninstall.pending_confirm = None;
+            }
+        } else { app.uninstall.pending_confirm = None; }
+    }
+
+    // 强制删除确认对话框
+    if let Some(pid) = app.uninstall.pending_force.clone() {
+        if let Some(p) = app.programs.iter().find(|x| x.id == pid).cloned() {
+            let path = if p.install_location.is_empty() { "安装目录未登记".to_string() } else { p.install_location.clone() };
+            let desc = format!("它没有可用的官方卸载流程，只能按追踪记录和登记路径硬删。删错了可能要重装系统组件。\n删除前会先创建系统还原点、结束占用进程，把安装目录和已确认残留移入待删区（保留 {} 天，可从历史恢复），并移除卸载登记。\n{}", app.db.settings.quarantine_days, path);
+            let confirmed = ui.alert_dialog("force_delete", format!("强制删除“{}”？", p.name))
+                .description(desc)
+                .cancel("取消")
+                .confirm("创建还原点并删除")
+                .danger()
+                .confirmed();
+            if confirmed {
+                app.uninstall.busy = true;
+                app.uninstall.residual_program_id = p.id.clone();
+                app.uninstall.residual_program = Some(p.clone());
+                app.uninstall.residuals.clear();
+                app.uninstall.residual_checked.clear();
+                app.uninstall.pending_force = None;
+                app.uninstall.residual_dialog = false;
+                let p2 = p.clone();
+                crate::spawn_job(ui, &app.tx, move || force_delete_worker(p2, true));
+            } else if ui.dialog_dismissed("force_delete") {
+                app.uninstall.pending_force = None;
+            }
+        } else { app.uninstall.pending_force = None; }
+    }
+
+    // 残留确认对话框
+    if app.uninstall.residual_dialog {
+        app.uninstall.residual_dialog = false;
+        ui.open_dialog("uninstall_residuals");
+    }
     if !app.uninstall.residuals.is_empty() {
         let residuals = app.uninstall.residuals.clone();
+        let total: u64 = residuals.iter().map(|r| r.size).sum();
+        let program_name = app.uninstall.residual_program.as_ref().map(|p| p.name.clone())
+            .or_else(|| app.programs.iter().find(|p| p.id == app.uninstall.residual_program_id).map(|p| p.name.clone()))
+            .unwrap_or_else(|| "该程序".into());
+        let traced = app.uninstall.residual_program.as_ref().map(|p| p.traced)
+            .or_else(|| app.programs.iter().find(|p| p.id == app.uninstall.residual_program_id).map(|p| p.traced));
+        let busy = app.uninstall.busy;
+        let title = if total > 0 { format!("{} 还有 {} 没清掉", program_name, stackcore::util::human_size(total)) }
+            else { format!("{} 的残留确认", program_name) };
         let mut checked = app.uninstall.residual_checked.clone();
-        let mut clean = false;
-        panel(ui, "残留扫描结果", &format!("{} 项；默认勾选追踪与推导命中的项目", residuals.len()), |ui| {
-            ui.row().w_fill().items_center().children(|ui| {
-                ui.text("逐项标明来源，清理前会移入隔离区，可在历史里恢复。").text_sm().muted();
-                ui.spacer();
-                if ui.button("清理选中的残留").danger().small().icon(IconName::Trash).disabled(app.uninstall.busy).clicked() { clean = true; }
-            });
-            ui.scroll().w_fill().max_h(220.0).children(|ui| {
+        let dialog_result = ui.dialog("uninstall_residuals").title(title).children(|ui| {
+            let mut action: u8 = 0;
+            ui.text(format!("共 {} 项残留{}。下面这些是扫描判断的残留，默认只勾选追踪与推导命中的项目。", residuals.len(), if total > 0 { format!("，合计 {}", stackcore::util::human_size(total)) } else { String::new() })).text_size(12.0).muted().w_fill();
+            if traced == Some(false) {
+                callout(ui, "这个程序没有安装追踪记录，残留是按规则猜的。你确认过的部分才会删。", false, true);
+            }
+            ui.scroll().w_fill().max_h(260.0).children(|ui| {
                 ui.column().w_fill().gap(4.0).children(|ui| {
                     for (i, r) in residuals.iter().enumerate() {
                         ui.key(&r.id, |ui| {
@@ -184,24 +367,70 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                                 if let Some(flag) = checked.get_mut(i) { let _ = ui.checkbox(flag, ""); }
                                 tag(ui, r.kind.clone(), Tone::Neutral);
                                 tag(ui, confidence_text(&r.confidence), if matches!(r.confidence, stackcore::uninstall::Confidence::Guessed) { Tone::Warn } else { Tone::Ok });
-                                ui.text(&r.path).text_sm().w_fill().truncate().selectable();
-                                ui.text(stackcore::util::human_size(r.size)).text_sm().muted();
+                                ui.column().w_fill().gap(0.0).children(|ui| {
+                                    ui.text(super::wrap_long(&r.path)).text_sm().selectable().w_fill();
+                                    let reason = if r.reason.is_empty() { confidence_text(&r.confidence).to_string() } else { r.reason.clone() };
+                                    ui.text(format!("{} · {}", reason, if r.size > 0 { stackcore::util::human_size(r.size) } else { "无文件大小".into() })).text_size(11.0).muted();
+                                });
                             });
                         });
                     }
                 });
             });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("全部保留").outline().small().clicked() { action = 1; }
+                ui.spacer();
+                if ui.button("稍后再说").outline().small().clicked() { action = 2; }
+                if ui.button("删除勾选的").primary().small().disabled(busy).clicked() { action = 3; }
+            });
+            action
         });
         app.uninstall.residual_checked = checked.clone();
-        if clean {
-            let ids: Vec<String> = residuals.iter().zip(checked.iter()).filter(|(_, c)| **c).map(|(r, _)| r.id.clone()).collect();
-            if !ids.is_empty() {
-                app.uninstall.busy = true;
-                let pid = app.uninstall.residual_program_id.clone();
-                crate::spawn_job(ui, &app.tx, move || match stackcore::features::cleanup_residuals(&pid, ids) {
-                    Ok(v) => Msg::Done(Ok(format!("已清理残留：{} 项", v["removed"].as_u64().unwrap_or(0)))),
-                    Err(e) => Msg::Done(Err(format!("清理残留失败：{e}"))),
-                });
+        if let Some(action) = dialog_result {
+            match action {
+                1 => {
+                    ui.close_dialog("uninstall_residuals");
+                    app.uninstall.residuals.clear();
+                    app.uninstall.residual_checked.clear();
+                    app.notify("已保留全部残留，未删除任何项目", false);
+                }
+                2 => { ui.close_dialog("uninstall_residuals"); }
+                3 => {
+                    let ids: Vec<String> = residuals.iter().zip(checked.iter()).filter(|(_, c)| **c).map(|(r, _)| r.id.clone()).collect();
+                    if ids.is_empty() {
+                        app.notify("没有勾选任何残留项，未删除", true);
+                    } else {
+                        ui.close_dialog("uninstall_residuals");
+                        app.uninstall.busy = true;
+                        app.uninstall.residuals.clear();
+                        app.uninstall.residual_checked.clear();
+                        if let Some(p) = app.uninstall.residual_program.clone() {
+                            crate::spawn_job(ui, &app.tx, move || match stackcore::features::cleanup_residuals_for(&p, ids) {
+                                Ok(v) => {
+                                    let cleaned = v["cleaned"].as_array().map(|a| a.len()).unwrap_or(0);
+                                    let skipped = v["skipped"].as_array().map(|a| a.len()).unwrap_or(0);
+                                    if v["ok"].as_bool() == Some(true) {
+                                        Msg::Done(Ok(format!("已清理残留：{} 项{}", cleaned, if skipped > 0 { format!("，跳过 {} 项", skipped) } else { String::new() })))
+                                    } else { Msg::Done(Err(format!("清理残留失败：{}", v["error"].as_str().unwrap_or("没有可清理项")))) }
+                                }
+                                Err(e) => Msg::Done(Err(format!("清理残留失败：{e}"))),
+                            });
+                        } else {
+                            let pid = app.uninstall.residual_program_id.clone();
+                            crate::spawn_job(ui, &app.tx, move || match stackcore::features::cleanup_residuals(&pid, ids) {
+                                Ok(v) => {
+                                    let cleaned = v["cleaned"].as_array().map(|a| a.len()).unwrap_or(0);
+                                    let skipped = v["skipped"].as_array().map(|a| a.len()).unwrap_or(0);
+                                    if v["ok"].as_bool() == Some(true) {
+                                        Msg::Done(Ok(format!("已清理残留：{} 项{}", cleaned, if skipped > 0 { format!("，跳过 {} 项", skipped) } else { String::new() })))
+                                    } else { Msg::Done(Err(format!("清理残留失败：{}", v["error"].as_str().unwrap_or("没有可清理项")))) }
+                                }
+                                Err(e) => Msg::Done(Err(format!("清理残留失败：{e}"))),
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -217,7 +446,6 @@ fn prov_tone(p: &Program) -> Option<(&'static str, Tone)> {
     }
 }
 
-#[derive(Default)]
 pub struct MigrateState {
     pub program: String,
     pub target: String,
@@ -230,6 +458,30 @@ pub struct MigrateState {
     pub last_log: Vec<String>,
     pub last_error: Option<String>,
     pub last_ok: Option<bool>,
+    /// 默认开启：选择父目录时追加原安装目录末级名称；关闭时按程序名生成目录。
+    pub use_orig_name: bool,
+    /// 迁移前确认对话框对应的程序名。
+    pub pending_confirm: Option<String>,
+}
+
+impl Default for MigrateState {
+    fn default() -> Self {
+        Self {
+            program: String::new(),
+            target: String::new(),
+            query: String::new(),
+            filter: 0,
+            busy: false,
+            assessment: None,
+            keep_junction: false,
+            overwrite: false,
+            last_log: Vec::new(),
+            last_error: None,
+            last_ok: None,
+            use_orig_name: true,
+            pending_confirm: None,
+        }
+    }
 }
 
 impl MigrateState {
@@ -260,29 +512,160 @@ fn migrate_worker(name: String, target: String, keep_junction: bool, overwrite: 
     Msg::Migration(Ok(r))
 }
 
+fn original_folder_name(install_location: &str) -> Option<String> {
+    let trimmed = install_location.trim().trim_end_matches(['\\', '/']);
+    let name = trimmed.rsplit(['\\', '/']).next().unwrap_or("").trim();
+    if name.is_empty() { None } else { Some(name.to_string()) }
+}
+
+fn migrate_folder_name(p: &Program, use_orig: bool) -> String {
+    if use_orig { original_folder_name(&p.install_location).unwrap_or_else(|| p.name.clone()) } else { p.name.clone() }
+}
+
+fn resolve_migrate_target(p: &Program, raw: &str, use_orig: bool) -> Result<String, String> {
+    let folder = migrate_folder_name(p, use_orig);
+    stackcore::migrate::normalize_target_path_with_folder(&folder, raw).map(|(t, _created, _folder)| t)
+}
+
+fn start_assess_target(app: &mut AppState, ui: &mut Ui<'_>, name: String, target: String) {
+    app.migrate.busy = true;
+    app.migrate.assessment = None;
+    app.migrate.last_error = None;
+    app.migrate.last_log.clear();
+    crate::spawn_job(ui, &app.tx, move || match stackcore::migrate::assess(&name, &target) {
+        Ok(a) => Msg::Assessment(Ok(a)),
+        Err(e) => Msg::Assessment(Err(e)),
+    });
+}
+
+fn begin_assess(app: &mut AppState, ui: &mut Ui<'_>, p: Program) {
+    let raw = app.migrate.target.trim().to_string();
+    match resolve_migrate_target(&p, &raw, app.migrate.use_orig_name) {
+        Ok(target) => {
+            app.migrate.target = target.clone();
+            app.migrate.program = p.name.clone();
+            start_assess_target(app, ui, p.name, target);
+        }
+        Err(e) => { app.migrate.assessment = None; app.migrate.last_error = Some(e); }
+    }
+}
+
+fn begin_migrate(app: &mut AppState, ui: &mut Ui<'_>, name: String, target: String, keep_junction: bool, overwrite: bool) {
+    app.migrate.busy = true;
+    app.migrate.last_log.clear();
+    app.migrate.last_error = None;
+    app.migrate.last_ok = None;
+    crate::spawn_job(ui, &app.tx, move || migrate_worker(name, target, keep_junction, overwrite));
+}
+
+fn reference_summary(assessment: Option<&Assessment>) -> String {
+    let Some(a) = assessment else { return "评估后显示将改写的引用".into(); };
+    if a.references.is_empty() { return "未发现需要改写的引用".into(); }
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for r in &a.references {
+        let label = match r.kind.as_str() {
+            "uninstall" => "卸载登记",
+            "app_paths" => "App Paths",
+            "service" => "服务",
+            "run" => "启动项",
+            "env" => "PATH 环境变量",
+            "shortcut" => "快捷方式",
+            other => other,
+        };
+        if let Some(entry) = counts.iter_mut().find(|(k, _)| k == label) { entry.1 += 1; }
+        else { counts.push((label.to_string(), 1)); }
+    }
+    counts.iter().map(|(k, n)| format!("{} {}", k, n)).collect::<Vec<_>>().join(" · ")
+}
+
+fn user_data_summary(assessment: Option<&Assessment>) -> String {
+    let Some(a) = assessment else { return "评估后显示用户数据目录".into(); };
+    if a.user_data.is_empty() { return "未发现独立的用户数据目录（若程序把数据放在安装目录内，会随安装目录一起迁移）".into(); }
+    a.user_data.iter().map(|u| format!("{}（{} 个文件，{}，{} 处旧路径引用；原地保留并核对）", u.path, u.files, stackcore::util::human_size(u.bytes), u.path_refs)).collect::<Vec<_>>().join("；")
+}
+
+fn migrate_row(ui: &mut Ui<'_>, key: &str, p: &Program, ass: Option<&Assessment>, selected: bool, busy: bool) -> (bool, bool, bool) {
+    let t = ui.theme();
+    let row_bg = if selected { if t.is_dark() { Color::hex(0x122C23) } else { Color::hex(0xEFF8F4) } } else { t.surface };
+    let hover_bg = if t.is_dark() { Color::hex(0x14211C) } else { Color::hex(0xF8FBFA) };
+    let bar = if selected { super::signal_ink(&t) } else { row_bg };
+    let (icon_bg, icon_fg, icon_border) = if selected {
+        (super::signal_soft(&t), super::signal_ink(&t), super::signal_border_soft(&t))
+    } else { (super::surface3(&t), super::ink2(&t), super::row_line(&t)) };
+    let mut plan = false;
+    let mut go = false;
+    let resp = ui.key(key, |ui| {
+        let (_, resp) = ui.container(Style::row().w_fill().items_stretch().bg(row_bg))
+            .hover(move |s| s.bg(if selected { row_bg } else { hover_bg }))
+            .children_with_response(|ui| {
+                ui.container(Style::row().w(2.0).self_stretch().bg(bar));
+                ui.row().w_fill().gap(11.0).items_center().pl(12.0).pr(14.0).py(9.0).children(|ui| {
+                    ui.container(Style::row().w(32.0).h(32.0).center().rounded(8.0).bg(icon_bg).border(1.0, icon_border))
+                        .children(|ui| { let _ = ui.icon(IconName::GitFork).size(18.0).text_color(icon_fg); });
+                    ui.column().w_fill().gap(1.0).children(|ui| {
+                        ui.row().w_fill().gap(7.0).items_center().children(|ui| {
+                            ui.text(&p.name).font_semibold().text_size(13.0);
+                            if !p.version.is_empty() { ui.text(&p.version).text_size(12.0).muted().mono(); }
+                            if let Some(a) = ass {
+                                match a.feasibility {
+                                    Feasibility::Ok => tag(ui, "可迁移", Tone::Ok),
+                                    Feasibility::Risky => tag(ui, "高风险", Tone::Warn),
+                                    Feasibility::Blocked => tag(ui, "不可迁移", Tone::Danger),
+                                }
+                            }
+                            if let Some((label, tone)) = prov_tone(p) { tag(ui, label, tone); }
+                        });
+                        ui.container(Style::row().w_fill().pt(2.0)).children(|ui| {
+                            ui.text(if p.install_location.is_empty() { "未登记安装目录" } else { &p.install_location }).text_size(12.0).muted().truncate();
+                        });
+                        let desc = if let Some(a) = ass {
+                            if !a.blockers.is_empty() { format!("不能迁移：{}", a.blockers.join("；")) }
+                            else if a.reasons.is_empty() { "可以迁移 · 没有额外说明".to_string() }
+                            else { a.reasons.join("；") }
+                        } else { "点击「看计划」评估".to_string() };
+                        ui.container(Style::row().w_fill().pt(1.0)).children(|ui| {
+                            ui.text(desc).text_size(12.0).muted().truncate();
+                        });
+                    });
+                    ui.row().gap(6.0).items_center().children(|ui| {
+                        if ui.button("看计划").small().outline().clicked() { plan = true; }
+                        let can = ass.is_some_and(|a| a.blockers.is_empty());
+                        if ui.button(if selected { "迁移选中" } else { "迁移" }).small().primary().disabled(busy || !can).clicked() { go = true; }
+                    });
+                });
+            });
+        resp
+    });
+    let clicked = resp.clicked();
+    ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+    (clicked, plan, go)
+}
+
 pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     if app.migrate.target.trim().is_empty() { app.migrate.target = stackcore::migrate::default_target_root(); }
     page_header(ui, "换个地方放", "无损迁移",
         "把已安装的程序从 C 盘迁到别的盘：选择父目录后自动评估，可逐项调整目标路径。迁移保留目录内容与引用，用户数据原地保留，失败自动回滚。",
         |ui| {
             if ui.button("重新评估").outline().icon(IconName::Refresh).disabled(app.migrate.busy || app.migrate.program.is_empty()).clicked() {
-                app.migrate.busy = true; app.migrate.assessment = None; app.migrate.last_error = None; app.migrate.last_log.clear();
-                let name = app.migrate.program.clone(); let target = app.migrate.target.trim().to_string();
-                crate::spawn_job(ui, &app.tx, move || match stackcore::migrate::assess(&name, &target) { Ok(a) => Msg::Assessment(Ok(a)), Err(e) => Msg::Assessment(Err(e)) });
+                if let Some(p) = app.programs.iter().find(|x| x.name == app.migrate.program).cloned() { begin_assess(app, ui, p); }
             }
             let label = if app.migrate.assessment.is_some() { "迁移选中的 1 个" } else { "评估选中" };
             if ui.button(label).primary().icon(IconName::GitFork).disabled(app.migrate.busy || app.migrate.program.is_empty()).clicked() {
-                if let Some(a) = &app.migrate.assessment {
-                    if a.blockers.is_empty() && (app.migrate.overwrite || !a.target_non_empty) {
-                        app.migrate.busy = true; app.migrate.last_log.clear(); app.migrate.last_error = None; app.migrate.last_ok = None;
-                        let name = app.migrate.program.clone(); let target = app.migrate.target.trim().to_string();
-                        let keep = app.migrate.keep_junction; let over = app.migrate.overwrite;
-                        crate::spawn_job(ui, &app.tx, move || migrate_worker(name, target, keep, over));
-                    } else if a.target_non_empty && !app.migrate.overwrite { app.notify("目标目录非空且未确认覆盖，无法开始迁移", true); }
-                } else {
-                    app.migrate.busy = true; app.migrate.assessment = None; app.migrate.last_error = None;
-                    let name = app.migrate.program.clone(); let target = app.migrate.target.trim().to_string();
-                    crate::spawn_job(ui, &app.tx, move || match stackcore::migrate::assess(&name, &target) { Ok(a) => Msg::Assessment(Ok(a)), Err(e) => Msg::Assessment(Err(e)) });
+                if let Some(a) = app.migrate.assessment.clone() {
+                    if a.program.eq_ignore_ascii_case(&app.migrate.program) {
+                        if a.blockers.is_empty() {
+                            if a.target_non_empty && !app.migrate.overwrite {
+                                app.notify("目标目录非空且未确认覆盖，无法开始迁移", true);
+                            } else {
+                                app.migrate.pending_confirm = Some(app.migrate.program.clone());
+                                ui.open_dialog("migrate_confirm");
+                            }
+                        } else { app.notify("评估未通过，无法迁移", true); }
+                    } else if let Some(p) = app.programs.iter().find(|x| x.name == app.migrate.program).cloned() {
+                        begin_assess(app, ui, p);
+                    }
+                } else if let Some(p) = app.programs.iter().find(|x| x.name == app.migrate.program).cloned() {
+                    begin_assess(app, ui, p);
                 }
             }
         });
@@ -307,8 +690,9 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         if let Some(&i) = filtered.first() { app.migrate.program = app.programs[i].name.clone(); }
         else if let Some(p) = app.programs.first() { app.migrate.program = p.name.clone(); }
     }
-    let mut select_program: Option<String> = None;
-    let mut assess_program: Option<String> = None;
+    let mut select_only: Option<String> = None;
+    let mut plan_program: Option<String> = None;
+    let mut migrate_program: Option<String> = None;
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
         ui.text_input(&mut app.migrate.query).w(420.0).placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable();
         for (label, f, count) in [
@@ -322,8 +706,27 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         }
     });
     if let Some(paths) = ui.file_dialog_result("migrate_dir").map(|p| p.to_vec()) {
-        if let Some(path) = paths.first() { app.migrate.target = path.to_string_lossy().to_string(); app.migrate.assessment = None; }
+        if let Some(path) = paths.first() {
+            let raw = path.to_string_lossy().to_string();
+            if let Some(p) = app.programs.iter().find(|x| x.name == app.migrate.program).cloned() {
+                match resolve_migrate_target(&p, &raw, app.migrate.use_orig_name) {
+                    Ok(target) => {
+                        app.migrate.target = target.clone();
+                        app.migrate.assessment = None;
+                        app.migrate.last_error = None;
+                        start_assess_target(app, ui, p.name.clone(), target);
+                    }
+                    Err(e) => {
+                        app.migrate.target = raw;
+                        app.migrate.assessment = None;
+                        app.migrate.last_error = Some(e);
+                    }
+                }
+            } else { app.migrate.target = raw; app.migrate.assessment = None; }
+        }
     }
+    let assessment = app.migrate.assessment.clone();
+    let program_for_plan = app.programs.iter().find(|p| p.name == app.migrate.program).cloned();
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             list_panel(ui, "评估结果", &format!("共 {} 个程序 · 当前显示 {}", app.programs.len(), filtered.len()), |ui| {
@@ -331,57 +734,101 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     ui.column().w_fill().gap(0.0).children(|ui| {
                         for &i in &filtered {
                             let p = &app.programs[i];
-                            let ass = app.migrate.assessment.as_ref().filter(|a| a.program.eq_ignore_ascii_case(&p.name));
-                            let mut tags: Vec<(&str, Tone)> = Vec::new();
-                            if let Some(a) = ass {
-                                match a.feasibility { Feasibility::Ok => tags.push(("可迁移", Tone::Ok)), Feasibility::Risky => tags.push(("高风险", Tone::Warn)), Feasibility::Blocked => tags.push(("不可迁移", Tone::Danger)) };
-                            }
-                            if let Some(t) = prov_tone(p) { tags.push(t); }
-                            let sub = format!("{} · {}", if p.install_location.is_empty() { "未登记安装目录" } else { &p.install_location },
-                                ass.map(|a| if a.blockers.is_empty() { a.reasons.first().cloned().unwrap_or_else(|| "没有额外说明".into()) } else { a.blockers.join("；") }).unwrap_or_else(|| "点击「看计划」评估".into()));
-                            let side = if p.name == app.migrate.program { Some(("已选中", Tone::Primary)) } else { None };
-                            let (clicked, act) = soft_row_action(ui, &p.id, IconName::GitFork, &p.name, &tags, &sub, if p.version.is_empty() { "—" } else { &p.version }, false, side, Some("看计划"), p.name == app.migrate.program);
-                            if clicked { select_program = Some(p.name.clone()); }
-                            if act { select_program = Some(p.name.clone()); assess_program = Some(p.name.clone()); }
+                            let ass = assessment.as_ref().filter(|a| a.program.eq_ignore_ascii_case(&p.name));
+                            let (clicked, plan, go) = migrate_row(ui, &format!("mig-{}", p.id), p, ass, p.name == app.migrate.program, app.migrate.busy);
+                            if clicked && !plan && !go { select_only = Some(p.name.clone()); }
+                            if plan { plan_program = Some(p.name.clone()); }
+                            if go { migrate_program = Some(p.name.clone()); }
                         }
                     });
                 });
             });
-            callout(ui, "点「选择目录并应用」选好父目录后默认按原安装目录名追加并去重；目标目录非空时会要求确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，失败自动回滚。", false, false);
+            callout(ui, "点「选择目录并应用」选好父目录后默认按原安装目录名追加并去重（可切换为程序名），目录不存在时自动创建并立即评估。目标目录非空时会要求确认覆盖；跨卷会完整保留目录结构、空目录、文件时间与属性，逐文件核对 SHA-256 与引用；发现的应用用户数据目录原地保留并核对，文本配置里的旧安装路径引用会带备份改写，失败自动回滚到原位。迁移完成后默认不保留旧路径目录联结。", false, false);
         });
         ui.column().w(392.0).children(|ui| {
-            card(ui, "迁移计划", if app.migrate.program.is_empty() { "先在左侧选一个程序" } else { &app.migrate.program }, |ui| {
-                ui.text("目标根目录").text_sm().muted();
-                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                    ui.text_input(&mut app.migrate.target).w_fill().placeholder("例如 D:\\Apps\\StackDeckMoved").icon(IconName::Folder);
-                    if ui.button("选择目录…").outline().small().icon(IconName::FolderOpen).clicked() {
-                        ui.show_file_dialog("migrate_dir", FileDialog::open_folder().title("选择迁移父目录"));
-                    }
+            let plan_note = match &assessment {
+                Some(a) if !a.blockers.is_empty() => "评估未通过",
+                Some(a) => match a.feasibility { Feasibility::Ok => "评估通过", Feasibility::Risky => "高风险", Feasibility::Blocked => "不可迁移" },
+                None => "待评估",
+            };
+            let plan_title = if app.migrate.program.is_empty() { "迁移计划".to_string() } else { format!("{} 的迁移计划", app.migrate.program) };
+            card(ui, &plan_title, plan_note, |ui| {
+                let source = assessment.as_ref().map(|a| a.source.clone()).or_else(|| program_for_plan.as_ref().map(|p| p.install_location.clone())).unwrap_or_default();
+                kv(ui, "现在的位置", if source.is_empty() { "未登记安装目录" } else { &source });
+                ui.row().w_fill().gap(12.0).items_start().children(|ui| {
+                    ui.text("迁到").text_size(13.0).muted().w(88.0);
+                    ui.column().w_fill().gap(4.0).children(|ui| {
+                        ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+                            if ui.text_input(&mut app.migrate.target).w_fill().placeholder("例如 D:\\Apps\\Git").icon(IconName::Folder).changed() {
+                                app.migrate.assessment = None;
+                            }
+                            if ui.button("选择目录并应用").outline().small().icon(IconName::FolderOpen).clicked() {
+                                ui.show_file_dialog("migrate_dir", FileDialog::open_folder().title("选择迁移父目录"));
+                            }
+                        });
+                        ui.text("点「选择目录并应用」选父目录：会自动在末尾追加目录名并去重，目录不存在会自动创建并立即重新评估；也可以直接改上面的路径后点「看计划」。").text_size(11.0).muted().w_fill();
+                    });
                 });
-                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                    ui.checkbox(&mut app.migrate.keep_junction, "保留旧路径目录联结");
-                });
-                if let Some(a) = &app.migrate.assessment {
-                    ui.separator();
-                    kv(ui, "源目录", &a.source);
-                    kv(ui, "目标目录", &a.target);
-                    kv(ui, "目录大小", &stackcore::util::human_size(a.size));
-                    kv(ui, "引用数量", &format!("{} 处引用，{} 个用户数据目录", a.references.len(), a.user_data.len()));
-                    if !a.blockers.is_empty() {
-                        callout(ui, &a.blockers.join("；"), false, true);
+                let refs_text = reference_summary(assessment.as_ref());
+                kv(ui, "将改写的引用", &refs_text);
+                let ud_text = user_data_summary(assessment.as_ref());
+                kv(ui, "用户数据", &ud_text);
+                let status_text = match &assessment {
+                    Some(a) => match a.feasibility {
+                        Feasibility::Ok => "可以迁移".to_string(),
+                        Feasibility::Risky => "可以迁移（有需要确认的高风险项）".to_string(),
+                        Feasibility::Blocked => format!("不可迁移（{} 项阻断）", a.blockers.len()),
+                    },
+                    None => "待评估".into(),
+                };
+                kv(ui, "评估状态", &status_text);
+                let note_text = match &assessment {
+                    Some(a) => {
+                        let mut bits: Vec<String> = Vec::new();
+                        if !a.blockers.is_empty() { bits.push(format!("阻断：{}", a.blockers.join("；"))); }
+                        bits.extend(a.reasons.iter().cloned());
+                        if a.needs_restart { bits.push("迁移后需要重启".into()); }
+                        if a.needs_admin { bits.push("需要管理员权限".into()); }
+                        if bits.is_empty() { "没有额外说明".into() } else { bits.join("；") }
                     }
-                    for r in &a.reasons { let line = format!("· {}", r); ui.text(super::wrap_long(&line)).text_size(12.0).muted().w_fill(); }
+                    None => "评估后显示说明".into(),
+                };
+                kv(ui, "说明", &note_text);
+                ui.row().w_fill().gap(12.0).items_center().pt(4.0).children(|ui| {
+                    ui.column().w_fill().gap(2.0).children(|ui| {
+                        ui.text("在旧路径保留目录联结").font_semibold().text_size(12.5);
+                        ui.text("关闭（默认）：迁移后旧路径不再保留；开启：旧路径留下指向新位置的目录联结，兼容写死旧路径的组件。").text_size(12.0).muted().w_fill();
+                    });
+                    let _ = ui.switch(&mut app.migrate.keep_junction, "").aria_label("在旧路径保留目录联结");
+                });
+                if let Some(a) = &assessment {
+                    if !a.blockers.is_empty() { callout(ui, &a.blockers.join("；"), false, true); }
                     if a.target_non_empty { ui.checkbox(&mut app.migrate.overwrite, "目标目录非空，允许整体备份后覆盖"); }
-                    if ui.button("开始迁移").primary().icon(IconName::GitFork).disabled(app.migrate.busy || !a.blockers.is_empty() || (a.target_non_empty && !app.migrate.overwrite)).clicked() {
-                        app.migrate.busy = true; app.migrate.last_log.clear(); app.migrate.last_error = None; app.migrate.last_ok = None;
-                        let name = app.migrate.program.clone(); let target = app.migrate.target.trim().to_string();
-                        let keep = app.migrate.keep_junction; let over = app.migrate.overwrite;
-                        crate::spawn_job(ui, &app.tx, move || migrate_worker(name, target, keep, over));
+                    let disabled = app.migrate.busy || !a.blockers.is_empty() || (a.target_non_empty && !app.migrate.overwrite);
+                    if ui.button("开始迁移").primary().icon(IconName::GitFork).disabled(disabled).clicked() {
+                        app.migrate.pending_confirm = Some(app.migrate.program.clone());
+                        ui.open_dialog("migrate_confirm");
                     }
                 } else {
-                    ui.text("填好目标根目录后点左侧「看计划」或右上角「评估选中」。").text_sm().muted();
+                    ui.text("填好目标目录后点左侧「看计划」或右上角「评估选中」。").text_sm().muted();
                 }
                 if app.migrate.busy { ui.row().gap(6.0).items_center().children(|ui| { let _ = ui.spinner(); ui.text("迁移处理中，请勿关闭程序…").text_sm().muted(); }); }
+            });
+            let use_orig = app.migrate.use_orig_name;
+            let folder_desc = match &program_for_plan {
+                Some(p) => migrate_folder_name(p, use_orig),
+                None => if use_orig { "原安装目录名".into() } else { "程序名".into() },
+            };
+            card(ui, "以原安装目录名作为迁移目录", if use_orig { "已开启" } else { "已关闭" }, |ui| {
+                ui.row().w_fill().gap(12.0).items_center().children(|ui| {
+                    ui.column().w_fill().gap(2.0).children(|ui| {
+                        ui.text("以原安装目录名作为迁移目录").font_semibold().text_size(12.5);
+                        ui.text(format!("{}：选择父目录会追加{}「{}」；默认目录、去重和创建也按该目录名处理。", if use_orig { "当前开启" } else { "当前关闭" }, if use_orig { "原安装目录名" } else { "程序名" }, folder_desc)).text_size(12.0).muted().w_fill();
+                    });
+                    if ui.switch(&mut app.migrate.use_orig_name, "").aria_label("以原安装目录名作为迁移目录").changed() {
+                        app.migrate.assessment = None;
+                    }
+                });
             });
             if let Some(err) = &app.migrate.last_error { callout(ui, err, false, true); }
             if !app.migrate.last_log.is_empty() || app.migrate.last_ok.is_some() {
@@ -393,11 +840,44 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     });
-    if let Some(name) = select_program { app.migrate.program = name; app.migrate.assessment = None; }
-    if let Some(_name) = assess_program {
-        app.migrate.busy = true; app.migrate.assessment = None; app.migrate.last_error = None; app.migrate.last_log.clear();
-        let name = app.migrate.program.clone(); let target = app.migrate.target.trim().to_string();
-        crate::spawn_job(ui, &app.tx, move || match stackcore::migrate::assess(&name, &target) { Ok(a) => Msg::Assessment(Ok(a)), Err(e) => Msg::Assessment(Err(e)) });
+    if let Some(name) = select_only {
+        if app.migrate.program != name { app.migrate.assessment = None; }
+        app.migrate.program = name;
+    }
+    if let Some(name) = plan_program {
+        app.migrate.program = name.clone();
+        if let Some(p) = app.programs.iter().find(|x| x.name == name).cloned() { begin_assess(app, ui, p); }
+    }
+    if let Some(name) = migrate_program {
+        app.migrate.program = name.clone();
+        let ready = app.migrate.assessment.as_ref().is_some_and(|a| a.program.eq_ignore_ascii_case(&name) && a.blockers.is_empty());
+        if ready {
+            if app.migrate.assessment.as_ref().is_some_and(|a| a.target_non_empty) && !app.migrate.overwrite {
+                app.notify("目标目录非空且未确认覆盖，无法开始迁移", true);
+            } else {
+                app.migrate.pending_confirm = Some(name);
+                ui.open_dialog("migrate_confirm");
+            }
+        } else { app.notify("先点「看计划」完成评估后再迁移", true); }
+    }
+    if let Some(name) = app.migrate.pending_confirm.clone() {
+        let target = app.migrate.target.clone();
+        if let Some(p) = app.programs.iter().find(|x| x.name == name).cloned() {
+            let desc = format!("迁移前会结束占用进程；会完整保留目录结构、空目录、文件时间与属性并逐文件核对哈希，失败会自动回滚。\n源目录：{} → 目标目录：{}", p.install_location, target);
+            let confirmed = ui.alert_dialog("migrate_confirm", format!("把 {} 迁移到 {}？", p.name, target))
+                .description(desc)
+                .cancel("取消")
+                .confirm("开始迁移")
+                .confirmed();
+            if confirmed {
+                app.migrate.pending_confirm = None;
+                let keep = app.migrate.keep_junction;
+                let overwrite = app.migrate.overwrite;
+                begin_migrate(app, ui, p.name.clone(), target, keep, overwrite);
+            } else if ui.dialog_dismissed("migrate_confirm") {
+                app.migrate.pending_confirm = None;
+            }
+        } else { app.migrate.pending_confirm = None; }
     }
 }
 
@@ -407,12 +887,96 @@ pub struct DriversState {
     pub tab: u8,
     pub query: String,
     pub pending_remove: Option<String>,
+    pub selected: Option<String>,
 }
 
 fn scan_worker() -> Msg {
     let scan = match stackcore::features::scan_drivers() { Ok(v) => v, Err(e) => return Msg::Drivers(Err(e)) };
     let packages = stackcore::features::driver_packages().unwrap_or_else(|_| serde_json::json!({"packages":[],"firmware":[]}));
     Msg::Drivers(Ok(serde_json::json!({"scan": scan, "packages": packages})))
+}
+
+fn driver_class_label(class: &str) -> String {
+    let c = class.trim();
+    if c.is_empty() { return "—".into(); }
+    if c.eq_ignore_ascii_case("NET") { return "网络".into(); }
+    if c.eq_ignore_ascii_case("DISPLAY") { return "显示".into(); }
+    if c.eq_ignore_ascii_case("AUDIO") { return "声音".into(); }
+    if c.eq_ignore_ascii_case("SYSTEM") { return "系统".into(); }
+    if c.eq_ignore_ascii_case("HIDClass") { return "输入".into(); }
+    if c.eq_ignore_ascii_case("USB") { return "USB".into(); }
+    if c.eq_ignore_ascii_case("Bluetooth") { return "蓝牙".into(); }
+    if c.eq_ignore_ascii_case("Firmware") { return "固件".into(); }
+    c.to_string()
+}
+
+fn show_driver_detail(ui: &mut Ui<'_>, d: &Value) {
+    let name = d["name"].as_str().unwrap_or("—");
+    let provider = d["provider"].as_str().unwrap_or("—");
+    let class = d["class"].as_str().unwrap_or("—");
+    let class_label = driver_class_label(class);
+    let ver = d["version"].as_str().unwrap_or("—");
+    let date = d["date"].as_str().unwrap_or("");
+    let inf = d["inf"].as_str().unwrap_or("");
+    let signed = d["signed"].as_bool() == Some(true);
+    let signer = d["signer"].as_str().unwrap_or("");
+    let sys = if inf.is_empty() { "—".to_string() } else {
+        let stem = inf.strip_suffix(".inf").or_else(|| inf.strip_suffix(".INF")).unwrap_or(inf);
+        format!("{}.sys", stem)
+    };
+    let pub_line = format!("{} · 驱动", provider);
+    let tags = vec![
+        (class_label.as_str(), Tone::Neutral),
+        if signed { ("内嵌签名", Tone::Ok) } else { ("未内嵌签名", Tone::Warn) },
+    ];
+    detail_panel(ui, IconName::Cpu, name, &pub_line, &tags, |_ui| {}, |ui| {
+        block_title(ui, "版本");
+        kv(ui, "当前版本", ver);
+        kv(ui, "发布日期", if date.is_empty() { "日期未知" } else { date });
+        kv(ui, "签名状态", if signed { "内嵌签名有效" } else { "未内嵌签名，需要确认" });
+        kv(ui, "签名者", if signer.is_empty() { "—" } else { signer });
+        block_title(ui, "设备与文件");
+        kv(ui, "设备名称", name);
+        kv(ui, "设备类别", &class_label);
+        kv(ui, "驱动文件", &sys);
+        kv(ui, "INF", if inf.is_empty() { "—" } else { inf });
+    });
+}
+
+fn show_firmware_detail(ui: &mut Ui<'_>, f: &Value) {
+    let name = f["name"].as_str().unwrap_or("—");
+    let status = f["status"].as_str().unwrap_or("Unknown");
+    let inst = f["instance"].as_str().unwrap_or("—");
+    let ok = status == "OK";
+    let tags = vec![("固件", Tone::Neutral), if ok { ("正常", Tone::Ok) } else { ("需处理", Tone::Warn) }];
+    detail_panel(ui, IconName::HardDrive, name, "固件设备", &tags, |_ui| {}, |ui| {
+        block_title(ui, "固件信息");
+        kv(ui, "设备名称", name);
+        kv(ui, "状态", status);
+        block_title(ui, "设备与文件");
+        kv(ui, "设备实例", inst);
+        kv(ui, "类别", "固件");
+        if !ok { ui.text("设备状态异常，可在设备管理器中查看详情，或重新扫描硬件确认。").text_size(12.0).muted().w_fill(); }
+    });
+}
+
+fn show_problem_detail(ui: &mut Ui<'_>, p: &Value) {
+    let name = p["name"].as_str().unwrap_or("—");
+    let status = p["status"].as_str().unwrap_or("—");
+    let class = p["class"].as_str().unwrap_or("—");
+    let class_label = driver_class_label(class);
+    let inst = p["instance"].as_str().unwrap_or("—");
+    let pub_line = format!("{} · {}", class_label, status);
+    let tags = vec![("缺驱动", Tone::Warn), (class_label.as_str(), Tone::Neutral), ("需处理", Tone::Warn)];
+    detail_panel(ui, IconName::Warning, name, &pub_line, &tags, |_ui| {}, |ui| {
+        block_title(ui, "设备信息");
+        kv(ui, "设备名称", name);
+        kv(ui, "状态", status);
+        kv(ui, "设备类别", &class_label);
+        block_title(ui, "设备与文件");
+        kv(ui, "设备实例", inst);
+        ui.text("设备管理器有感叹号。点右上角「安装驱动…」选择对应的 INF 文件安装，或先重新扫描硬件。").text_size(12.0).muted().w_fill();
+    });
 }
 
 pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
@@ -423,8 +987,16 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "硬件这一层", "驱动与固件",
         "查看本机驱动、未内嵌签名和设备异常，管理第三方驱动包与固件设备。安装或卸载驱动前会先创建系统还原点。",
         |ui| {
-            if ui.button("扫描硬件").primary().icon(IconName::Refresh).loading(app.drivers_page.busy).clicked() {
-                app.drivers_page.busy = true; crate::spawn_job(ui, &app.tx, scan_worker);
+            if ui.button("扫描硬件").outline().icon(IconName::Refresh).loading(app.drivers_page.busy).clicked() {
+                app.drivers_page.busy = true;
+                crate::spawn_job(ui, &app.tx, scan_worker);
+            }
+            if ui.button("创建还原点").outline().icon(IconName::History).disabled(app.drivers_page.busy).clicked() {
+                app.drivers_page.busy = true;
+                crate::spawn_job(ui, &app.tx, || match stackcore::features::restore_point("StackDeck 手动备份") {
+                    Ok(m) => Msg::Done(Ok(m)),
+                    Err(e) => Msg::Done(Err(format!("创建还原点失败：{e}"))),
+                });
             }
             if ui.button("安装驱动…").outline().icon(IconName::Plus).clicked() {
                 ui.show_file_dialog("driver_inf", FileDialog::open_file().title("选择要安装的驱动 INF 文件").filter("驱动信息文件", &["inf"]));
@@ -453,10 +1025,10 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     stats_row(ui, &[
         ("已安装驱动", drivers.len().to_string(), format!("其中 {} 个是厂商驱动包", packages.len()), false),
         ("未内嵌签名", unsigned.to_string(), "非微软 WHQL 或签名无效的驱动".into(), true),
-        ("状态异常设备", problems.len().to_string(), "设备管理器有感叹号".into(), false),
+        ("缺驱动", problems.len().to_string(), "设备管理器有感叹号".into(), false),
         ("第三方驱动包", packages.len().to_string(), format!("固件设备 {} 个 · 点击查看清单", firmware.len()), false),
     ]);
-    if unsigned > 0 { callout(ui, &format!("本地 {} 个驱动没有经过微软 WHQL 签名。升级它们需要谨慎确认，风险由你决定。", unsigned), false, true); }
+    if unsigned > 0 { callout(ui, &format!("本地 {} 个驱动没有经过微软 WHQL 签名。升级它们需要重启进入禁用驱动签名检查的模式，风险由你决定。默认不勾选。", unsigned), false, true); }
     let n_all = drivers.len() + firmware.len() + packages.len();
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
         ui.text_input(&mut app.drivers_page.query).w(420.0).placeholder("搜设备名、厂商或驱动文件").icon(IconName::Search).clearable();
@@ -466,57 +1038,175 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ui.spacer();
     });
     let q = app.drivers_page.query.trim().to_lowercase();
+    let tab = app.drivers_page.tab;
+    let mut visible: Vec<String> = Vec::new();
+    if tab == 0 || tab == 1 || tab == 4 {
+        for (i, d) in drivers.iter().enumerate() {
+            if tab == 4 && d["signed"].as_bool() == Some(true) { continue; }
+            let name = d["name"].as_str().unwrap_or("—");
+            let provider = d["provider"].as_str().unwrap_or("—");
+            let class = d["class"].as_str().unwrap_or("—");
+            if !q.is_empty() && !name.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !class.to_lowercase().contains(&q) { continue; }
+            visible.push(format!("drv-{}", i));
+        }
+    }
+    if tab == 0 || tab == 2 {
+        for (i, f) in firmware.iter().enumerate() {
+            let name = f["name"].as_str().unwrap_or("—");
+            let inst = f["instance"].as_str().unwrap_or("");
+            if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
+            visible.push(format!("fw-{}", i));
+        }
+    }
+    if tab == 5 {
+        for (i, p) in problems.iter().enumerate() {
+            let name = p["name"].as_str().unwrap_or("—");
+            let inst = p["instance"].as_str().unwrap_or("");
+            if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
+            visible.push(format!("prob-{}", i));
+        }
+    }
+    if tab == 0 || tab == 3 {
+        for (i, p) in packages.iter().enumerate() {
+            let original = p["original"].as_str().unwrap_or("—");
+            let provider = p["provider"].as_str().unwrap_or("—");
+            let published = p["published"].as_str().unwrap_or("—");
+            if !q.is_empty() && !original.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !published.to_lowercase().contains(&q) { continue; }
+            visible.push(format!("pkg-{}", i));
+        }
+    }
+    let mut selected = app.drivers_page.selected.clone();
+    if selected.as_ref().map(|k| !visible.iter().any(|v| v == k)).unwrap_or(true) {
+        selected = visible.first().cloned();
+    }
+    app.drivers_page.selected = selected.clone();
+    let busy = app.drivers_page.busy;
     let mut remove_pkg: Option<String> = None;
-    list_toolbar_panel(ui, &format!("显示 {} 项，需要处理的排在最前", match app.drivers_page.tab { 1 | 4 => drivers.len(), 2 => firmware.len(), 3 => packages.len(), 5 => problems.len(), _ => n_all }), "按设备类别", |ui| {
-        ui.scroll().w_fill().max_h(520.0).children(|ui| {
-            ui.column().w_fill().gap(0.0).children(|ui| {
-                if app.drivers_page.tab == 0 || app.drivers_page.tab == 1 || app.drivers_page.tab == 4 {
-                    for (i, d) in drivers.iter().enumerate() {
-                        if app.drivers_page.tab == 4 && d["signed"].as_bool() == Some(true) { continue; }
-                        let name = d["name"].as_str().unwrap_or("—").to_string();
-                        let provider = d["provider"].as_str().unwrap_or("—").to_string();
-                        let class = d["class"].as_str().unwrap_or("—").to_string();
-                        let ver = d["version"].as_str().unwrap_or("—").to_string();
-                        let date = d["date"].as_str().unwrap_or("").to_string();
-                        if !q.is_empty() && !name.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !class.to_lowercase().contains(&q) { continue; }
-                        let signed = d["signed"].as_bool() == Some(true);
-                        let tags = vec![(class.as_str(), Tone::Neutral), if signed { ("内嵌签名", Tone::Ok) } else { ("未内嵌签名", Tone::Warn) }];
-                        let sub = format!("{} · {} · {}", provider, ver, if date.is_empty() { "日期未知".to_string() } else { date.chars().take(10).collect() });
-                        let _ = soft_row(ui, format!("drv-{}", i), IconName::Cpu, &name, &tags, &sub, &ver, false, Some(if signed { ("正常", Tone::Ok) } else { ("需确认", Tone::Warn) }), false);
-                    }
-                }
-                if app.drivers_page.tab == 0 || app.drivers_page.tab == 2 {
-                    for (i, f) in firmware.iter().enumerate() {
-                        let name = f["name"].as_str().unwrap_or("—").to_string();
-                        let status = f["status"].as_str().unwrap_or("Unknown").to_string();
-                        let inst = f["instance"].as_str().unwrap_or("").to_string();
-                        if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
-                        let _ = soft_row(ui, format!("fw-{}", i), IconName::HardDrive, &name, &[("固件", Tone::Neutral)], &inst, &status, false, Some((if status == "OK" { "正常" } else { "需处理" }, if status == "OK" { Tone::Ok } else { Tone::Warn })), false);
-                    }
-                }
-                if app.drivers_page.tab == 5 {
-                    for (i, p) in problems.iter().enumerate() {
-                        let name = p["name"].as_str().unwrap_or("—").to_string();
-                        let status = p["status"].as_str().unwrap_or("—").to_string();
-                        let class = p["class"].as_str().unwrap_or("—").to_string();
-                        let inst = p["instance"].as_str().unwrap_or("").to_string();
-                        if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
-                        let _ = soft_row(ui, format!("prob-{}", i), IconName::Warning, &name, &[("缺驱动", Tone::Warn), (class.as_str(), Tone::Neutral)], &inst, &status, false, Some(("需处理", Tone::Warn)), false);
-                    }
-                }
-                if app.drivers_page.tab == 0 || app.drivers_page.tab == 3 {
-                    for (i, p) in packages.iter().enumerate() {
-                        let published = p["published"].as_str().unwrap_or("—").to_string();
-                        let original = p["original"].as_str().unwrap_or("—").to_string();
-                        let provider = p["provider"].as_str().unwrap_or("—").to_string();
-                        let class = p["class"].as_str().unwrap_or("—").to_string();
-                        if !q.is_empty() && !original.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !published.to_lowercase().contains(&q) { continue; }
-                        let sub = format!("{} · {} · {} · {}", published, provider, class, p["version"].as_str().unwrap_or("—"));
-                        let (_, act) = soft_row_action(ui, format!("pkg-{}", i), IconName::Package, &original, &[("驱动包", Tone::Msi)], &sub, &published, false, None, Some("卸载"), false);
-                        if act { remove_pkg = Some(published.clone()); }
-                    }
-                }
+    let mut clicked_key: Option<String> = None;
+
+    ui.row().w_fill().gap(14.0).items_start().children(|ui| {
+        ui.column().w_fill().children(|ui| {
+            list_toolbar_panel(ui, &format!("显示 {} 项，需要处理的排在最前", visible.len()), "按设备类别", |ui| {
+                if visible.is_empty() { empty_state(ui, "没有匹配的驱动或固件", "换个关键词，或把筛选改回「全部」。"); return; }
+                ui.scroll().w_fill().max_h(560.0).children(|ui| {
+                    ui.column().w_fill().gap(0.0).children(|ui| {
+                        if tab == 0 || tab == 1 || tab == 4 {
+                            for (i, d) in drivers.iter().enumerate() {
+                                if tab == 4 && d["signed"].as_bool() == Some(true) { continue; }
+                                let name = d["name"].as_str().unwrap_or("—").to_string();
+                                let provider = d["provider"].as_str().unwrap_or("—").to_string();
+                                let class = d["class"].as_str().unwrap_or("—").to_string();
+                                let ver = d["version"].as_str().unwrap_or("—").to_string();
+                                let date = d["date"].as_str().unwrap_or("").to_string();
+                                if !q.is_empty() && !name.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !class.to_lowercase().contains(&q) { continue; }
+                                let key = format!("drv-{}", i);
+                                let signed = d["signed"].as_bool() == Some(true);
+                                let class_label = driver_class_label(&class);
+                                let tags = vec![(class_label.as_str(), Tone::Neutral), if signed { ("内嵌签名", Tone::Ok) } else { ("未内嵌签名", Tone::Warn) }];
+                                let sub = format!("{} · {} · {}", provider, ver, if date.is_empty() { "日期未知".to_string() } else { date.chars().take(10).collect() });
+                                if soft_row(ui, key.clone(), IconName::Cpu, &name, &tags, &sub, &ver, false, Some(if signed { ("正常", Tone::Ok) } else { ("需确认", Tone::Warn) }), selected.as_deref() == Some(key.as_str())) {
+                                    clicked_key = Some(key);
+                                }
+                            }
+                        }
+                        if tab == 0 || tab == 2 {
+                            for (i, f) in firmware.iter().enumerate() {
+                                let name = f["name"].as_str().unwrap_or("—").to_string();
+                                let status = f["status"].as_str().unwrap_or("Unknown").to_string();
+                                let inst = f["instance"].as_str().unwrap_or("").to_string();
+                                if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
+                                let key = format!("fw-{}", i);
+                                if soft_row(ui, key.clone(), IconName::HardDrive, &name, &[("固件", Tone::Neutral)], &inst, &status, false, Some((if status == "OK" { "正常" } else { "需处理" }, if status == "OK" { Tone::Ok } else { Tone::Warn })), selected.as_deref() == Some(key.as_str())) {
+                                    clicked_key = Some(key);
+                                }
+                            }
+                        }
+                        if tab == 5 {
+                            for (i, p) in problems.iter().enumerate() {
+                                let name = p["name"].as_str().unwrap_or("—").to_string();
+                                let status = p["status"].as_str().unwrap_or("—").to_string();
+                                let class = p["class"].as_str().unwrap_or("—").to_string();
+                                let inst = p["instance"].as_str().unwrap_or("").to_string();
+                                if !q.is_empty() && !name.to_lowercase().contains(&q) && !inst.to_lowercase().contains(&q) { continue; }
+                                let key = format!("prob-{}", i);
+                                let class_label = driver_class_label(&class);
+                                let tags = vec![("缺驱动", Tone::Warn), (class_label.as_str(), Tone::Neutral)];
+                                if soft_row(ui, key.clone(), IconName::Warning, &name, &tags, &inst, &status, false, Some(("需处理", Tone::Warn)), selected.as_deref() == Some(key.as_str())) {
+                                    clicked_key = Some(key);
+                                }
+                            }
+                        }
+                        if tab == 0 || tab == 3 {
+                            for (i, p) in packages.iter().enumerate() {
+                                let published = p["published"].as_str().unwrap_or("—").to_string();
+                                let original = p["original"].as_str().unwrap_or("—").to_string();
+                                let provider = p["provider"].as_str().unwrap_or("—").to_string();
+                                let class = p["class"].as_str().unwrap_or("—").to_string();
+                                if !q.is_empty() && !original.to_lowercase().contains(&q) && !provider.to_lowercase().contains(&q) && !published.to_lowercase().contains(&q) { continue; }
+                                let key = format!("pkg-{}", i);
+                                let class_label = driver_class_label(&class);
+                                let tags = vec![("驱动包", Tone::Msi), (class_label.as_str(), Tone::Neutral)];
+                                let sub = format!("{} · {} · {} · {}", published, provider, class_label, p["version"].as_str().unwrap_or("—"));
+                                let (clicked, act) = soft_row_action(ui, key.clone(), IconName::Package, &original, &tags, &sub, &published, false, None, Some("卸载"), selected.as_deref() == Some(key.as_str()));
+                                if clicked { clicked_key = Some(key); }
+                                if act { remove_pkg = Some(published); }
+                            }
+                        }
+                    });
+                });
             });
+        });
+        if let Some(k) = clicked_key.clone() {
+            selected = Some(k.clone());
+            app.drivers_page.selected = Some(k);
+        }
+        ui.column().w(408.0).children(|ui| {
+            match selected.as_deref() {
+                Some(k) if k.starts_with("drv-") => {
+                    if let Some(d) = k[4..].parse::<usize>().ok().and_then(|i| drivers.get(i)) { show_driver_detail(ui, d); }
+                    else { panel(ui, "", "", |ui| empty_state(ui, "驱动不存在", "重新扫描硬件后再试。")); }
+                }
+                Some(k) if k.starts_with("fw-") => {
+                    if let Some(f) = k[3..].parse::<usize>().ok().and_then(|i| firmware.get(i)) { show_firmware_detail(ui, f); }
+                    else { panel(ui, "", "", |ui| empty_state(ui, "固件设备不存在", "重新扫描硬件后再试。")); }
+                }
+                Some(k) if k.starts_with("prob-") => {
+                    if let Some(p) = k[5..].parse::<usize>().ok().and_then(|i| problems.get(i)) { show_problem_detail(ui, p); }
+                    else { panel(ui, "", "", |ui| empty_state(ui, "设备不存在", "重新扫描硬件后再试。")); }
+                }
+                Some(k) if k.starts_with("pkg-") => {
+                    if let Some(p) = k[4..].parse::<usize>().ok().and_then(|i| packages.get(i)) {
+                        let published = p["published"].as_str().unwrap_or("—");
+                        let original = p["original"].as_str().unwrap_or("—");
+                        let provider = p["provider"].as_str().unwrap_or("—");
+                        let class = p["class"].as_str().unwrap_or("—");
+                        let class_label = driver_class_label(class);
+                        let ver = p["version"].as_str().unwrap_or("—");
+                        let signer = p["signer"].as_str().unwrap_or("—");
+                        let guid = p["guid"].as_str().unwrap_or("—");
+                        let pub_line = format!("{} · {} · {}", provider, class_label, ver);
+                        let tags = vec![("驱动包", Tone::Msi), (class_label.as_str(), Tone::Neutral)];
+                        let published_for_action = published.to_string();
+                        detail_panel(ui, IconName::Package, original, &pub_line, &tags, |ui| {
+                            if ui.button("卸载").danger().icon(IconName::Trash).disabled(busy).clicked() {
+                                remove_pkg = Some(published_for_action.clone());
+                            }
+                        }, |ui| {
+                            block_title(ui, "驱动包信息");
+                            kv(ui, "发布名称", published);
+                            kv(ui, "原始名称", original);
+                            kv(ui, "提供程序", provider);
+                            kv(ui, "版本", ver);
+                            kv(ui, "签名者", signer);
+                            block_title(ui, "设备与文件");
+                            kv(ui, "设备类别", &class_label);
+                            kv(ui, "INF", published);
+                            kv(ui, "类 GUID", guid);
+                        });
+                    } else { panel(ui, "", "", |ui| empty_state(ui, "驱动包不存在", "重新扫描硬件后再试。")); }
+                }
+                _ => { panel(ui, "", "", |ui| empty_state(ui, "还没有选中驱动或固件", "在左侧点一行查看详情。")); }
+            }
         });
     });
     if let Some(published) = remove_pkg {
@@ -526,6 +1216,7 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     if let Some(published) = app.drivers_page.pending_remove.clone() {
         if ui.alert_dialog("driver_remove", format!("卸载驱动包 {}？", published))
             .description("会先创建系统还原点，再调用 pnputil 删除驱动包并卸载设备绑定；使用它的设备可能提示重启。")
+            .cancel("取消")
             .confirm("卸载").danger().confirmed()
         {
             app.drivers_page.busy = true;
@@ -534,6 +1225,8 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 Ok(v) => Msg::Done(Ok(v["message"].as_str().unwrap_or("驱动包已卸载").to_string())),
                 Err(e) => Msg::Done(Err(format!("卸载驱动包失败：{e}"))),
             });
+        } else if ui.dialog_dismissed("driver_remove") {
+            app.drivers_page.pending_remove = None;
         }
     }
 }
