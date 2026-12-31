@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod notify;
 mod pages;
 mod repair;
 mod theme;
@@ -577,6 +578,12 @@ impl App for AppState {
             self.handle(msg);
         }
         if self.waker.is_none() { self.waker = Some(ui.waker()); }
+        // 提醒位置：设置页用正在编辑的配置即时生效，其它页面用已保存配置。
+        let (notify_pos, notify_secs) = {
+            let s = if self.page == Page::Settings && self.settings_page.synced { &self.settings_page.draft } else { &self.db.settings };
+            (notify::position(&s.notify_position), s.notify_duration_secs)
+        };
+        ui.set_toast_position(notify_pos);
         if !self.started {
             self.started = true;
             spawn_snapshot(ui, self);
@@ -604,13 +611,12 @@ impl App for AppState {
             }
         }
         if let Some((title, body)) = self.pending_notify.take() {
-            let mut sent = false;
+            // 系统通知照常发送（系统层不支持位置与停留时长）。
             if let Some(Ok(n)) = &self.notifications {
-                sent = n.send("stackdeck-updates", Notification::new(title.clone()).body(body.clone())).is_ok();
+                let _ = n.send("stackdeck-updates", Notification::new(title.clone()).body(body.clone()));
             }
-            if !sent {
-                self.notify(format!("{}：{}", title, body), false);
-            }
+            // 窗口内提醒消费 notify_position / notify_duration_secs，同时覆盖系统通知不可用的回退。
+            notify::show(ui, &title, &body, notify_pos, notify_secs);
         }
 
         // 自更新：检查到期 + 下载并安装

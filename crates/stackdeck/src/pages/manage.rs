@@ -1187,6 +1187,213 @@ pub struct DriversState {
     pub query: String,
     pub pending_remove: Option<String>,
     pub selected: Option<String>,
+    /// 升级任务结束后触发一次驱动重新扫描，刷新详情面板与版本号。
+    pub pending_refresh: bool,
+}
+
+#[derive(Clone)]
+enum DriverUpdateAction {
+    Github { id: String },
+    Winget { package_id: String },
+    Web { id: String },
+    Chocolatey { package_id: String },
+    Scoop { package_id: String },
+}
+
+#[derive(Clone)]
+struct DriverUpdate {
+    action: DriverUpdateAction,
+    kind: &'static str,
+    program: String,
+    source: String,
+    local_version: String,
+    latest_version: String,
+}
+
+/// 把名称拆成稳定的专有词：丢弃通用词与纯数字，中文按分隔符切开。
+fn significant_tokens(text: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "of", "by", "to", "in", "on", "a", "an",
+        "driver", "drivers", "device", "devices", "software", "system", "systems", "service", "services",
+        "windows", "window", "microsoft", "corporation", "corp", "inc", "incorporated", "ltd", "limited",
+        "llc", "co", "company", "gmbh", "group", "international", "technology", "technologies", "tech",
+        "electronics", "electronic", "semiconductor", "semiconductors", "kernel", "package", "control",
+        "controller", "firmware", "update", "updates", "version", "edition", "suite", "app", "application",
+        "x64", "x86", "win64", "win32", "amd64", "arm64", "bit", "pro", "plus", "standard", "generic",
+        "unknown", "oem", "basic", "display", "adapter", "adapters", "high", "definition", "audio", "network",
+        "graphics", "usb", "pci", "acpi", "bluetooth", "support", "assistant", "runtime", "redistributable",
+        "visual", "sdk", "api", "tool", "tools", "manager", "center", "hub", "community", "preview",
+        "portable", "setup", "installer", "desktop", "web", "www", "com", "github", "releases", "release",
+        "source", "src", "winget", "choco", "scoop",
+    ];
+    let lower = text.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for tok in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if tok.len() < 3 || tok.chars().all(|c| c.is_ascii_digit()) || STOP.contains(&tok) { continue; }
+        let t = tok.to_string();
+        if !out.contains(&t) { out.push(t); }
+    }
+    out
+}
+
+/// 驱动与更新源的匹配分：2 = 专有词命中设备名，1 = 仅厂商命中，0 = 不匹配。
+fn driver_source_match_score(name: &str, provider: &str, source_text: &str) -> u8 {
+    let src = significant_tokens(source_text);
+    if src.is_empty() { return 0; }
+    let name_tokens = significant_tokens(name);
+    let provider_tokens = significant_tokens(provider);
+    if src.iter().any(|t| name_tokens.contains(t) && !provider_tokens.contains(t)) { return 2; }
+    if src.iter().any(|t| provider_tokens.contains(t)) { return 1; }
+    0
+}
+
+/// 从已核对的更新源里挑出这个驱动能用的升级；只承认确实有新版的源，版本号全部来自源数据。
+fn find_driver_update(db: &store::Db, d: &Value) -> Option<DriverUpdate> {
+    let name = d["name"].as_str().unwrap_or("");
+    let provider = d["provider"].as_str().unwrap_or("");
+    let mut best: Option<(u8, DriverUpdate)> = None;
+    let mut consider = |score: u8, upd: DriverUpdate| {
+        if score == 0 { return; }
+        let replace = match &best {
+            None => true,
+            Some((cur_score, cur)) => score > *cur_score || (score == *cur_score && stackcore::updates::is_newer(&cur.latest_version, &upd.latest_version)),
+        };
+        if replace { best = Some((score, upd)); }
+    };
+    for s in &db.sources {
+        if s.status != "ok" || !stackcore::updates::is_newer(&s.local_version, &s.latest_version) { continue; }
+        let score = driver_source_match_score(name, provider, &format!("{} {} {}", s.program, s.repo, s.id));
+        consider(score, DriverUpdate {
+            action: DriverUpdateAction::Github { id: s.id.clone() },
+            kind: "GitHub",
+            program: s.program.clone(),
+            source: if s.repo.trim().is_empty() { s.id.clone() } else { s.repo.clone() },
+            local_version: s.local_version.clone(),
+            latest_version: s.latest_version.clone(),
+        });
+    }
+    for w in &db.winget_sources {
+        if w.status != "ok" || !stackcore::updates::is_newer(&w.local_version, &w.latest_version) { continue; }
+        let score = driver_source_match_score(name, provider, &format!("{} {} {}", w.program, w.package_id, w.id));
+        consider(score, DriverUpdate {
+            action: DriverUpdateAction::Winget { package_id: w.package_id.clone() },
+            kind: "Winget",
+            program: w.program.clone(),
+            source: w.package_id.clone(),
+            local_version: w.local_version.clone(),
+            latest_version: w.latest_version.clone(),
+        });
+    }
+    for w in &db.web_sources {
+        if !stackcore::updates::is_newer(&w.local_version, &w.latest_version) { continue; }
+        let score = driver_source_match_score(name, provider, &format!("{} {} {} {}", w.program, w.name, w.url, w.id));
+        consider(score, DriverUpdate {
+            action: DriverUpdateAction::Web { id: w.id.clone() },
+            kind: "网页",
+            program: if w.program.trim().is_empty() { w.name.clone() } else { w.program.clone() },
+            source: if w.url.trim().is_empty() { w.id.clone() } else { w.url.clone() },
+            local_version: w.local_version.clone(),
+            latest_version: w.latest_version.clone(),
+        });
+    }
+    for c in &db.chocolatey_sources {
+        if c.status != "ok" || !stackcore::updates::is_newer(&c.local_version, &c.latest_version) { continue; }
+        let score = driver_source_match_score(name, provider, &format!("{} {} {}", c.program, c.package_id, c.id));
+        consider(score, DriverUpdate {
+            action: DriverUpdateAction::Chocolatey { package_id: c.package_id.clone() },
+            kind: "Chocolatey",
+            program: c.program.clone(),
+            source: c.package_id.clone(),
+            local_version: c.local_version.clone(),
+            latest_version: c.latest_version.clone(),
+        });
+    }
+    for s in &db.scoop_sources {
+        if !stackcore::updates::is_newer(&s.local_version, &s.latest_version) { continue; }
+        let score = driver_source_match_score(name, provider, &format!("{} {} {} {}", s.program, s.package_id, s.bucket, s.id));
+        consider(score, DriverUpdate {
+            action: DriverUpdateAction::Scoop { package_id: s.package_id.clone() },
+            kind: "Scoop",
+            program: s.program.clone(),
+            source: s.package_id.clone(),
+            local_version: s.local_version.clone(),
+            latest_version: s.latest_version.clone(),
+        });
+    }
+    best.map(|(_, u)| u)
+}
+
+/// 升级成功后把非 GitHub 更新源的本地版本推进到刚装上的版本，避免详情页继续显示旧版本差。
+fn update_source_after_upgrade(action: &DriverUpdateAction) {
+    let mut db = store::load();
+    let mut changed = false;
+    match action {
+        DriverUpdateAction::Github { .. } => return,
+        DriverUpdateAction::Winget { package_id } => {
+            for w in db.winget_sources.iter_mut().filter(|w| &w.package_id == package_id) {
+                if !w.latest_version.trim().is_empty() && w.local_version != w.latest_version { w.local_version = w.latest_version.clone(); changed = true; }
+            }
+        }
+        DriverUpdateAction::Web { id } => {
+            for w in db.web_sources.iter_mut().filter(|w| &w.id == id) {
+                if !w.latest_version.trim().is_empty() && w.local_version != w.latest_version { w.local_version = w.latest_version.clone(); changed = true; }
+            }
+        }
+        DriverUpdateAction::Chocolatey { package_id } => {
+            for c in db.chocolatey_sources.iter_mut().filter(|c| &c.package_id == package_id) {
+                if !c.latest_version.trim().is_empty() && c.local_version != c.latest_version { c.local_version = c.latest_version.clone(); changed = true; }
+            }
+        }
+        DriverUpdateAction::Scoop { package_id } => {
+            for s in db.scoop_sources.iter_mut().filter(|s| &s.package_id == package_id) {
+                if !s.latest_version.trim().is_empty() && s.local_version != s.latest_version { s.local_version = s.latest_version.clone(); changed = true; }
+            }
+        }
+    }
+    if changed { let _ = store::save(&db); }
+}
+
+fn upgrade_worker(u: DriverUpdate) -> Msg {
+    // 页面承诺安装或卸载驱动前先创建还原点；升级沿用同一保护，还原点失败就不动驱动。
+    if let Err(e) = stackcore::features::restore_point("StackDeck 升级驱动前备份") {
+        return Msg::Done(Err(format!("未能创建还原点，未升级驱动：{e}")));
+    }
+    let result: Result<String, String> = match &u.action {
+        DriverUpdateAction::Github { id } => match stackcore::features::download_update(id) {
+            Err(e) => Err(format!("下载失败：{e}")),
+            Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(false) => Err(v.get("message").and_then(Value::as_str).unwrap_or("安装包校验未通过").to_string()),
+            Ok(_) => match stackcore::features::run_upgrade(id, false) {
+                Err(e) => Err(e),
+                Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(false) => Err(v.get("error").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("升级失败").to_string()),
+                Ok(v) => Ok(v.get("message").and_then(Value::as_str).unwrap_or("升级已完成").to_string()),
+            },
+        },
+        DriverUpdateAction::Winget { package_id } => stackcore::winget::upgrade(package_id),
+        DriverUpdateAction::Web { id } => {
+            let db = store::load();
+            match db.web_sources.iter().find(|s| &s.id == id).cloned() {
+                None => Err("找不到网页更新源".into()),
+                Some(src) => match stackcore::web_updates::download(&src) {
+                    Err(e) => Err(format!("下载失败：{e}")),
+                    Ok(_) => match stackcore::web_updates::install_downloaded(id) {
+                        Ok(v) => Ok(v.get("message").and_then(Value::as_str).unwrap_or("升级已完成").to_string()),
+                        Err(e) => Err(format!("安装失败：{e}")),
+                    },
+                },
+            }
+        }
+        DriverUpdateAction::Chocolatey { package_id } => stackcore::chocolatey::upgrade(package_id),
+        DriverUpdateAction::Scoop { package_id } => stackcore::scoop::upgrade(package_id),
+    };
+    match result {
+        Ok(text) => {
+            update_source_after_upgrade(&u.action);
+            stackcore::features::invalidate_driver_caches();
+            stackcore::inventory::invalidate_cache();
+            Msg::Done(Ok(format!("{} 升级完成：{}", u.program, if text.trim().is_empty() { "已完成" } else { text.as_str() })))
+        }
+        Err(e) => Msg::Done(Err(format!("升级 {} 失败：{e}", u.program))),
+    }
 }
 
 fn scan_worker() -> Msg {
@@ -1209,7 +1416,7 @@ fn driver_class_label(class: &str) -> String {
     c.to_string()
 }
 
-fn show_driver_detail(ui: &mut Ui<'_>, d: &Value) {
+fn show_driver_detail(ui: &mut Ui<'_>, d: &Value, update: Option<&DriverUpdate>, busy: bool) -> bool {
     let name = d["name"].as_str().unwrap_or("—");
     let provider = d["provider"].as_str().unwrap_or("—");
     let class = d["class"].as_str().unwrap_or("—");
@@ -1224,22 +1431,39 @@ fn show_driver_detail(ui: &mut Ui<'_>, d: &Value) {
         format!("{}.sys", stem)
     };
     let pub_line = format!("{} · 驱动", provider);
-    let tags = vec![
+    let mut tags = vec![
         (class_label.as_str(), Tone::Neutral),
         if signed { ("内嵌签名", Tone::Ok) } else { ("未内嵌签名", Tone::Warn) },
     ];
-    detail_panel(ui, IconName::Cpu, name, &pub_line, &tags, |_ui| {}, |ui| {
+    if update.is_some() { tags.push(("有新版", Tone::Ok)); }
+    let mut upgrade = false;
+    detail_panel(ui, IconName::Cpu, name, &pub_line, &tags, |ui| {
+        if let Some(u) = update {
+            if ui.button(format!("升级到 {}", u.latest_version)).primary().icon(IconName::Download).disabled(busy).clicked() { upgrade = true; }
+        }
+    }, |ui| {
         block_title(ui, "版本");
         kv(ui, "当前版本", ver);
         kv(ui, "发布日期", if date.is_empty() { "日期未知" } else { date });
         kv(ui, "签名状态", if signed { "内嵌签名有效" } else { "未内嵌签名，需要确认" });
         kv(ui, "签名者", if signer.is_empty() { "—" } else { signer });
+        block_title(ui, "可用更新");
+        match update {
+            Some(u) => {
+                kv(ui, "最新版本", &u.latest_version);
+                kv(ui, "更新源", &format!("{} · {}", u.kind, u.source));
+                if !u.local_version.trim().is_empty() { kv(ui, "源内版本", &format!("{} → {}", u.local_version, u.latest_version)); }
+                kv(ui, "升级对象", &u.program);
+            }
+            None => { ui.text("暂无可用更新").text_size(12.0).muted().w_fill(); }
+        }
         block_title(ui, "设备与文件");
         kv(ui, "设备名称", name);
         kv(ui, "设备类别", &class_label);
         kv(ui, "驱动文件", &sys);
         kv(ui, "INF", if inf.is_empty() { "—" } else { inf });
     });
+    upgrade
 }
 
 fn show_firmware_detail(ui: &mut Ui<'_>, f: &Value) {
@@ -1279,6 +1503,11 @@ fn show_problem_detail(ui: &mut Ui<'_>, p: &Value) {
 }
 
 pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
+    if app.drivers_page.pending_refresh && !app.drivers_page.busy {
+        app.drivers_page.pending_refresh = false;
+        app.drivers_page.busy = true;
+        crate::spawn_job(ui, &app.tx, scan_worker);
+    }
     if app.drivers.is_null() && !app.drivers_page.busy {
         app.drivers_page.busy = true;
         crate::spawn_job(ui, &app.tx, scan_worker);
@@ -1382,6 +1611,11 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let busy = app.drivers_page.busy;
     let mut remove_pkg: Option<String> = None;
     let mut clicked_key: Option<String> = None;
+    let selected_update = match selected.as_deref() {
+        Some(k) if k.starts_with("drv-") => k[4..].parse::<usize>().ok().and_then(|i| drivers.get(i)).and_then(|d| find_driver_update(&app.db, d)),
+        _ => None,
+    };
+    let mut upgrade_click: Option<DriverUpdate> = None;
 
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
@@ -1462,7 +1696,9 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ui.column().w(408.0).children(|ui| {
             match selected.as_deref() {
                 Some(k) if k.starts_with("drv-") => {
-                    if let Some(d) = k[4..].parse::<usize>().ok().and_then(|i| drivers.get(i)) { show_driver_detail(ui, d); }
+                    if let Some(d) = k[4..].parse::<usize>().ok().and_then(|i| drivers.get(i)) {
+                        if show_driver_detail(ui, d, selected_update.as_ref(), busy) { upgrade_click = selected_update.clone(); }
+                    }
                     else { panel(ui, "", "", |ui| empty_state(ui, "驱动不存在", "重新扫描硬件后再试。")); }
                 }
                 Some(k) if k.starts_with("fw-") => {
@@ -1508,6 +1744,11 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     });
+    if let Some(u) = upgrade_click {
+        app.drivers_page.busy = true;
+        app.drivers_page.pending_refresh = true;
+        crate::spawn_job(ui, &app.tx, move || upgrade_worker(u));
+    }
     if let Some(published) = remove_pkg {
         app.drivers_page.pending_remove = Some(published);
         ui.open_dialog("driver_remove");
@@ -1531,3 +1772,44 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
 }
 
 fn app_notify_msg(text: String) -> Msg { Msg::Done(Ok(text)) }
+
+#[cfg(test)]
+mod driver_update_tests {
+    use super::*;
+    use stackcore::store::{Db, GithubSource, WingetSource};
+
+    fn gh(program: &str, repo: &str, local: &str, latest: &str, status: &str) -> GithubSource {
+        GithubSource { id: format!("src-{repo}"), repo: repo.into(), program: program.into(), local_version: local.into(), latest_version: latest.into(), asset: String::new(), asset_url: String::new(), asset_sha256: String::new(), release_notes: String::new(), release_date: String::new(), prerelease: false, status: status.into(), confidence: "high".into(), reason: String::new(), checked_at: 0, download_ready: false }
+    }
+
+    fn winget(package_id: &str, program: &str, local: &str, latest: &str, status: &str) -> WingetSource {
+        WingetSource { id: format!("winget-{package_id}"), package_id: package_id.into(), program: program.into(), local_version: local.into(), latest_version: latest.into(), status: status.into(), reason: String::new(), checked_at: 0, upgrade_mode: String::new() }
+    }
+
+    #[test]
+    fn matches_driver_by_name_and_requires_a_newer_version() {
+        let driver = serde_json::json!({"name": "FanControl 内核驱动", "provider": "Rem0o"});
+        let mut db = Db::default();
+        db.sources.push(gh("FanControl", "Rem0o/FanControl.Releases", "291", "V291", "ok"));
+        assert!(find_driver_update(&db, &driver).is_none());
+        db.sources[0].latest_version = "300".into();
+        let upd = find_driver_update(&db, &driver).expect("newer source should match");
+        assert_eq!(upd.kind, "GitHub");
+        assert_eq!(upd.latest_version, "300");
+    }
+
+    #[test]
+    fn matches_vendor_source_but_not_generic_tokens() {
+        let driver = serde_json::json!({"name": "NVIDIA GeForce RTX 2080 SUPER", "provider": "NVIDIA"});
+        let mut db = Db::default();
+        db.winget_sources.push(winget("Nvidia.CUDA", "NVIDIA CUDA Toolkit 13.1", "13.1", "13.5", "ok"));
+        let upd = find_driver_update(&db, &driver).expect("vendor match");
+        assert_eq!(upd.kind, "Winget");
+        assert_eq!(upd.source, "Nvidia.CUDA");
+        assert_eq!(upd.latest_version, "13.5");
+
+        let ms_driver = serde_json::json!({"name": "Microsoft Basic Display Driver", "provider": "Microsoft"});
+        db.sources.push(gh("PowerToys", "microsoft/PowerToys", "1.0", "2.0", "ok"));
+        assert!(find_driver_update(&db, &ms_driver).is_none());
+    }
+}
