@@ -133,7 +133,10 @@ fn install_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
             list_panel(ui, "仓库里的包", &format!("共 {} 个 · 仓库总计 {} · 点击一行选中", items.len(), util::human_size(total_bytes)), |ui| {
-                ui.container(cpui::Style::row().w_fill().px(14.0).pt(12.0).pb(10.0)).children(|ui| { ui.text_input(&mut app.install.query).w_fill().placeholder("按名称、版本或文件名搜索安装包").icon(IconName::Search).clearable(); });
+                ui.container(cpui::Style::row().w_fill().px(14.0).pt(12.0).pb(10.0)).children(|ui| {
+                    let search = ui.text_input(&mut app.install.query).w_fill().placeholder("按名称、版本或文件名搜索安装包").icon(IconName::Search).clearable().response();
+                    if app.focus_search { app.focus_search = false; ui.focus(&search); }
+                });
                 if items.is_empty() {
                     empty_state(ui, if app.repo.is_empty() { "仓库里还没有安装包" } else { "没有匹配的安装包" }, "点右上角「导入安装包」把安装包装进仓库。");
                     return;
@@ -214,7 +217,11 @@ fn repo_view(app: &mut AppState, ui: &mut Ui<'_>, total_bytes: u64) {
     list_toolbar_panel(ui, &format!("{} 个安装包 · 共 {}", app.repo.len(), util::human_size(total_bytes)), &format!("保留策略 每程序 {} 个版本", app.db.settings.repo_keep), |ui| {
         ui.container(cpui::Style::row().w_fill().px(14.0).pt(12.0).pb(10.0)).children(|ui| {
             ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                ui.text_input(&mut app.install.query).w(420.0).placeholder("按名称或文件名搜索安装包").icon(IconName::Search).clearable();
+                ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+                    let search = ui.text_input(&mut app.install.query).w_fill().placeholder("按名称或文件名搜索安装包").icon(IconName::Search).clearable().response();
+                    if app.focus_search { app.focus_search = false; ui.focus(&search); }
+                    if app.install.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+                });
                 let _ = super::chip_tab(ui, "全部", items.len(), true);
                 ui.spacer();
                 if ui.button("清理旧版本").outline().small().icon(IconName::Archive).clicked() { ui.open_dialog("repo_prune"); }

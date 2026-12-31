@@ -7,11 +7,12 @@ use crate::{AppState, Msg};
 use super::{Tone, panel, card, list_panel, list_toolbar_panel, detail_panel, kv, empty_state, page_header, stats_row, callout, chip, soft_row, soft_row_action, tag, format_time};
 
 #[derive(Default)]
-pub struct SoftwareState { pub query: String, pub selected: Option<String>, pub filter: u8 }
+pub struct SoftwareState { pub query: String, pub selected: Option<String>, pub filter: u8, pub sort_desc: bool }
 #[derive(Default)]
 pub struct UpdatesState {
     pub query: String,
     pub show_all: bool,
+    pub show_filter_hint: bool,
     pub busy: bool,
     pub kind_filter: u8,
     pub selected: std::collections::HashSet<String>,
@@ -132,7 +133,10 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             registry: p.registry_key.clone(), size: p.size_kb * 1024, install_date: p.install_date.clone(), repo: p.repo.clone(),
         });
     }
-    rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    rows.sort_by(|a, b| {
+        let ord = a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        if app.software.sort_desc { ord.reverse() } else { ord }
+    });
     let cat_count = |f: u8| app.programs.iter().filter(|p| super::app_category(p) == f).count();
     let recent_n = app.programs.iter().filter(|p| super::is_recent_install(p)).count();
     let chips: [(&str, u8, usize); 5] = [
@@ -140,11 +144,20 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ("商店应用", 3, cat_count(3)), ("最近安装", 4, recent_n),
     ];
     ui.container(cpui::Style::row().w_fill().flex_wrap().gap(10.0).items_center()).children(|ui| {
-        ui.text_input(&mut app.software.query).w(420.0).placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.software.query).w_fill().placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.software.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         for (label, f, count) in chips {
             if super::chip_tab(ui, label, count, app.software.filter == f) { app.software.filter = f; }
         }
         ui.spacer();
+        if ui.button("排序").ghost().small().icon_only().icon(IconName::Filter)
+            .tooltip(if app.software.sort_desc { "按名称排序：Z→A（点击切换）" } else { "按名称排序：A→Z（点击切换）" }).clicked()
+        {
+            app.software.sort_desc = !app.software.sort_desc;
+        }
         if ui.button("刷新").ghost().small().icon_only().icon(IconName::Refresh).tooltip("刷新清单").clicked() {
             stackcore::inventory::invalidate_cache(); app.need_reload = true;
         }
@@ -162,7 +175,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
 
     ui.row().w_fill().gap(14.0).items_start().children(|ui| {
         ui.column().w_fill().children(|ui| {
-            list_toolbar_panel(ui, &format!("共 {} 个程序，显示 {} 个", total, rows.len()), "排序 名称 A→Z", |ui| {
+            list_toolbar_panel(ui, &format!("共 {} 个程序，显示 {} 个", total, rows.len()), if app.software.sort_desc { "排序 名称 Z→A" } else { "排序 名称 A→Z" }, |ui| {
                 if rows.is_empty() {
                     empty_state(ui, if app.programs.is_empty() && app.loading { "正在读取已安装程序…" } else { "没有匹配的程序" }, "换个关键词，或换一个筛选条件。");
                     return;
@@ -757,7 +770,11 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     callout(ui, &format!("{} 个更新：GitHub 更新源 {} 个，Winget 更新源 {} 个，网页更新源 {} 个，Chocolatey 更新源 {} 个，Scoop 更新源 {} 个。同一软件多个来源只保留版本号最高的来源；GitHub 源下载后核对 SHA-256，其余来源通过各自包管理器升级。", available, gh, wg, web, ch, sk), true, false);
 
     ui.container(cpui::Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
-        ui.text_input(&mut app.updates.query).w(420.0).placeholder("搜索程序名、更新源或安装包").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.updates.query).w_fill().placeholder("搜索程序名、更新源或安装包").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.updates.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         for (label, k, count) in [
             ("全部", 0u8, rows_all.iter().filter(|r| r.available).count()),
             ("稳定版", 1, rows_all.iter().filter(|r| r.available && !r.prerelease).count()),
@@ -768,8 +785,16 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             if super::chip_tab(ui, label, count, app.updates.kind_filter == k) { app.updates.kind_filter = k; }
         }
         ui.spacer();
+        if ui.button("筛选").ghost().small().icon_only().icon(IconName::Filter)
+            .tooltip(if app.updates.show_filter_hint { "收起高级筛选与排序说明" } else { "查看高级筛选与排序说明" }).clicked()
+        {
+            app.updates.show_filter_hint = !app.updates.show_filter_hint;
+        }
         if app.updates.busy { let _ = ui.spinner(); }
     });
+    if app.updates.show_filter_hint {
+        callout(ui, "高级筛选与排序：搜索框匹配程序名、更新源类型或安装包 / 包 ID；上方胶囊按稳定版、预发布、已下载、未下载筛选；列表内「排序安装」可切换手动顺序、名称 A→Z / Z→A、已下载优先、未下载优先，「全选 / 清空」只作用于当前筛选结果。", false, false);
+    }
 
     let q = app.updates.query.trim().to_lowercase();
     let key_of = |r: &UpRow| format!("{}-{}", r.kind, r.id);
@@ -913,6 +938,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut new_detail: Option<String> = None;
     let mut edit_source: Option<(u8, String)> = None;
     let mut move_order: Option<(String, i32)> = None;
+    let mut goto_sources = false;
     let running_batch = app.updates.batch_running;
     let sel_count = app.updates.selected.len();
     let all_sel = !rows.is_empty() && rows.iter().all(|r| app.updates.selected.contains(&key_of(r)));
@@ -929,28 +955,34 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 ui.container(cpui::Style::row().w_fill().h(1.0).bg(super::row_line(&ui.theme())));
                 if rows.is_empty() {
                     empty_state(ui, if available == 0 { "目前没有可更新的软件" } else { "没有匹配的更新" }, "点右上角「重新核对」查询各更新源，或调整筛选条件。");
-                    return;
-                }
-                ui.scroll().w_fill().max_h(560.0).children(|ui| {
-                    ui.column().w_fill().gap(0.0).children(|ui| {
-                        for (i, r) in rows.iter().enumerate() {
-                            let key = key_of(r);
-                            let checked = app.updates.selected.contains(&key);
-                            let order = app.updates.manual_order.iter().position(|k| k == &key).map(|p| p + 1);
-                            let running_this = app.updates.running_key.as_deref() == Some(key.as_str());
-                            let result = app.updates.row_progress.get(&key);
-                            let mut cb = checked;
-                            let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
-                            let sub = update_row_sub(r);
-                            let ver = format!("{} → {}",
-                                shorten_text(if r.local.is_empty() { "未知" } else { &r.local }, 16),
-                                shorten_text(if r.latest.is_empty() { "—" } else { &r.latest }, 16));
-                            let progress = if running_this { Some(batch_ratio) } else { None };
-                            let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, progress, result);
-                            if toggled { toggle_key = Some((key.clone(), cb)); }
-                            if clicked { new_detail = Some(key.clone()); }
-                        }
+                } else {
+                    ui.scroll().w_fill().max_h(560.0).children(|ui| {
+                        ui.column().w_fill().gap(0.0).children(|ui| {
+                            for (i, r) in rows.iter().enumerate() {
+                                let key = key_of(r);
+                                let checked = app.updates.selected.contains(&key);
+                                let order = app.updates.manual_order.iter().position(|k| k == &key).map(|p| p + 1);
+                                let running_this = app.updates.running_key.as_deref() == Some(key.as_str());
+                                let result = app.updates.row_progress.get(&key);
+                                let mut cb = checked;
+                                let tags: Vec<(&str, Tone)> = vec![(r.kind, kind_tone(r.kind)), (if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok })];
+                                let sub = update_row_sub(r);
+                                let ver = format!("{} → {}",
+                                    shorten_text(if r.local.is_empty() { "未知" } else { &r.local }, 16),
+                                    shorten_text(if r.latest.is_empty() { "—" } else { &r.latest }, 16));
+                                let progress = if running_this { Some(batch_ratio) } else { None };
+                                let (clicked, toggled) = update_row(ui, &key, &r.program, &tags, &sub, &ver, &mut cb, order, selected_idx == i, running_this, progress, result);
+                                if toggled { toggle_key = Some((key.clone(), cb)); }
+                                if clicked { new_detail = Some(key.clone()); }
+                            }
+                        });
                     });
+                }
+                ui.container(cpui::Style::row().w_fill().h(1.0).bg(super::row_line(&ui.theme())));
+                ui.row().w_fill().gap(8.0).items_center().px(14.0).py(10.0).children(|ui| {
+                    ui.text(format!("共 {} 个待升级程序", available)).text_sm().muted();
+                    ui.spacer();
+                    if ui.button("查看更新源状态").small().link().icon(IconName::ArrowRight).clicked() { goto_sources = true; }
                 });
             });
             if let Some((key, checked)) = toggle_key {
@@ -1059,6 +1091,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         app.sources.query = query;
         app.page = crate::Page::Sources;
     }
+    if goto_sources { app.page = crate::Page::Sources; }
     if let Some(k) = release_open {
         app.updates.release_key = Some(k);
         ui.open_dialog("update_release");
@@ -1291,7 +1324,11 @@ pub fn history_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let all = &app.db.history;
     let count = |f: u8| all.iter().filter(|h| match f { 1 => h.rollback_state == "available", 2 => h.rollback_state == "rolled_back", 3 => h.rollback_state != "available" && h.rollback_state != "rolled_back", _ => true }).count();
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-        ui.text_input(&mut app.history_page.query).w(420.0).placeholder("搜程序名或操作类型").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.history_page.query).w_fill().placeholder("搜程序名或操作类型").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.history_page.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         for (label, f) in [("全部", 0u8), ("可回滚", 1), ("已回滚", 2), ("不可回滚", 3)] {
             if super::chip_tab(ui, label, count(f), app.history_page.filter == f) { app.history_page.filter = f; }
         }
@@ -1515,7 +1552,11 @@ pub fn activity_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     }).collect();
     let last_checked = history_last_checked(app);
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-        ui.text_input(&mut app.activity.query).w(420.0).placeholder("搜程序名、路径或退出码").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.activity.query).w_fill().placeholder("搜程序名、路径或退出码").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.activity.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         let kinds = [("全部", "all"), ("升级", "upgrade"), ("卸载", "uninstall"), ("录制", "capture"), ("失败", "fail")];
         for (label, kind) in kinds {
             let c = if kind == "fail" { all.iter().filter(|h| h.result != "ok").count() } else { all.iter().filter(|h| kind == "all" || h.action == kind || (kind == "capture" && h.action == "install")).count() };

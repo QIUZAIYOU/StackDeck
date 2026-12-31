@@ -482,7 +482,11 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
         ui.spacer();
-        let resp = ui.container(Style::row().w_fill().min_w(190.0).max_w(250.0)).children(|ui| { ui.text_input(&mut app.discover.query).w_fill().placeholder("搜软件、仓库或用途（GitHub 全站）").icon(IconName::Search).clearable().response() });
+        let resp = ui.container(Style::row().w_fill().min_w(190.0).max_w(250.0)).children(|ui| {
+            let resp = ui.text_input(&mut app.discover.query).w_fill().placeholder("搜软件、仓库或用途（GitHub 全站）").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&resp); }
+            resp
+        });
         if resp.changed() {
             if app.discover.query.trim().is_empty() {
                 app.discover.pending = false; app.discover.results = None; app.discover.search_error.clear(); app.discover.last_query.clear();

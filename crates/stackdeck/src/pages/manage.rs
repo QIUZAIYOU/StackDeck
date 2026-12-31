@@ -243,7 +243,11 @@ pub fn uninstall_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut open_residuals_now = false;
     let has_residuals = !app.uninstall.residuals.is_empty();
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-        ui.text_input(&mut app.uninstall.query).w(420.0).placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.uninstall.query).w_fill().placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.uninstall.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         for (label, f) in [("全部", 0u8), ("有卸载器", 1), ("已追踪", 2), ("未追踪", 3)] {
             if chip_tab(ui, label, count_filter(f), app.uninstall.filter == f) { app.uninstall.filter = f; }
         }
@@ -856,7 +860,10 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut plan_program: Option<String> = None;
     let mut migrate_program: Option<String> = None;
     ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-        ui.text_input(&mut app.migrate.query).w(420.0).placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(420.0)).children(|ui| {
+            let search = ui.text_input(&mut app.migrate.query).w_fill().placeholder("按名称、发布者、安装路径搜索").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+        });
         for (label, f, count) in [
             ("应用程序", 0u8, app.programs.iter().filter(|p| super::app_category(p) == 0).count()),
             ("系统组件", 1, app.programs.iter().filter(|p| super::app_category(p) == 1).count()),
@@ -1634,7 +1641,11 @@ pub fn drivers_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     if unsigned > 0 { callout(ui, &format!("本地 {} 个驱动没有经过微软 WHQL 签名。升级它们需要重启进入禁用驱动签名检查的模式，风险由你决定。默认不勾选。", unsigned), false, true); }
     let n_all = drivers.len() + firmware.len() + packages.len();
     ui.row().w_fill().gap(8.0).items_center().flex_wrap().children(|ui| {
-        ui.text_input(&mut app.drivers_page.query).w(360.0).placeholder("搜设备名、厂商或驱动文件").icon(IconName::Search).clearable();
+        ui.container(cpui::Style::row().w(360.0)).children(|ui| {
+            let search = ui.text_input(&mut app.drivers_page.query).w_fill().placeholder("搜设备名、厂商或驱动文件").icon(IconName::Search).clearable().response();
+            if app.focus_search { app.focus_search = false; ui.focus(&search); }
+            if app.drivers_page.query.is_empty() && !search.focused() { crate::search_kbd(ui); }
+        });
         for (label, tab, count) in [("全部", 0u8, n_all), ("驱动", 1, drivers.len()), ("固件", 2, firmware.len()), ("驱动包", 3, packages.len()), ("缺驱动", 5, problems.len()), ("未内嵌签名", 4, unsigned)] {
             if chip_tab(ui, label, count, app.drivers_page.tab == tab) { app.drivers_page.tab = tab; }
         }
