@@ -4,6 +4,8 @@ use stackcore::store::{self, Settings};
 use crate::{AppState, Msg};
 use super::{Tone, page_header, tag, kv, live_dot};
 
+const RELEASES_URL: &str = "https://github.com/QIUZAIYOU/StackDeck/releases/latest";
+
 pub struct SettingsState {
     pub draft: Settings,
     pub synced: bool,
@@ -331,22 +333,38 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         ui.row().w_fill().gap(8.0).items_center().children(|ui| {
                             if let Some(info) = &avail { tag(ui, format!("新版本 v{}", info.version), Tone::Ok); } else { tag(ui, "GitHub Release 自动更新", Tone::Neutral); }
                             ui.spacer();
+                            if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
+                                stackcore::util::open_url(RELEASES_URL);
+                            }
                             if ui.button("检查更新").outline().icon(IconName::Refresh).disabled(app.self_update.busy).loading(app.self_update.checking).clicked() {
                                 crate::start_self_update_check(ui, app, true);
                             }
                         });
                         if !app.self_update.status.is_empty() { ui.text(&app.self_update.status).text_sm(); }
-                        if app.self_update.downloading { ui.progress(app.self_update.progress.map(|p| p as f64)); ui.text("下载完成后会用内置 minisign 公钥校验签名，再启动安装器替换程序。").text_sm().muted(); }
+                        if app.self_update.downloading { ui.progress(app.self_update.progress.map(|p| p as f64)); ui.text("下载完成后会校验安装包，再启动安装器替换程序。").text_sm().muted(); }
                         if let Some(info) = avail {
                             kv(ui, "新版本", &info.version);
                             if !info.pub_date.is_empty() { kv(ui, "发布时间", &info.pub_date); }
                             if !info.notes.is_empty() { let notes: String = info.notes.chars().take(700).collect(); ui.text(super::wrap_long(&notes)).text_size(12.0).muted().selectable().w_fill(); }
-                            if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
-                                app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
-                            }
+                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                if ui.button("下载并安装更新").primary().icon(IconName::Download).disabled(app.self_update.busy || app.self_update.downloading).clicked() {
+                                    app.self_update.want_download = true; app.self_update.busy = true; app.self_update.status = format!("准备下载 v{}…", info.version);
+                                }
+                                if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() {
+                                    stackcore::util::open_url(RELEASES_URL);
+                                }
+                            });
                         }
-                        if !app.self_update.error.is_empty() { ui.alert(&app.self_update.error).danger().title("StackDeck 更新失败"); }
-                        ui.text("更新包来自 GitHub Latest Release 的 latest.json，下载后必须通过 minisign 签名校验才会安装。").text_sm().muted();
+                        if !app.self_update.error.is_empty() {
+                            ui.alert(&app.self_update.error).danger().title("StackDeck 更新失败");
+                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                ui.text("自动更新未完成，可前往 GitHub Releases 手动下载最新安装包。").text_size(12.0).muted().w_fill();
+                                if ui.button("前往 Releases 下载").primary().icon(IconName::ExternalLink).clicked() {
+                                    stackcore::util::open_url(RELEASES_URL);
+                                }
+                            });
+                        }
+                        ui.text("更新包来自 GitHub Latest Release，下载后需通过签名校验才会安装；自动更新失败时可点「打开发布页」手动下载。").text_sm().muted();
                         });
                     });
                     anchor_card(ui, target, 11, &mut positions, card_vis[11], "关于", "", |ui| {
