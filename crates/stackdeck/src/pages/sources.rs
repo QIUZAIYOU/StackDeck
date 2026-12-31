@@ -374,33 +374,30 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
     ui.container(Style::grid_cols(2).w_fill().gap(12.0)).children(|ui| {
         for r in &rows {
             let (id, program, repo, local, latest, reason, ok, avail, checked, _pre, _st) = r;
-            let t = ui.theme();
-            let style = Style::column().w_fill().gap(9.0).px(14.0).py(13.0).bg(t.surface).border(1.0, t.border).rounded(11.0)
-                .shadow(6.0, 1.0, cpui::Color::hex(0x0D1E18).alpha(if t.is_dark() { 0.3 } else { 0.05 }));
-            ui.key(id, |ui| {
-                ui.container(style).children(|ui| {
-                    ui.row().w_fill().gap(10.0).items_center().children(|ui| {
-                        ui.container(Style::row().w(34.0).h(34.0).center().rounded(9.0).bg(super::surface3(&t)).border(1.0, super::row_line(&t))).children(|ui| { let _ = ui.icon(IconName::GitBranch).size(19.0); });
-                        ui.column().w_fill().gap(1.0).children(|ui| {
-                            ui.text(repo).font_semibold().text_size(12.0).mono().truncate();
-                            ui.text(format!("本地 {} {}", program, if local.is_empty() { "—" } else { local })).text_sm().muted().truncate();
-                        });
-                        let (label, tone) = if *ok && *avail { ("正常", Tone::Ok) } else if *ok { ("已是最新", Tone::Ok) } else { ("源不可达", Tone::Danger) };
-                        tag(ui, label, tone);
-                    });
-                    ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-                    ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                        ui.text(format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest })).mono().text_size(12.0).text_color(super::ink2(&t));
-                        ui.spacer();
-                        ui.text(if *checked > 0 { format_time(*checked) } else { "未核对".into() }).text_sm().muted();
-                        if ui.button("编辑").small().outline().disabled(app.sources.busy).clicked() { action = Some(("edit", id.clone())); }
-                        if ui.button("核对").small().outline().disabled(app.sources.busy).clicked() { action = Some(("check", id.clone())); }
-                        if ui.button("移除").small().ghost().icon(IconName::Trash).disabled(app.sources.busy).clicked() { action = Some(("remove", id.clone())); }
-                    });
-                    let reason_text: String = if reason.is_empty() { if *ok { "已核对".into() } else { "尚未核对".into() } } else { reason.clone() };
-                    ui.text(super::wrap_long(&reason_text)).text_size(12.0).muted().w_fill();
-                });
-            });
+            let local_text = if local.is_empty() { "—" } else { local.as_str() };
+            let latest_text = if latest.is_empty() { "—" } else { latest.as_str() };
+            let version_text = format!("{} → {}", local_text, latest_text);
+            let subtitle = format!("本地 {} {}", program, if local.is_empty() { "—" } else { local });
+            let (status_label, status_tone) = if *ok && *avail { ("正常", Tone::Ok) } else if *ok { ("已是最新", Tone::Ok) } else { ("源不可达", Tone::Danger) };
+            let reason_text: String = if reason.is_empty() { if *ok { "已核对".into() } else { "尚未核对".into() } } else { reason.clone() };
+            let meta = if *checked > 0 { format_time(*checked) } else { "未核对".into() };
+            let card = SourceCard {
+                id: id.as_str(),
+                icon: IconName::GitBranch,
+                title: repo.as_str(),
+                title_mono: true,
+                tags: &[],
+                subtitle: &subtitle,
+                status: (status_label, status_tone),
+                version: &version_text,
+                meta: Some(&meta),
+                bottom: &reason_text,
+            };
+            source_card(ui, &card, |ui| {
+                if ui.button("编辑").small().outline().disabled(app.sources.busy).clicked() { action = Some(("edit", id.clone())); }
+                if ui.button("核对").small().outline().disabled(app.sources.busy).clicked() { action = Some(("check", id.clone())); }
+                if ui.button("移除").small().ghost().icon(IconName::Trash).disabled(app.sources.busy).clicked() { action = Some(("remove", id.clone())); }
+            }, |_| {});
         }
     });
     if let Some((kind, id)) = action {
@@ -546,15 +543,6 @@ fn add_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
 }
 
 
-fn web_status(ui: &mut Ui<'_>, label: &str, tone: Tone) {
-    let t = ui.theme();
-    let (_, fg) = super::tag_colors(&t, tone);
-    ui.container(Style::row().items_center().gap(6.0).px(11.0).py(5.0).rounded(999.0).bg(t.surface).border(1.0, t.border)).children(|ui| {
-        super::live_dot(ui, tone);
-        ui.text(label).text_size(12.0).font_medium().text_color(fg);
-    });
-}
-
 fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
     let sf = app.sources.filter;
     let mut url = std::mem::take(&mut app.sources.new_web_url);
@@ -612,46 +600,45 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
     panel(ui, "网页更新源列表", &format!("共 {} 个", rows.len()), |ui| {
         if rows.is_empty() { empty_state(ui, "还没有网页更新源", "粘贴官网下载页或直链后点「添加并识别」。"); return; }
         ui.scroll().w_fill().max_h(460.0).children(|ui| {
-            ui.column().w_fill().gap(8.0).children(|ui| {
+            ui.container(Style::grid_cols(2).w_fill().gap(12.0)).children(|ui| {
                 for (id, name, url, local, latest, reason, status, bound) in &rows {
                     let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false; let mut edit = false; let mut toggle_more = false;
-                    let t = ui.theme();
                     let failed = status == "error" || needs_attention(status);
                     let has_update = !failed && updates::is_newer(local, latest);
                     let (status_label, status_tone) = if failed { ("核对失败", Tone::Danger) } else if has_update { ("有更新", Tone::Ok) } else { ("已是最新", Tone::Neutral) };
                     let local_text = if local.is_empty() { "—" } else { local.as_str() };
                     let latest_text = if latest.is_empty() { "—" } else { latest.as_str() };
+                    let version_text = format!("{} → {}", local_text, latest_text);
                     let open_more = app.sources.web_more.as_deref() == Some(id.as_str());
-                    ui.key(id, |ui| {
-                        ui.container(Style::column().w_fill().gap(6.0).px(12.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(10.0)).children(|ui| {
-                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
-                                ui.container(Style::row().w(30.0).h(30.0).center().rounded(8.0).bg(t.muted)).children(|ui| { let _ = ui.icon(IconName::Globe).size(16.0); });
-                                ui.column().w_fill().gap(1.0).children(|ui| {
-                                    ui.row().gap(6.0).items_center().children(|ui| { let _ = ui.text(name).font_semibold().truncate(); tag(ui, "网页", Tone::Neutral); });
-                                    ui.text(super::wrap_long(url)).text_size(11.0).muted().w_fill().truncate();
-                                });
-                                super::version_chip(ui, &format!("{} → {}", local_text, latest_text), updates::is_newer(local, latest));
-                                web_status(ui, status_label, status_tone);
-                            });
-                            ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                                ui.text(if bound.is_empty() { "未绑定程序" } else { bound }).text_size(11.0).muted().truncate();
-                                ui.spacer();
-                                if ui.button("核对").small().outline().clicked() { check = true; }
-                                if ui.button("下载并追踪安装").small().primary().clicked() { dl_track = true; }
+                    let bottom = if reason.is_empty() { bound.clone() } else { format!("{} · {}", bound, reason) };
+                    let tags = [("网页", Tone::Neutral)];
+                    let card = SourceCard {
+                        id: id.as_str(),
+                        icon: IconName::Globe,
+                        title: name.as_str(),
+                        title_mono: false,
+                        tags: &tags,
+                        subtitle: url.as_str(),
+                        status: (status_label, status_tone),
+                        version: &version_text,
+                        meta: None,
+                        bottom: &bottom,
+                    };
+                    source_card(ui, &card, |ui| {
+                        if ui.button("核对").small().outline().disabled(app.sources.busy).clicked() { check = true; }
+                        if ui.button("下载并追踪安装").small().primary().disabled(app.sources.busy).clicked() { dl_track = true; }
+                        if ui.button(if open_more { "收起" } else { "更多" }).small().ghost().clicked() { toggle_more = true; }
+                    }, |ui| {
+                        if open_more {
+                            let t = ui.theme();
+                            ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+                            ui.row().w_fill().flex_wrap().gap(6.0).items_center().children(|ui| {
                                 if ui.button("打开页面").small().outline().clicked() { open_page = true; }
-                                if ui.button(if open_more { "收起" } else { "更多" }).small().ghost().clicked() { toggle_more = true; }
+                                if ui.button("绑定程序").small().outline().clicked() { bind = true; }
+                                if ui.button("编辑").small().outline().disabled(app.sources.busy).clicked() { edit = true; }
+                                if ui.button("移除").small().ghost().icon(IconName::Trash).disabled(app.sources.busy).clicked() { remove = true; }
                             });
-                            if open_more {
-                                ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-                                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                                    if ui.button("绑定程序").small().outline().clicked() { bind = true; }
-                                    if ui.button("编辑").small().outline().clicked() { edit = true; }
-                                    if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
-                                    ui.spacer();
-                                    if !reason.is_empty() { ui.text(super::wrap_long(reason)).text_size(11.0).muted().truncate(); }
-                                });
-                            }
-                        });
+                        }
                     });
                     if toggle_more { app.sources.web_more = if open_more { None } else { Some(id.clone()) }; }
                     if open_page { stackcore::util::open_url(url); }
@@ -719,26 +706,50 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
         app.sources.busy = true; let k = kind.to_string();
         crate::spawn_job(ui, &app.tx, move || match auto_match_pkg(&k) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
     }
-    let rows: Vec<(String, String, String, String, String, String)> = match kind {
+    let rows: Vec<(String, String, String, String, String, String, String)> = match kind {
         "winget" => app.db.winget_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
-            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.status == "ok" { "已核对".to_string() } else { s.reason.clone() })).collect(),
-        "choco" => app.db.chocolatey_sources.iter().filter(|s| q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q))
-            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.status == "ok" { "已核对".to_string() } else { s.reason.clone() })).collect(),
-        _ => app.db.scoop_sources.iter().filter(|s| q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q))
-            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.status == "ok" { "已核对".to_string() } else { s.reason.clone() })).collect(),
+            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
+        "choco" => app.db.chocolatey_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
+        _ => app.db.scoop_sources.iter().filter(|s| (q.is_empty() || s.program.to_lowercase().contains(q) || s.package_id.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
+            .map(|s| (s.id.clone(), if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() }, s.package_id.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { if s.status == "ok" { "已核对".to_string() } else { "尚未核对".to_string() } } else { s.reason.clone() }, s.status.clone())).collect(),
     };
     if rows.is_empty() { empty_state(ui, &format!("还没有 {} 更新源", label), "在上方填写包名后点「添加并核对」，或点「自动匹配已安装程序」。"); return; }
     panel(ui, &format!("{} 列表", title), &format!("共 {} 个", rows.len()), |ui| {
         ui.scroll().w_fill().max_h(420.0).children(|ui| {
-            ui.column().w_fill().gap(8.0).children(|ui| {
+            ui.container(Style::grid_cols(2).w_fill().gap(12.0)).children(|ui| {
                 for r in &rows {
+                    let (id, title, package_id, local, latest, reason, status) = r;
                     let tone = match kind { "winget" => Tone::Winget, "choco" => Tone::Msi, _ => Tone::Store };
-                    let up_label = format!("用 {} 升级", label);
-                    let (check, remove, upgrade, edit) = source_row(ui, &r.0, IconName::Package, &r.1, &[(label, tone)], &r.2, &r.3, &r.4, &r.5, Some(&up_label));
-                    if edit { open_edit(app, ui, kind, &r.0); }
-                    if check { app.sources.busy = true; let id2 = r.0.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match check_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
-                    if remove { app.sources.busy = true; let id2 = r.0.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match remove_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
-                    if upgrade { app.sources.busy = true; let pid = r.2.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || { let res = match k.as_str() { "winget" => stackcore::winget::upgrade(&pid), "choco" => stackcore::chocolatey::upgrade(&pid), _ => stackcore::scoop::upgrade(&pid) }; match res { Ok(t) => Msg::Done(Ok(format!("升级完成：{t}"))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) } }); }
+                    let up_label = "升级".to_string();
+                    let local_text = if local.is_empty() { "—" } else { local.as_str() };
+                    let latest_text = if latest.is_empty() { "—" } else { latest.as_str() };
+                    let version_text = format!("{} → {}", local_text, latest_text);
+                    let (status_label, status_tone) = if status == "ok" { ("已核对", Tone::Ok) } else if needs_attention(status) { ("需要处理", Tone::Danger) } else { ("需要处理", Tone::Neutral) };
+                    let tags = [(label, tone)];
+                    let mut edit = false; let mut check = false; let mut upgrade = false; let mut remove = false;
+                    let card = SourceCard {
+                        id: id.as_str(),
+                        icon: IconName::Package,
+                        title: title.as_str(),
+                        title_mono: false,
+                        tags: &tags,
+                        subtitle: package_id.as_str(),
+                        status: (status_label, status_tone),
+                        version: &version_text,
+                        meta: None,
+                        bottom: reason.as_str(),
+                    };
+                    source_card(ui, &card, |ui| {
+                        if ui.button("编辑").small().outline().disabled(app.sources.busy).clicked() { edit = true; }
+                        if ui.button("核对").small().outline().disabled(app.sources.busy).clicked() { check = true; }
+                        if ui.button(&up_label).small().primary().disabled(app.sources.busy).clicked() { upgrade = true; }
+                        if ui.button("移除").small().ghost().icon(IconName::Trash).disabled(app.sources.busy).clicked() { remove = true; }
+                    }, |_| {});
+                    if edit { open_edit(app, ui, kind, id); }
+                    if check { app.sources.busy = true; let id2 = id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match check_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
+                    if remove { app.sources.busy = true; let id2 = id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match remove_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
+                    if upgrade { app.sources.busy = true; let pid = package_id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || { let res = match k.as_str() { "winget" => stackcore::winget::upgrade(&pid), "choco" => stackcore::chocolatey::upgrade(&pid), _ => stackcore::scoop::upgrade(&pid) }; match res { Ok(t) => Msg::Done(Ok(format!("升级完成：{t}"))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) } }); }
                 }
             });
         });
@@ -746,33 +757,58 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
     let _ = tab;
 }
 
-fn source_row(ui: &mut Ui<'_>, id: &str, icon: IconName, title: &str, tags: &[(&str, Tone)], sub: &str, local: &str, latest: &str, status: &str, extra: Option<&str>) -> (bool, bool, bool, bool) {
+struct SourceCard<'a> {
+    id: &'a str,
+    icon: IconName,
+    title: &'a str,
+    title_mono: bool,
+    tags: &'a [(&'a str, Tone)],
+    subtitle: &'a str,
+    status: (&'a str, Tone),
+    version: &'a str,
+    meta: Option<&'a str>,
+    bottom: &'a str,
+}
+
+/// 更新源清单的共用卡片：GitHub、Winget/Chocolatey/Scoop、网页三种来源都走这一套外观。
+fn source_card(
+    ui: &mut Ui<'_>,
+    c: &SourceCard<'_>,
+    actions: impl FnOnce(&mut Ui<'_>),
+    expanded: impl FnOnce(&mut Ui<'_>),
+) {
     let t = ui.theme();
-    let style = Style::row().w_fill().gap(12.0).items_center().px(14.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(t.radius);
-    let mut check = false; let mut remove = false; let mut upgrade = false; let mut edit = false;
-    ui.key(id, |ui| {
+    let style = Style::column().w_fill().gap(9.0).px(14.0).py(13.0).bg(t.surface).border(1.0, t.border).rounded(11.0)
+        .shadow(6.0, 1.0, cpui::Color::hex(0x0D1E18).alpha(if t.is_dark() { 0.3 } else { 0.05 }));
+    ui.key(c.id, |ui| {
         ui.container(style).children(|ui| {
-            ui.container(Style::row().w(38.0).h(38.0).center().rounded(10.0).bg(t.muted)).children(|ui| { let _ = ui.icon(icon); });
-            ui.column().w_fill().gap(2.0).children(|ui| {
-                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
-                    ui.text(title).font_semibold();
-                    for (text, tone) in tags { tag(ui, *text, *tone); }
-                    if !status.is_empty() { tag(ui, status.chars().take(18).collect::<String>(), if status == "ok" || status == "已核对" { Tone::Ok } else if status == "error" { Tone::Danger } else { Tone::Neutral }); }
+            ui.row().w_fill().gap(10.0).items_center().children(|ui| {
+                ui.container(Style::row().w(34.0).h(34.0).center().rounded(9.0).bg(super::surface3(&t)).border(1.0, super::row_line(&t))).children(|ui| { let _ = ui.icon(c.icon).size(19.0); });
+                ui.column().w_fill().gap(1.0).children(|ui| {
+                    ui.row().gap(6.0).items_center().children(|ui| {
+                        if c.title_mono {
+                            ui.text(c.title).font_semibold().text_size(12.0).mono().truncate();
+                        } else {
+                            ui.text(c.title).font_semibold().text_size(12.0).truncate();
+                        }
+                        for (label, tone) in c.tags { tag(ui, *label, *tone); }
+                    });
+                    ui.text(c.subtitle).text_sm().muted().truncate();
                 });
-                ui.text(sub).text_sm().muted().truncate();
+                let (label, tone) = c.status;
+                tag(ui, label, tone);
             });
-            ui.column().gap(4.0).items_end().children(|ui| {
-                super::version_chip(ui, &format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest }), updates::is_newer(local, latest));
-                ui.row().gap(4.0).items_center().children(|ui| {
-                    if ui.button("编辑").small().outline().clicked() { edit = true; }
-                    if ui.button("核对").small().outline().clicked() { check = true; }
-                    if let Some(label) = extra { if ui.button(label).small().primary().clicked() { upgrade = true; } }
-                    if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
-                });
+            ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+            ui.row().w_fill().flex_wrap().gap(6.0).items_center().children(|ui| {
+                ui.text(c.version).mono().text_size(12.0).text_color(super::ink2(&t));
+                ui.spacer();
+                if let Some(meta) = c.meta { ui.text(meta).text_sm().muted(); }
+                actions(ui);
             });
+            expanded(ui);
+            ui.text(super::wrap_long(c.bottom)).text_size(12.0).muted().w_fill();
         });
     });
-    (check, remove, upgrade, edit)
 }
 
 #[derive(Default, Clone)]

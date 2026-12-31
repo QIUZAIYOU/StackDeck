@@ -187,6 +187,48 @@ pub fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
+
+/// 给主窗口补上任务栏使用的大图标：CPUI/winit 的窗口图标只设置 ICON_SMALL，
+/// 任务栏读取 ICON_BIG，缺了它任务栏会退回默认的空白文档图标。
+/// 从当前 exe 的内嵌图标资源取出大/小图标并设置到本进程的可见主窗口；返回是否成功。
+#[cfg(windows)]
+pub fn apply_taskbar_icon_from_exe() -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Shell::ExtractIconExW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, SendMessageW,
+        ICON_BIG, ICON_SMALL, WM_SETICON,
+    };
+
+    struct Ctx { pid: u32, hwnd: *mut core::ffi::c_void }
+    unsafe extern "system" fn pick(hwnd: *mut core::ffi::c_void, lparam: isize) -> i32 {
+        let ctx = &mut *(lparam as *mut Ctx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == ctx.pid && ctx.hwnd.is_null() && IsWindowVisible(hwnd) != 0 && GetWindowTextLengthW(hwnd) > 0 {
+            ctx.hwnd = hwnd;
+        }
+        1
+    }
+    let mut ctx = Ctx { pid: unsafe { GetCurrentProcessId() }, hwnd: core::ptr::null_mut() };
+    unsafe { EnumWindows(Some(pick), &mut ctx as *mut Ctx as isize) };
+    if ctx.hwnd.is_null() { return false; }
+    let Ok(exe) = std::env::current_exe() else { return false; };
+    let wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut large: *mut core::ffi::c_void = core::ptr::null_mut();
+    let mut small: *mut core::ffi::c_void = core::ptr::null_mut();
+    let count = unsafe { ExtractIconExW(wide.as_ptr(), 0, &mut large, &mut small, 1) };
+    if count == 0 || large.is_null() { return false; }
+    unsafe {
+        SendMessageW(ctx.hwnd, WM_SETICON, ICON_BIG as usize, large as isize);
+        if !small.is_null() { SendMessageW(ctx.hwnd, WM_SETICON, ICON_SMALL as usize, small as isize); }
+    }
+    true
+}
+
+#[cfg(not(windows))]
+pub fn apply_taskbar_icon_from_exe() -> bool { false }
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;

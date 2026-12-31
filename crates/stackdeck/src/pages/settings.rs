@@ -176,7 +176,7 @@ const CARD_KEYS: [&str; 14] = [
     "StackDeck 更新 新版本 下载并安装 发布说明",
     "关于 版本 数据目录 程序数量 许可",
     "诊断日志 日志目录 日志文件 打开日志 清空日志",
-    "启动与托盘 开机自启 计划任务 托盘 启动 修复安装登记 快捷方式 图标 卸载登记 登录启动项",
+    "启动与托盘 开机自启 计划任务 托盘 启动 修复安装信息 修复安装 快捷方式 图标 卸载登记 登录启动项",
 ];
 
 fn group_cards(i: usize) -> &'static [usize] {
@@ -544,12 +544,12 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                         let login_text = if app.settings_page.login_status.is_empty() { "正在读取登录启动项状态…".to_string() } else { app.settings_page.login_status.clone() };
                         setting_row_ctl(ui, "登录启动项状态", &login_text, 0.0, |_ui| {});
-                        let repair_base = "重建桌面与开始菜单快捷方式（含图标）、卸载登记、应用搜索登记和登录启动项。如果快捷方式图标异常、卸载其他副本后系统搜不到 StackDeck 或开机自启失败，点这里修复。";
+                        let repair_base = "重建桌面与开始菜单快捷方式（含图标）、卸载登记、应用搜索登记、登录启动项和任务栏图标。如果快捷方式或任务栏图标异常、卸载其他副本后系统搜不到 StackDeck 或开机自启失败，点这里修复。";
                         let repair_desc = if app.settings_page.repair_copy.is_empty() { repair_base.to_string() } else { format!("{} {}", repair_base, app.settings_page.repair_copy) };
-                        setting_row_ctl(ui, "修复安装登记", &repair_desc, 140.0, |ui| {
-                            if ui.button("修复安装登记").outline().small().disabled(app.settings_page.busy).loading(app.settings_page.busy).clicked() {
+                        setting_row_ctl(ui, "修复安装信息", &repair_desc, 140.0, |ui| {
+                            if ui.button("修复安装信息").outline().small().disabled(app.settings_page.busy).loading(app.settings_page.busy).clicked() {
                                 app.settings_page.busy = true;
-                                app.settings_page.repair_copy = "正在修复安装登记与图标…".into();
+                                app.settings_page.repair_copy = "正在修复安装信息与图标…".into();
                                 crate::spawn_job(ui, &app.tx, || Msg::RepairInstall(crate::repair::repair_install_registration()));
                             }
                         });

@@ -1,4 +1,4 @@
-//! 修复安装登记与图标：重建桌面/开始菜单快捷方式、卸载登记、应用搜索登记和登录启动项。
+//! 修复安装信息与图标：重建桌面/开始菜单快捷方式、卸载登记、应用搜索登记、登录启动项与任务栏图标。
 use stackcore::{registry, store, util};
 
 fn ps_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "''")) }
@@ -60,7 +60,8 @@ pub fn repair_install_registration() -> Result<String, String> {
     let _ = util::quiet_command("ie4uinit").arg("-show")
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
     fixed.push("图标缓存刷新".into());
-    let mut msg = format!("已修复安装登记：{}", fixed.join("、"));
+    if util::apply_taskbar_icon_from_exe() { fixed.push("任务栏图标".into()); }
+    let mut msg = format!("已修复安装信息：{}", fixed.join("、"));
     if !warnings.is_empty() { msg.push_str(&format!("（{}）", warnings.join("；"))); }
     stackcore::diagnostics::info("repair", &msg);
     Ok(msg)

@@ -131,6 +131,7 @@ pub struct AppState {
     pub instance: Option<SingleInstance>,
     pub tray: Option<Tray>,
     pub tray_tried: bool,
+    pub taskbar_icon_fixed: bool,
     pub notifications: Option<Result<Notifications, cpui_notify::Error>>,
     pub pending_notify: Option<(String, String)>,
     pub pending_hide: bool,
@@ -177,6 +178,7 @@ impl AppState {
             instance,
             tray: None,
             tray_tried: false,
+            taskbar_icon_fixed: false,
             notifications: None,
             pending_notify: None,
             pending_hide: false,
@@ -339,7 +341,7 @@ impl AppState {
                     }
                     Err(e) => {
                         self.settings_page.repair_copy = format!("修复失败：{e}");
-                        self.notify(format!("修复安装登记失败：{e}"), true);
+                        self.notify(format!("修复安装信息失败：{e}"), true);
                     }
                 }
                 self.need_reload = true;
@@ -960,6 +962,9 @@ impl App for AppState {
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
+        if !self.taskbar_icon_fixed {
+            self.taskbar_icon_fixed = stackcore::util::apply_taskbar_icon_from_exe();
+        }
         if self.pending_hide {
             self.pending_hide = false;
             app.hide_window(Window::MAIN);
