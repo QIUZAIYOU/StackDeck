@@ -2701,7 +2701,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stackcore"
-version = "1.32.9"
+version = "1.32.10"
 dependencies = [
  "regex",
  "serde",
@@ -2717,7 +2717,7 @@ dependencies = [
 
 [[package]]
 name = "stackdeck"
-version = "1.32.9"
+version = "1.32.10"
 dependencies = [
  "base64 0.22.1",
  "cpui",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "stackdeck-setup"
-version = "1.32.9"
+version = "1.32.10"
 dependencies = [
  "cpui",
  "stackcore",
@@ -2741,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "stackdeck-sign"
-version = "1.32.9"
+version = "1.32.10"
 dependencies = [
  "base64 0.22.1",
  "minisign",

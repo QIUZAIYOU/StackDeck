@@ -72,6 +72,8 @@ pub enum Msg {
     UpgradeProgress { key: String, done: usize, total: usize, label: String, ok: bool, text: String, running: bool },
     UpgradeBatchDone { summary: String, cancelled: bool },
     SourceGuesses(Vec<(String, String, String)>),
+    InstallProgress { repo: String, source_id: String, step: u8, message: String },
+    InstallDone { repo: String, program: String, result: Result<String, String> },
 }
 
 pub struct AppState {
@@ -231,7 +233,6 @@ impl AppState {
                 self.updates.busy = false;
                 self.sources.busy = false;
                 self.discover.busy = false;
-                self.discover.installing = false;
                 self.drivers_page.busy = false;
                 self.settings_page.busy = false;
                 match r {
@@ -258,6 +259,36 @@ impl AppState {
                 u.last_summary = Some(summary.clone());
                 if !summary.is_empty() { self.notify(summary, cancelled); }
                 self.need_reload = true;
+            }
+            Msg::InstallProgress { repo, source_id, step, message } => {
+                if self.discover.install_repo.eq_ignore_ascii_case(&repo) {
+                    self.discover.install_step = step;
+                    if !source_id.is_empty() { self.discover.install_source_id = source_id; }
+                    self.discover.install_message = message;
+                }
+            }
+            Msg::InstallDone { repo, program: _, result } => {
+                if self.discover.install_repo.eq_ignore_ascii_case(&repo) {
+                    self.discover.installing = false;
+                    self.discover.install_source_id.clear();
+                    self.discover.install_elapsed = self.discover.install_started.map(|t0| t0.elapsed());
+                    match result {
+                        Ok(text) => {
+                            self.discover.install_status = 2;
+                            self.discover.install_step = 4;
+                            self.discover.install_message = text.clone();
+                            self.discover.install_error.clear();
+                            self.notify(text, false);
+                        }
+                        Err(e) => {
+                            self.discover.install_status = 3;
+                            self.discover.install_error = e.clone();
+                            self.discover.install_message = "安装未完成".into();
+                            self.notify(e, true);
+                        }
+                    }
+                    self.need_reload = true;
+                }
             }
             Msg::SourceGuesses(list) => {
                 self.sources.busy = false;

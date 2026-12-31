@@ -708,7 +708,12 @@ pub fn download_update(id: &str) -> Result<Value, String> {
 }
 
 /// 运行已经下载并核对过的安装包。GitHub 发布包以 SHA-256 摘要为准，Windows 签名仅记录不拦截；支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE。
-pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
+pub fn run_upgrade(id: &str, allow_unsigned: bool) -> Result<Value, String> {
+    run_upgrade_with_phase(id, allow_unsigned, |_| {})
+}
+
+/// 同 run_upgrade，但在准备、运行安装程序、收尾三个阶段回调，供界面显示安装阶段。
+pub fn run_upgrade_with_phase<F: FnMut(&str)>(id: &str, _allow_unsigned: bool, mut on_phase: F) -> Result<Value, String> {
     let mut db = store::load();
     let src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
     if src.asset.trim().is_empty() { return Err("没有已下载的安装包。".into()); }
@@ -726,6 +731,7 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let digest_ok = !expected.is_empty();
     let (signed, win_status, win_detail) = authenticode(&path);
     let integrity = if digest_ok { "SHA-256 与仓库一致" } else { "仓库未提供 SHA-256 摘要，跳过 Windows 签名拦截" };
+    on_phase("preparing");
     // 安装前关闭占用该程序安装目录的进程（例如正在运行的 Nomo），否则 NSIS 静默安装会返回非零退出码。
     let mut stop_note = String::new();
     let mut kill_dirs: Vec<String> = Vec::new();
@@ -763,7 +769,9 @@ pub fn run_upgrade(id: &str, _allow_unsigned: bool) -> Result<Value, String> {
     let started = util::now_unix();
     let trace_id = format!("tr-{}", started);
     let installer_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    on_phase("installer");
     let (_silent, code, installer_note) = crate::installer::run_with_scope(&path, true, install_scope)?;
+    on_phase("finalizing");
     crate::inventory::invalidate_cache();
     let wait_restart = code == 3010 || code == 1641;
     let success = code == 0 || wait_restart;

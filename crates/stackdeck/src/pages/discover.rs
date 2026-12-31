@@ -39,6 +39,22 @@ pub struct DiscoveryState {
     pub hide_installed: bool,
     pub collection: String,
     pub auto_tried: bool,
+    // 安装进度：0 空闲 / 1 进行中 / 2 成功 / 3 失败；install_step：0 更新源 1 下载 2 校验 3 安装 4 完成
+    pub install_repo: String,
+    pub install_program: String,
+    pub install_asset: u64,
+    pub install_asset_name: String,
+    pub install_source_id: String,
+    pub install_step: u8,
+    pub install_status: u8,
+    pub install_message: String,
+    pub install_error: String,
+    pub install_phase: String,
+    pub install_downloaded: u64,
+    pub install_total: Option<u64>,
+    pub install_percent: Option<f64>,
+    pub install_started: Option<Instant>,
+    pub install_elapsed: Option<Duration>,
 }
 
 impl Default for DiscoveryState {
@@ -73,6 +89,21 @@ impl Default for DiscoveryState {
             hide_installed: false,
             collection: "all".into(),
             auto_tried: false,
+            install_repo: String::new(),
+            install_program: String::new(),
+            install_asset: 0,
+            install_asset_name: String::new(),
+            install_source_id: String::new(),
+            install_step: 0,
+            install_status: 0,
+            install_message: String::new(),
+            install_error: String::new(),
+            install_phase: String::new(),
+            install_downloaded: 0,
+            install_total: None,
+            install_percent: None,
+            install_started: None,
+            install_elapsed: None,
         }
     }
 }
@@ -326,6 +357,7 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         }
     }
     if app.discover.detail.is_some() { detail_ui(app, ui); return; }
+    install_banner(app, ui);
     if !app.discover.detail_repo.is_empty() && app.discover.detail_loading {
         super::page_header(ui, "发现 · GitHub Release", "正在读取软件详情", &app.discover.detail_repo, |_ui| {});
         super::loading_skeleton(ui, "正在读取仓库发布信息与 README…", 6);
@@ -650,12 +682,224 @@ fn toggle_saved(state: &mut DiscoveryState, repo: &str) {
     }
 }
 
+fn fmt_elapsed(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 60 { format!("{s} 秒") } else { format!("{} 分 {} 秒", s / 60, s % 60) }
+}
+
+fn start_install(ui: &mut Ui<'_>, app: &mut AppState, repo: String, asset: u64, program: String, asset_name: String) {
+    {
+        let d = &mut app.discover;
+        d.installing = true;
+        d.install_repo = repo.clone();
+        d.install_program = program.clone();
+        d.install_asset = asset;
+        d.install_asset_name = asset_name.clone();
+        d.install_source_id.clear();
+        d.install_step = 0;
+        d.install_status = 1;
+        d.install_message = "正在写入更新源…".into();
+        d.install_error.clear();
+        d.install_phase.clear();
+        d.install_downloaded = 0;
+        d.install_total = None;
+        d.install_percent = None;
+        d.install_started = Some(Instant::now());
+        d.install_elapsed = None;
+    }
+    let tx = app.tx.clone();
+    let waker = ui.waker();
+    std::thread::spawn(move || {
+        let job_tx = tx.clone();
+        let job_waker = waker.clone();
+        let job_repo = repo.clone();
+        let job_program = program.clone();
+        let job_asset_name = asset_name.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || -> Result<String, String> {
+            let out = stackcore::discovery::add_source(&job_repo, if asset == 0 { None } else { Some(asset) });
+            if out.get("ok").and_then(Value::as_bool) != Some(true) {
+                return Err(out["error"].as_str().unwrap_or("加入更新源失败").to_string());
+            }
+            let id = out["id"].as_str().unwrap_or("").to_string();
+            let _ = job_tx.send(Msg::InstallProgress { repo: job_repo.clone(), source_id: id.clone(), step: 1, message: format!("正在下载 {}…", job_asset_name) });
+            job_waker.wake();
+            match stackcore::features::download_update(&id) {
+                Err(e) => return Err(format!("下载失败：{e}")),
+                Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(false) => {
+                    return Err(v.get("message").and_then(Value::as_str).unwrap_or("安装包校验未通过").to_string());
+                }
+                Ok(_) => {}
+            }
+            let _ = job_tx.send(Msg::InstallProgress { repo: job_repo.clone(), source_id: id.clone(), step: 3, message: "下载与校验完成，正在准备安装…".into() });
+            job_waker.wake();
+            let phase_tx = job_tx.clone();
+            let phase_waker = job_waker.clone();
+            let phase_repo = job_repo.clone();
+            let v = stackcore::features::run_upgrade_with_phase(&id, false, |phase| {
+                let msg = match phase {
+                    "preparing" => "正在准备安装：校验安装包、关闭占用程序并创建快照…",
+                    "installer" => "正在运行安装程序。如弹出权限确认或安装向导，请完成确认；结束后这里会自动显示结果。",
+                    "finalizing" => "安装程序已结束，正在刷新已安装软件并记录结果…",
+                    _ => "",
+                };
+                if !msg.is_empty() {
+                    let _ = phase_tx.send(Msg::InstallProgress { repo: phase_repo.clone(), source_id: String::new(), step: 3, message: msg.to_string() });
+                    phase_waker.wake();
+                }
+            })?;
+            if v.get("ok").and_then(Value::as_bool) == Some(false) {
+                return Err(v.get("error").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("安装失败").to_string());
+            }
+            let restart = v.get("restart").and_then(Value::as_bool).unwrap_or(false);
+            if restart { Ok(format!("{} 已安装，需要重启后生效", job_program)) } else { Ok(format!("{} 已安装完成", job_program)) }
+        }));
+        let result = match result {
+            Ok(r) => r,
+            Err(_) => Err("安装过程出现异常，请重试".to_string()),
+        };
+        let _ = tx.send(Msg::InstallDone { repo, program, result });
+        waker.wake();
+    });
+}
+
+const INSTALL_STEPS: [&str; 5] = ["加入更新源", "下载安装包", "校验安装包", "运行安装程序", "完成"];
+
+/// 返回 0 无动作 / 1 重试安装 / 2 查看全部软件。
+fn install_panel(app: &AppState, ui: &mut Ui<'_>, repo: &str) -> u8 {
+    let d = &app.discover;
+    if d.install_status == 0 || !d.install_repo.eq_ignore_ascii_case(repo) { return 0; }
+    let status = d.install_status;
+    let running = status == 1;
+    let ok = status == 2;
+    let failed = status == 3;
+    let effective = d.install_step.min(4) as usize;
+    let t = ui.theme();
+    let mut action = 0u8;
+    let title = if running { format!("正在安装 {}", d.install_program) }
+        else if ok { format!("{} 安装完成", d.install_program) }
+        else { format!("{} 安装未完成", d.install_program) };
+    let elapsed = if running { d.install_started.map(|t0| t0.elapsed()) } else { d.install_elapsed };
+    let note = elapsed.map(|e| format!("已用时 {}", fmt_elapsed(e))).unwrap_or_default();
+    crate::pages::card(ui, &title, &note, |ui| {
+        ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+            for (i, label) in INSTALL_STEPS.iter().enumerate() {
+                let done = ok || i < effective;
+                let active = running && i == effective;
+                let failed_here = failed && i == effective;
+                let (bg, fg) = if failed_here {
+                    super::tag_colors(&t, Tone::Danger)
+                } else if done {
+                    (super::signal_soft(&t), super::signal_ink(&t))
+                } else if active {
+                    (t.accent, t.accent_foreground)
+                } else {
+                    (super::surface3(&t), t.muted_foreground)
+                };
+                ui.container(Style::row().gap(5.0).items_center().px(9.0).py(4.0).rounded(999.0).bg(bg)).children(|ui| {
+                    if failed_here { let _ = ui.icon(IconName::Warning).size(12.0).text_color(fg); }
+                    else if done { let _ = ui.icon(IconName::Check).size(12.0).text_color(fg); }
+                    else { let _ = ui.text(format!("{}", i + 1)).text_size(11.0).mono().text_color(fg); }
+                    ui.text(*label).text_size(12.0).text_color(fg);
+                });
+            }
+        });
+        if running && effective <= 2 {
+            let ratio = (d.install_percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0) as f32;
+            ui.container(Style::row().w_fill().h(6.0).rounded(3.0).bg(super::surface3(&t))).children(|ui| {
+                ui.container(Style::row().w(cpui::Sizing::Percent(ratio)).h(6.0).rounded(3.0).bg(t.accent));
+            });
+            if effective == 1 {
+                let mut info = format!("已下载 {}", stackcore::util::human_size(d.install_downloaded));
+                if let Some(total) = d.install_total.filter(|v| *v > 0) { info.push_str(&format!(" / {}", stackcore::util::human_size(total))); }
+                if let Some(p) = d.install_percent { info.push_str(&format!(" · {:.0}%", p)); }
+                ui.text(info).text_size(12.0).mono().muted();
+            }
+        }
+        if running {
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                let _ = ui.spinner();
+                ui.text(super::wrap_long(&d.install_message)).text_size(12.5).w_fill();
+            });
+            if effective == 3 {
+                ui.text("这一步取决于安装包大小与安装程序，可能需要几十秒到几分钟。不要关闭本窗口；安装结束后会自动显示结果。").text_sm().muted();
+            }
+        } else if ok {
+            ui.text(super::wrap_long(if d.install_message.is_empty() { "安装完成" } else { &d.install_message })).text_size(13.0).text_color(super::signal_ink(&t));
+        } else if failed {
+            ui.alert(&d.install_error).danger().title("安装失败");
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("重试安装").primary().icon(IconName::Refresh).clicked() { action = 1; }
+                if ui.button("前往 Releases 下载").outline().icon(IconName::ExternalLink).clicked() { stackcore::util::open_url(&format!("https://github.com/{}/releases/latest", d.install_repo)); }
+                ui.text("可以检查网络或权限设置后重试；弹出权限确认时请选择允许。").text_sm().muted();
+            });
+        }
+        if ok {
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("查看全部软件").outline().icon(IconName::ArrowRight).clicked() { action = 2; }
+                if ui.button("打开发布页").outline().icon(IconName::ExternalLink).clicked() { stackcore::util::open_url(&format!("https://github.com/{}/releases/latest", d.install_repo)); }
+                ui.text("已刷新已安装软件列表。").text_sm().muted();
+            });
+        }
+    });
+    action
+}
+
+fn install_banner(app: &mut AppState, ui: &mut Ui<'_>) {
+    if app.discover.install_repo.is_empty() || app.discover.install_status == 0 { return; }
+    let (status, program, message, error, repo) = {
+        let d = &app.discover;
+        (d.install_status, d.install_program.clone(), d.install_message.clone(), d.install_error.clone(), d.install_repo.clone())
+    };
+    let running = status == 1;
+    let ok = status == 2;
+    let t = ui.theme();
+    let text = if running { format!("正在安装 {}：{}", program, message) }
+        else if ok { format!("{} 已安装完成", program) }
+        else { format!("{} 安装未完成：{}", program, error) };
+    let mut open = false;
+    ui.container(Style::row().w_fill().gap(10.0).items_center().px(14.0).py(10.0).rounded(12.0).bg(t.surface).border(1.0, t.border)).children(|ui| {
+        if running { let _ = ui.spinner(); }
+        else { let _ = ui.icon(if ok { IconName::Check } else { IconName::Warning }).size(16.0).text_color(if ok { super::signal_ink(&t) } else { t.muted_foreground }); }
+        ui.text(super::wrap_long(&text)).text_size(12.5).w_fill();
+        if ui.button("查看安装进度").outline().small().clicked() { open = true; }
+    });
+    if running { ui.request_repaint_after(Duration::from_millis(300)); }
+    if open {
+        let tx = app.tx.clone();
+        open_detail(ui, &tx, &mut app.discover, &repo);
+    }
+}
+
 fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let item = match app.discover.detail.clone() { Some(it) => it, None => return };
     let repo = item.repo.clone();
+    if app.discover.installing {
+        if app.discover.install_repo.eq_ignore_ascii_case(&repo) && !app.discover.install_source_id.is_empty() {
+            let v = stackcore::features::download_progress(&app.discover.install_source_id);
+            let phase = v.get("phase").and_then(Value::as_str).unwrap_or("").to_string();
+            app.discover.install_phase = phase.clone();
+            app.discover.install_downloaded = v.get("downloaded").and_then(Value::as_u64).unwrap_or(0);
+            app.discover.install_total = v.get("total").and_then(Value::as_u64);
+            app.discover.install_percent = v.get("percent").and_then(Value::as_f64);
+            if app.discover.install_step == 1 && phase == "verifying" {
+                app.discover.install_step = 2;
+                app.discover.install_message = "正在校验安装包的 SHA-256 摘要与 Windows 数字签名…".into();
+            }
+        }
+        ui.request_repaint_after(Duration::from_millis(200));
+    }
     let installed = installed_version(app, &item);
     let in_source = in_sources(app, &repo);
     let saved = app.discover.saved(&repo);
+    let install_label = if app.discover.installing && app.discover.install_repo.eq_ignore_ascii_case(&repo) {
+        match app.discover.install_step {
+            1 => match app.discover.install_percent { Some(p) => format!("安装中 · 下载 {:.0}%", p), None => "安装中 · 下载".to_string() },
+            2 => "安装中 · 校验".to_string(),
+            3 => "安装中 · 安装".to_string(),
+            _ => "安装中…".to_string(),
+        }
+    } else if app.discover.installing { "正在安装其他软件…".to_string() }
+    else if installed.is_some() { "重新安装".to_string() } else { "安装".to_string() };
     page_header(ui, "发现 · GitHub Release", &item.program, &item.description, |ui| {
         if ui.button("返回发现").icon(IconName::ArrowLeft).clicked() {
             app.discover.detail = None;
@@ -665,7 +909,7 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             stackcore::util::open_url(&format!("https://github.com/{}", repo));
         }
         if ui.button(if in_source { "重新写入更新源" } else { "加入更新源" }).icon(IconName::Plus)
-            .disabled(app.discover.busy || item.assets.is_empty())
+            .disabled(app.discover.busy || app.discover.installing || item.assets.is_empty())
             .clicked()
         {
             let repo2 = repo.clone();
@@ -680,30 +924,28 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 }
             });
         }
-        if ui.button("安装").primary().icon(IconName::Download)
+        if ui.button(&install_label).primary().icon(IconName::Download)
             .disabled(app.discover.installing || item.assets.is_empty())
             .loading(app.discover.installing)
             .clicked()
         {
-            let repo2 = repo.clone();
             let asset = app.discover.selected_asset;
-            app.discover.installing = true;
-            crate::spawn_job(ui, &app.tx, move || {
-                let out = stackcore::discovery::add_source(&repo2, if asset == 0 { None } else { Some(asset) });
-                if out.get("ok").and_then(Value::as_bool) != Some(true) {
-                    return Msg::Done(Err(out["error"].as_str().unwrap_or("加入更新源失败").to_string()));
-                }
-                let id = out["id"].as_str().unwrap_or("").to_string();
-                let dl = stackcore::features::download_update(&id);
-                if let Err(e) = dl { return Msg::Done(Err(format!("下载失败：{e}"))); }
-                match stackcore::features::run_upgrade(&id, false) {
-                    Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(false) => Msg::Done(Err(v["error"].as_str().unwrap_or("安装失败").to_string())),
-                    Ok(_) => Msg::Done(Ok(format!("{} 已安装完成", item_name(&repo2)))),
-                    Err(e) => Msg::Done(Err(format!("安装失败：{e}"))),
-                }
-            });
+            let asset_name = item.assets.iter().find(|a| a.id == asset).map(|a| a.name.clone())
+                .unwrap_or_else(|| format!("{} 安装包", item.program));
+            start_install(ui, app, repo.clone(), asset, item.program.clone(), asset_name);
         }
     });
+
+    match install_panel(app, ui, &repo) {
+        1 => {
+            let asset = app.discover.install_asset;
+            let program = app.discover.install_program.clone();
+            let asset_name = app.discover.install_asset_name.clone();
+            start_install(ui, app, repo.clone(), asset, program, asset_name);
+        }
+        2 => app.page = Page::All,
+        _ => {}
+    }
 
     // 顶部概览
     ui.card().w_fill().p(16.0).gap(8.0).children(|ui| {
@@ -775,7 +1017,7 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         });
                     });
                 }
-                if selected != app.discover.selected_asset {
+                if selected != app.discover.selected_asset && !app.discover.installing {
                     app.discover.selected_asset = selected;
                 }
             });
