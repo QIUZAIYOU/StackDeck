@@ -1,6 +1,6 @@
 use cpui::{Color, FileDialog, IconName, Style, Ui};
 use serde_json::Value;
-use stackcore::migrate::{Assessment, Feasibility, MigrateOptions};
+use stackcore::migrate::{Assessment, Feasibility, MigrateOptions, MigrateProgress, MigrateResult};
 use stackcore::model::Program;
 use stackcore::store;
 use stackcore::uninstall::{self, Residual};
@@ -462,6 +462,16 @@ pub struct MigrateState {
     pub use_orig_name: bool,
     /// 迁移前确认对话框对应的程序名。
     pub pending_confirm: Option<String>,
+    /// 迁移执行进度：是否在跑、百分比、当前阶段与步骤文本、步骤日志、阶段序号/总数。
+    pub running: bool,
+    pub percent: u32,
+    pub stage: String,
+    pub step_text: String,
+    pub step_index: u32,
+    pub step_total: u32,
+    pub steps: Vec<String>,
+    /// 最近一次迁移结果（成功摘要或失败回滚信息），弹窗关闭后清空。
+    pub result: Option<MigrateResult>,
 }
 
 impl Default for MigrateState {
@@ -480,6 +490,14 @@ impl Default for MigrateState {
             last_ok: None,
             use_orig_name: true,
             pending_confirm: None,
+            running: false,
+            percent: 0,
+            stage: String::new(),
+            step_text: String::new(),
+            step_index: 0,
+            step_total: 0,
+            steps: Vec::new(),
+            result: None,
         }
     }
 }
@@ -488,15 +506,108 @@ impl MigrateState {
     pub fn on_assessment(&mut self, r: Result<Assessment, String>) {
         match r { Ok(a) => { self.last_error = None; self.assessment = Some(a); } Err(e) => { self.assessment = None; self.last_error = Some(e); } }
     }
+
+    /// 开始一次迁移：清空上一轮结果，进入“正在迁移”状态。
+    pub fn start_migration(&mut self) {
+        self.running = true;
+        self.percent = 0;
+        self.stage = "准备迁移".into();
+        self.step_text = "正在重新核对迁移计划".into();
+        self.step_index = 1;
+        self.step_total = MIGRATE_STEP_TOTAL;
+        self.steps.clear();
+        self.result = None;
+    }
+
+    /// 收到 worker 回调的进度：更新当前阶段/百分比/步骤文本并记录步骤日志。
+    pub fn on_progress(&mut self, p: MigrateProgress) {
+        let stage_changed = self.stage != p.stage;
+        if stage_changed {
+            self.stage = p.stage.clone();
+            let (idx, total) = migrate_stage_position(&p.stage);
+            if idx > 0 {
+                self.step_index = idx;
+                self.step_total = total;
+            } else if self.step_total == 0 {
+                self.step_total = MIGRATE_STEP_TOTAL;
+            }
+        }
+        self.running = true;
+        self.percent = p.percent.min(100);
+        self.step_text = p.detail.clone();
+        // 复制文件阶段每个文件都会回调：只在阶段切换时记一行，避免日志刷屏。
+        // 其余阶段逐条记录，同一行连续重复时跳过。
+        let line = if p.detail.trim().is_empty() { p.stage.clone() } else { p.detail.clone() };
+        let same_as_last = self.steps.last().map(|x| x == &line).unwrap_or(false);
+        if !same_as_last && (stage_changed || p.stage != "复制文件") {
+            self.steps.push(line);
+        }
+    }
+
+    /// 迁移成功结束：进度收口到 100%。
+    pub fn mark_done(&mut self) {
+        self.running = false;
+        self.percent = 100;
+        self.stage = "完成".into();
+        self.step_text.clear();
+        if self.step_total > 0 { self.step_index = self.step_total; }
+    }
+
+    /// 迁移失败结束：保留失败时的进度百分比，记录失败阶段与原因。
+    pub fn mark_failed(&mut self, error: Option<&str>) {
+        self.running = false;
+        self.stage = "失败".into();
+        if let Some(e) = error { self.step_text = e.to_string(); }
+    }
 }
 
-fn migrate_worker(name: String, target: String, keep_junction: bool, overwrite: bool) -> Msg {
+const MIGRATE_STEP_TOTAL: u32 = 7;
+
+/// 把 migrate 回调里的阶段名映射为「阶段序号 / 总阶段数」。
+fn migrate_stage_position(stage: &str) -> (u32, u32) {
+    let idx = match stage {
+        "准备迁移" => 1,
+        "检查目录" => 2,
+        "备份目标" | "复制文件" | "移动文件" | "校验文件" => 3,
+        "改写引用" => 4,
+        "保留用户数据" => 5,
+        "创建联结" => 6,
+        "核对结果" => 7,
+        _ => 0,
+    };
+    if idx == 0 { (0, 0) } else { (idx, MIGRATE_STEP_TOTAL) }
+}
+
+fn migrate_worker(tx: std::sync::mpsc::Sender<Msg>, waker: cpui::Waker, name: String, target: String, keep_junction: bool, overwrite: bool) -> Msg {
+    let send_progress = |p: MigrateProgress| {
+        let _ = tx.send(Msg::MigrationProgress(p));
+        waker.wake();
+    };
+    send_progress(MigrateProgress::new(1, "准备迁移", "重新评估源目录与目标目录"));
     let a = match stackcore::migrate::assess(&name, &target) { Ok(a) => a, Err(e) => return Msg::Migration(Err(e)) };
     if !a.blockers.is_empty() { return Msg::Migration(Err(a.blockers.join("；"))); }
+    send_progress(MigrateProgress::new(2, "准备迁移", "检查并结束占用进程"));
     let killed = uninstall::kill_processes_using(&a.source);
-    if !killed.is_empty() { std::thread::sleep(std::time::Duration::from_millis(400)); }
+    if !killed.is_empty() {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        send_progress(MigrateProgress::new(3, "准备迁移", format!("已结束 {} 个占用进程（PID：{}）", killed.len(), killed.join(", "))));
+    }
     let opts = MigrateOptions { keep_junction, overwrite };
-    let mut r = stackcore::migrate::execute_with_progress(&a, &opts, &mut |_p| {});
+    // 进度回调可能每复制一个文件触发一次：节流到阶段切换或 50ms 一次，避免消息刷屏拖慢界面。
+    let mut last_stage = String::new();
+    let mut last_sent_at: Option<std::time::Instant> = None;
+    let mut progress_cb = |p: MigrateProgress| {
+        let now = std::time::Instant::now();
+        let stage_changed = p.stage != last_stage;
+        let due = last_sent_at.map(|t| now.duration_since(t) >= std::time::Duration::from_millis(50)).unwrap_or(true);
+        if stage_changed || due {
+            last_stage = p.stage.clone();
+            last_sent_at = Some(now);
+            let _ = tx.send(Msg::MigrationProgress(p));
+            waker.wake();
+        }
+    };
+    let mut r = stackcore::migrate::execute_with_progress(&a, &opts, &mut progress_cb);
     if !killed.is_empty() { r.log.insert(0, format!("迁移前结束了 {} 个占用进程（PID：{}）", killed.len(), killed.join(", "))); }
     stackcore::inventory::invalidate_cache();
     if r.ok {
@@ -555,7 +666,11 @@ fn begin_migrate(app: &mut AppState, ui: &mut Ui<'_>, name: String, target: Stri
     app.migrate.last_log.clear();
     app.migrate.last_error = None;
     app.migrate.last_ok = None;
-    crate::spawn_job(ui, &app.tx, move || migrate_worker(name, target, keep_junction, overwrite));
+    app.migrate.start_migration();
+    ui.open_dialog("migrate_progress");
+    let tx = app.tx.clone();
+    let waker = ui.waker();
+    crate::spawn_job(ui, &app.tx, move || migrate_worker(tx, waker, name, target, keep_junction, overwrite));
 }
 
 fn reference_summary(assessment: Option<&Assessment>) -> String {
@@ -643,6 +758,7 @@ fn migrate_row(ui: &mut Ui<'_>, key: &str, p: &Program, ass: Option<&Assessment>
 
 pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     if app.migrate.target.trim().is_empty() { app.migrate.target = stackcore::migrate::default_target_root(); }
+    migrate_progress_dialog(app, ui);
     page_header(ui, "换个地方放", "无损迁移",
         "把已安装的程序从 C 盘迁到别的盘：选择父目录后自动评估，可逐项调整目标路径。迁移保留目录内容与引用，用户数据原地保留，失败自动回滚。",
         |ui| {
@@ -878,6 +994,189 @@ pub fn migrate_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 app.migrate.pending_confirm = None;
             }
         } else { app.migrate.pending_confirm = None; }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MigLogKind { Ok, Info, Warn, Error, Done }
+
+fn migrate_log_kind(line: &str) -> MigLogKind {
+    if line.starts_with("迁移完成") || line.starts_with("已自动回滚") { MigLogKind::Done }
+    else if line.starts_with("回滚存在问题") || line.starts_with("失败") { MigLogKind::Error }
+    else if line.contains("失败") || line.contains("未能") || line.contains("警告") || line.starts_with("跳过") { MigLogKind::Warn }
+    else if line.starts_with("未创建") { MigLogKind::Info }
+    else { MigLogKind::Ok }
+}
+
+fn migrate_log_item(ui: &mut Ui<'_>, kind: MigLogKind, text: &str) {
+    let t = ui.theme();
+    let (icon_bg, icon_fg, icon, item_bg, item_border) = match kind {
+        MigLogKind::Ok => (super::signal_soft(&t), super::signal_ink(&t), IconName::Check, t.muted, t.border),
+        MigLogKind::Done => (super::signal_soft(&t), super::signal_ink(&t), IconName::Check, super::signal_wash(&t), super::signal_border_soft(&t)),
+        MigLogKind::Info => (super::surface3(&t), t.muted_foreground, IconName::Info, t.muted, t.border),
+        MigLogKind::Warn => {
+            let (bg, fg) = super::tag_colors(&t, Tone::Warn);
+            (fg, bg, IconName::Warning, bg, fg)
+        }
+        MigLogKind::Error => {
+            let (bg, fg) = super::tag_colors(&t, Tone::Danger);
+            (fg, bg, IconName::Close, t.muted, t.danger)
+        }
+    };
+    ui.container(Style::row().w_fill().gap(8.0).items_start().px(9.0).py(7.0).rounded(8.0).bg(item_bg).border(1.0, item_border)).children(|ui| {
+        ui.container(Style::row().w(18.0).h(18.0).center().rounded(9.0).bg(icon_bg).mt(1.0))
+            .children(|ui| { let _ = ui.icon(icon).size(11.0).text_color(icon_fg); });
+        ui.text(super::wrap_long(text)).text_size(12.0).text_color(super::ink2(&t)).w_fill();
+    });
+}
+
+fn migrate_log_list(ui: &mut Ui<'_>, lines: &[String]) {
+    if lines.is_empty() {
+        ui.text("暂无步骤日志").text_size(12.0).muted();
+        return;
+    }
+    ui.scroll().w_fill().max_h(220.0).children(|ui| {
+        ui.column().w_fill().gap(6.0).children(|ui| {
+            for line in lines {
+                migrate_log_item(ui, migrate_log_kind(line), line);
+            }
+        });
+    });
+}
+
+fn migrate_summary_card(ui: &mut Ui<'_>, label: &str, value: &str, note: &str) {
+    let t = ui.theme();
+    ui.container(Style::column().w_fill().gap(2.0).px(12.0).py(10.0).rounded(10.0).bg(t.muted).border(1.0, t.border)).children(|ui| {
+        ui.text(label).text_size(11.0).muted();
+        ui.text(value).font_semibold().text_size(14.0);
+        ui.text(super::wrap_long(note)).text_size(11.0).muted().w_fill();
+    });
+}
+
+fn migrate_summary_grid(ui: &mut Ui<'_>, res: &MigrateResult) {
+    ui.container(Style::grid_cols(2).w_fill().gap(8.0)).children(|ui| {
+        migrate_summary_card(ui, "搬移文件", &format!("{} 个", res.moved_files), "目录结构与文件内容已核对");
+        migrate_summary_card(ui, "改写引用", &format!("{} 处", res.rewritten), "注册表、快捷方式、环境变量等");
+        let ud_note = if res.user_data_dirs == 0 {
+            "未发现独立的用户数据目录".to_string()
+        } else if res.user_data_rewritten > 0 {
+            format!("{} 个文本文件中的旧路径已改写", res.user_data_rewritten)
+        } else if res.user_data_binary_refs > 0 {
+            format!("{} 个二进制文件保留原样", res.user_data_binary_refs)
+        } else {
+            "原地保留并已核对".to_string()
+        };
+        migrate_summary_card(ui, "用户数据", &format!("{} 个目录", res.user_data_dirs), &ud_note);
+        let (jv, jn) = if res.junction_created { ("已保留", "旧路径继续指向新位置") } else { ("不保留", "迁移后旧路径不再保留") };
+        migrate_summary_card(ui, "旧路径目录联结", jv, jn);
+        if !res.warnings.is_empty() {
+            migrate_summary_card(ui, "警告", &format!("{} 项", res.warnings.len()), "详见下方步骤日志");
+        }
+    });
+}
+
+/// 失败时的日志：在回滚行之前插入失败原因，供日志列表与“复制日志”共用。
+fn migrate_failure_log(res: &MigrateResult) -> Vec<String> {
+    let reason = res.error.clone().unwrap_or_else(|| "迁移未完成，原因未知".into());
+    let mut lines = res.log.clone();
+    let at = lines.iter().position(|l| l.starts_with("已自动回滚") || l.starts_with("回滚存在问题")).unwrap_or(lines.len());
+    lines.insert(at, format!("失败：{}", reason));
+    lines
+}
+
+/// 迁移进度与结果弹窗：进行中 / 成功摘要 / 失败回滚三态共用一个模态框。
+fn migrate_progress_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    let has_result = app.migrate.result.is_some();
+    if !app.migrate.running && !has_result { return; }
+    let running = app.migrate.running;
+    let percent = app.migrate.percent.min(100);
+    let stage = app.migrate.stage.clone();
+    let step_text = app.migrate.step_text.clone();
+    let step_index = app.migrate.step_index;
+    let step_total = app.migrate.step_total;
+    let steps = app.migrate.steps.clone();
+    let result = app.migrate.result.clone();
+    let mut close = false;
+    if !ui.is_dialog_open("migrate_progress") { ui.open_dialog("migrate_progress"); }
+    let title = if running {
+        "正在迁移"
+    } else if result.as_ref().is_some_and(|r| r.ok) {
+        "迁移完成"
+    } else {
+        "迁移未完成"
+    };
+    let _ = ui.dialog("migrate_progress").title(title).children(|ui| {
+        ui.column().w_fill().gap(10.0).children(|ui| {
+            if running {
+                ui.row().w_fill().items_center().gap(12.0).children(|ui| {
+                    let stage_label = if stage.trim().is_empty() { "准备迁移" } else { stage.as_str() };
+                    ui.text(stage_label).font_semibold().text_size(13.0).w_fill();
+                    ui.text(format!("{}%", percent)).text_size(13.0).mono().tabular_nums(true);
+                });
+                ui.progress(percent as f64 / 100.0);
+                let mut live = String::new();
+                if step_total > 0 { live.push_str(&format!("步骤 {}/{}", step_index.clamp(1, step_total), step_total)); }
+                if !step_text.trim().is_empty() {
+                    if !live.is_empty() { live.push_str(" · "); }
+                    live.push_str(&step_text);
+                } else if live.is_empty() {
+                    live.push_str("正在准备迁移…");
+                }
+                ui.text(super::wrap_long(&live)).text_size(12.0).muted().w_fill();
+                ui.text("步骤日志").text_size(12.0).font_semibold().muted();
+                migrate_log_list(ui, &steps);
+                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+                    let _ = ui.spinner();
+                    ui.text("迁移进行中，请勿关闭程序…").text_size(12.0).muted();
+                });
+            } else if let Some(res) = result.as_ref() {
+                if res.ok {
+                    ui.row().w_fill().items_center().gap(12.0).children(|ui| {
+                        ui.text("完成").font_semibold().text_size(13.0).w_fill();
+                        ui.text("100%").text_size(13.0).mono().tabular_nums(true);
+                    });
+                    ui.progress(1.0);
+                    migrate_summary_grid(ui, res);
+                    ui.text("步骤日志").text_size(12.0).font_semibold().muted();
+                    migrate_log_list(ui, &res.log);
+                    ui.row().w_fill().items_center().children(|ui| {
+                        ui.spacer();
+                        if ui.button("完成").primary().clicked() { close = true; }
+                    });
+                } else {
+                    let reason = res.error.clone().unwrap_or_else(|| "迁移未完成，原因未知".into());
+                    ui.row().w_fill().items_center().gap(12.0).children(|ui| {
+                        ui.text("失败").font_semibold().text_size(13.0).w_fill();
+                        ui.text(format!("{}%", percent)).text_size(13.0).mono().tabular_nums(true);
+                    });
+                    ui.progress(percent as f64 / 100.0);
+                    callout(ui, &format!("失败原因：{}", reason), false, true);
+                    let rollback = if res.rolled_back {
+                        "自动回滚结果：已自动回滚，文件与引用已恢复原位".to_string()
+                    } else if reason.contains("回滚存在问题") {
+                        "自动回滚结果：回滚存在问题，部分内容未能恢复，请查看下方日志".to_string()
+                    } else if reason.contains("源目录未改动") {
+                        "自动回滚结果：源目录未改动，无需回滚".to_string()
+                    } else {
+                        "自动回滚结果：尚未改动文件与引用，无需回滚".to_string()
+                    };
+                    callout(ui, &rollback, res.rolled_back, false);
+                    ui.text("步骤日志").text_size(12.0).font_semibold().muted();
+                    let lines = migrate_failure_log(res);
+                    migrate_log_list(ui, &lines);
+                    let log_text = lines.join("\n");
+                    ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                        if ui.button("复制日志").outline().icon(IconName::Copy).clicked() { ui.copy_text(&log_text); }
+                        ui.spacer();
+                        if ui.button("关闭").primary().clicked() { close = true; }
+                    });
+                }
+            }
+        });
+    });
+    if !running && (close || ui.dialog_dismissed("migrate_progress")) {
+        ui.close_dialog("migrate_progress");
+        app.migrate.result = None;
     }
 }
 

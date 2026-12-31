@@ -101,6 +101,9 @@ pub struct MigrateResult {
     pub user_data_rewritten: u32,
     #[serde(default)]
     pub user_data_binary_refs: u32,
+    /// 发现并原地保留的用户数据目录数量（结果摘要用）
+    #[serde(default)]
+    pub user_data_dirs: u32,
     /// 不影响整体成功的小问题（例如个别快捷方式未能重建），迁移完成后在日志与历史里提示
     #[serde(default)]
     pub warnings: Vec<String>,
@@ -1460,6 +1463,7 @@ pub fn execute_with_progress(a: &Assessment, opts: &MigrateOptions, progress: &m
     }
     res.user_data_rewritten = user_data_rewritten;
     res.user_data_binary_refs = user_data_binary;
+    res.user_data_dirs = a.user_data.len() as u32;
 
     let mut junction_created = false;
     if failure.is_none() && opts.keep_junction {

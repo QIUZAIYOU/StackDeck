@@ -14,7 +14,7 @@ use cpui_notify::{Notification, Notifications};
 use stackcore::model::Program;
 use stackcore::store::{self, RepoItem, Settings};
 use stackcore::uninstall::Residual;
-use stackcore::migrate::{Assessment, MigrateResult};
+use stackcore::migrate::{Assessment, MigrateProgress, MigrateResult};
 use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +67,7 @@ pub enum Msg {
     Residuals(Result<Vec<Residual>, String>),
     Assessment(Result<Assessment, String>),
     Migration(Result<MigrateResult, String>),
+    MigrationProgress(MigrateProgress),
     Done(Result<String, String>),
     Refresh(Result<String, String>),
     BgChecked(usize),
@@ -212,6 +213,9 @@ impl AppState {
                 self.migrate.busy = false;
                 self.migrate.on_assessment(r);
             }
+            Msg::MigrationProgress(p) => {
+                self.migrate.on_progress(p);
+            }
             Msg::Migration(r) => {
                 self.migrate.busy = false;
                 match r {
@@ -221,13 +225,26 @@ impl AppState {
                         self.migrate.last_error = res.error.clone();
                         self.migrate.last_ok = Some(ok);
                         if ok {
+                            self.migrate.mark_done();
                             self.notify(format!("迁移完成：搬移 {} 个文件，改写 {} 处引用", res.moved_files, res.rewritten), false);
                         } else {
+                            let err_text = res.error.clone().unwrap_or_default();
+                            self.migrate.mark_failed(Some(&err_text));
                             self.notify(format!("迁移未完成：{}", res.error.clone().unwrap_or_default()), true);
                         }
+                        self.migrate.result = Some(res);
                         self.need_reload = true;
                     }
                     Err(e) => {
+                        self.migrate.last_ok = Some(false);
+                        self.migrate.last_error = Some(e.clone());
+                        self.migrate.last_log = vec![format!("迁移失败：{e}")];
+                        self.migrate.mark_failed(Some(&e));
+                        self.migrate.result = Some(MigrateResult {
+                            ok: false,
+                            error: Some(e.clone()),
+                            ..Default::default()
+                        });
                         self.notify(format!("迁移失败：{e}"), true);
                         self.need_reload = true;
                     }

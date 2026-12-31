@@ -29,6 +29,14 @@ pub struct UpdatesState {
     pub running_key: Option<String>,
     pub last_summary: Option<String>,
     pub confirm_batch: bool,
+    /// 批量确认框选项：失败即停、装完自动重启电脑，默认都关闭。
+    pub batch_fail_fast: bool,
+    pub batch_auto_restart: bool,
+    /// 本次批量实际采用的选项，结果对话框按它同步显示。
+    pub batch_run_fail_fast: bool,
+    pub batch_run_auto_restart: bool,
+    /// 当前「发布说明与资产」对话框对应的更新行 key。
+    pub release_key: Option<String>,
     pub pending_upgrade: Option<(String, String, String, String, String)>,
     pub result_shown: bool,
 }
@@ -182,6 +190,7 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     app.software.selected = selected;
 }
 
+#[derive(Clone)]
 struct UpRow {
     kind: &'static str,
     id: String,
@@ -196,6 +205,10 @@ struct UpRow {
     release_notes: String,
     release_date: String,
     asset: String,
+    repo: String,
+    asset_url: String,
+    asset_sha256: String,
+    source_url: String,
 }
 
 fn collect_updates(app: &AppState) -> Vec<UpRow> {
@@ -205,35 +218,49 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
         out.push(UpRow { kind: "GitHub", id: s.id.clone(), package_id: String::new(), program: s.program.clone(),
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: s.prerelease, downloaded: s.download_ready,
-            release_notes: s.release_notes.clone(), release_date: s.release_date.clone(), asset: s.asset.clone() });
+            release_notes: s.release_notes.clone(), release_date: s.release_date.clone(), asset: s.asset.clone(),
+            repo: s.repo.clone(), asset_url: s.asset_url.clone(), asset_sha256: s.asset_sha256.clone(),
+            source_url: if s.repo.trim().is_empty() { s.asset_url.clone() } else { format!("https://github.com/{}/releases/latest", s.repo.trim()) } });
     }
     for s in &app.db.web_sources {
         let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "网页", id: s.id.clone(), package_id: String::new(),
             program: if s.program.is_empty() { s.name.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
+            release_notes: String::new(), release_date: String::new(),
+            asset: if s.asset.is_empty() { s.download_filename.clone() } else { s.asset.clone() },
+            repo: String::new(),
+            asset_url: if s.download_url.is_empty() { s.direct_download_url.clone() } else { s.download_url.clone() },
+            asset_sha256: s.asset_sha256.clone(),
+            source_url: if s.url.is_empty() { s.version_source_url.clone() } else { s.url.clone() } });
     }
     for s in &app.db.winget_sources {
         let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
+            release_notes: String::new(), release_date: String::new(), asset: String::new(), repo: String::new(), asset_url: String::new(), asset_sha256: String::new(),
+            source_url: match s.package_id.split_once('.') { Some((a, b)) => format!("https://winget.run/pkg/{}/{}", a, b), None => format!("https://winget.run/pkg/{}", s.package_id) } });
     }
     for s in &app.db.chocolatey_sources {
         let avail = s.status == "ok" && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Chocolatey", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
+            release_notes: String::new(), release_date: String::new(), asset: String::new(), repo: String::new(), asset_url: String::new(), asset_sha256: String::new(),
+            source_url: format!("https://community.chocolatey.org/packages/{}", s.package_id) });
     }
     for s in &app.db.scoop_sources {
         let avail = stackcore::updates::is_newer(&s.local_version, &s.latest_version);
         out.push(UpRow { kind: "Scoop", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
-            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false, release_notes: String::new(), release_date: String::new(), asset: String::new() });
+            reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: false, downloaded: false,
+            release_notes: String::new(), release_date: String::new(), asset: String::new(), repo: String::new(), asset_url: String::new(), asset_sha256: String::new(),
+            source_url: format!("https://scoop.sh/#/apps?q={}", s.package_id) });
     }
     out
 }
@@ -346,6 +373,20 @@ fn kind_filter_num(kind: &str) -> u8 {
 
 fn rollback_tag(state: &str) -> (&'static str, Tone) {
     match state { "available" => ("可回滚", Tone::Ok), "rolled_back" => ("已回滚", Tone::Neutral), _ => ("不可回滚", Tone::Neutral) }
+}
+
+/// 去掉 Release 说明里的 Markdown 符号，按行给出要点。
+fn clean_md_lines(notes: &str, limit: usize) -> Vec<String> {
+    notes.lines().filter_map(|line| {
+        let mut s = line.trim().to_string();
+        while let (Some(a), Some(b)) = (s.find("<!--"), s.find("-->")) {
+            if a <= b { s.replace_range(a..b + 3, ""); } else { break; }
+        }
+        let s = s.trim().trim_start_matches(|c: char| matches!(c, '#' | '*' | '-' | '+' | '>' | ' '))
+            .replace("**", "").replace("__", "").replace('`', "");
+        let s = s.trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    }).take(limit).collect()
 }
 
 fn update_row(
@@ -502,6 +543,10 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 app.updates.running_key = None;
                 app.updates.last_summary = None;
                 app.updates.result_shown = false;
+                let fail_fast = app.updates.batch_fail_fast;
+                let auto_restart = app.updates.batch_auto_restart;
+                app.updates.batch_run_fail_fast = fail_fast;
+                app.updates.batch_run_auto_restart = auto_restart;
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 app.updates.batch_cancel = Some(cancel.clone());
                 let tx = app.tx.clone();
@@ -511,6 +556,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     let total = items.len();
                     let (mut done, mut ok_n, mut fail_n) = (0usize, 0usize, 0usize);
                     let mut cancelled = false;
+                    let mut stopped_fail_fast = false;
                     for (key, kind, id, package_id, program) in items {
                         if cancel.load(Ordering::SeqCst) { cancelled = true; break; }
                         let _ = tx.send(Msg::UpgradeProgress { key: key.clone(), done, total, label: program.clone(), ok: true, text: String::new(), running: true });
@@ -520,15 +566,34 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         let (ok, text) = match r { Ok(t) => { ok_n += 1; (true, t) }, Err(e) => { fail_n += 1; (false, e) } };
                         let _ = tx.send(Msg::UpgradeProgress { key, done, total, label: program, ok, text, running: false });
                         waker.wake();
+                        if !ok && fail_fast {
+                            // 失败即停：同步置位取消标志，后续项不再开始。
+                            stopped_fail_fast = true;
+                            cancel.store(true, Ordering::SeqCst);
+                            break;
+                        }
                     }
-                    let summary = if cancelled {
+                    let aborted = cancelled || stopped_fail_fast;
+                    let mut summary = if stopped_fail_fast {
+                        format!("一键更新已中止（失败即停）：完成 {} / {}，成功 {}，失败 {}，剩余 {} 项未执行", done, total, ok_n, fail_n, total.saturating_sub(done))
+                    } else if cancelled {
                         format!("一键更新已中止：完成 {} / {}，成功 {}，失败 {}", done, total, ok_n, fail_n)
                     } else if fail_n == 0 {
                         format!("一键更新完成：共 {} 个，全部成功", total)
                     } else {
                         format!("一键更新完成：共 {} 个，成功 {}，失败 {}", total, ok_n, fail_n)
                     };
-                    let _ = tx.send(Msg::UpgradeBatchDone { summary, cancelled });
+                    if auto_restart {
+                        if !aborted && fail_n == 0 && ok_n > 0 {
+                            let _ = stackcore::util::quiet_command("shutdown")
+                                .args(["/r", "/t", "30", "/c", "StackDeck 更新完成，30 秒后重启电脑；运行 shutdown /a 可取消"])
+                                .spawn();
+                            summary.push_str("；已安排 30 秒后重启电脑（shutdown /a 可取消）");
+                        } else {
+                            summary.push_str("；存在中止或失败项，未重启电脑");
+                        }
+                    }
+                    let _ = tx.send(Msg::UpgradeBatchDone { summary, cancelled: aborted });
                     waker.wake();
                 });
             }
@@ -560,6 +625,13 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 ui.spacer();
                 let _ = ui.text(format!("{} / {}", u.batch_done, u.batch_total)).text_size(11.0).mono().muted();
             });
+            let step_text = if u.batch_running {
+                if u.batch_current.is_empty() { "步骤：准备开始第一项，进度按已完成项数计算".to_string() }
+                else { format!("步骤：正在处理当前项「{}」（第 {} / {} 项）· 进度按已完成项数计算，单包下载字节进度由更新源处理", u.batch_current, (u.batch_done + 1).min(u.batch_total), u.batch_total) }
+            } else if u.batch_total > 0 {
+                format!("步骤：批量更新已结束，完成 {} / {} 项", u.batch_done, u.batch_total)
+            } else { String::new() };
+            if !step_text.is_empty() { ui.text(super::wrap_long(&step_text)).text_size(11.5).muted().w_fill(); }
         });
     }
     if cancel_now { if let Some(c) = &app.updates.batch_cancel { c.store(true, std::sync::atomic::Ordering::SeqCst); } }
@@ -567,6 +639,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     let mut selected_idx: usize = app.updates.detail_key.as_ref().and_then(|k| rows.iter().position(|r| &key_of(r) == k)).unwrap_or(0);
     if selected_idx >= rows.len() { selected_idx = 0; }
     let mut verify_dl: Option<String> = None;
+    let mut release_open: Option<String> = None;
     let mut toggle_key: Option<(String, bool)> = None;
     let mut toggle_all = false;
     let mut new_detail: Option<String> = None;
@@ -641,6 +714,9 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             ui.open_dialog("updates_single_confirm");
                         }
                     }
+                    if ui.button("发布说明与资产").outline().small().icon(IconName::FileText).clicked() {
+                        release_open = Some(key_of(r));
+                    }
                 }, |ui| {
                     kv(ui, "当前版本", if r.local.is_empty() { "未知" } else { &r.local });
                     kv(ui, "最新版本", if r.latest.is_empty() { "—" } else { &r.latest });
@@ -656,8 +732,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     if !r.asset.is_empty() { ui.text(super::wrap_long(&format!("安装包：{}", r.asset))).text_sm().muted().w_fill(); }
                     if r.kind == "GitHub" { ui.text("核对 GitHub SHA-256 摘要").text_sm().muted(); }
                     if !r.release_notes.trim().is_empty() {
-                        let notes: Vec<String> = r.release_notes.lines().map(|l| l.trim().trim_start_matches('#').trim_start_matches('*').trim_start_matches('-').trim().replace("**", "").replace('`', "")).filter(|l| !l.is_empty()).take(8).collect();
-                        for line in notes { ui.text(format!("• {}", line)).text_size(12.0).muted().w_fill(); }
+                        for line in clean_md_lines(&r.release_notes, 8) { ui.text(format!("• {}", line)).text_size(12.0).muted().w_fill(); }
                     }
                     ui.container(cpui::Style::row().w_fill().pt(8.0)).children(|ui| { ui.text("更新源").text_size(13.0).font_semibold(); });
                     kv(ui, "来源", r.kind);
@@ -681,11 +756,102 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         app.sources.query = query;
         app.page = crate::Page::Sources;
     }
+    if let Some(k) = release_open {
+        app.updates.release_key = Some(k);
+        ui.open_dialog("update_release");
+    }
     if let Some(id) = verify_dl {
         app.updates.busy = true;
         crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
             Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
         });
+    }
+    if app.updates.release_key.is_some() {
+        let rel = app.updates.release_key.clone().and_then(|k| rows_all.iter().find(|r| format!("{}-{}", r.kind, r.id) == k).cloned());
+        if let Some(r) = rel {
+            let mut close_release = false;
+            let mut open_release_url: Option<String> = None;
+            let mut release_download = false;
+            let mut release_upgrade = false;
+            let can_operate = r.available && !app.updates.busy && !app.updates.batch_running;
+            let notes = clean_md_lines(&r.release_notes, 40);
+            let asset_size = app.repo.iter().find(|it| {
+                if !r.asset.is_empty() { it.file.eq_ignore_ascii_case(&r.asset) }
+                else { it.program.eq_ignore_ascii_case(&r.program) && (r.latest.is_empty() || it.version == r.latest) }
+            }).map(|it| stackcore::util::human_size(it.size));
+            let _ = ui.dialog("update_release").title(format!("发布说明与资产 · {}", r.program)).children(|ui| {
+                ui.text(format!("{} · {}", r.kind, if r.package_id.is_empty() { r.id.as_str() } else { r.package_id.as_str() })).text_sm().muted();
+                ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("版本差异").text_size(13.0).font_semibold(); });
+                ui.row().w_fill().gap(8.0).items_center().flex_wrap().children(|ui| {
+                    ui.text(format!("{}  →  {}", if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest })).mono().text_size(13.0).text_color(cpui::Color::hex(0x35E0A4));
+                    tag(ui, if r.prerelease { "预发布" } else { "稳定版" }, if r.prerelease { Tone::Warn } else { Tone::Ok });
+                    if !r.release_date.is_empty() { let _ = ui.text(format!("发布于 {}", r.release_date)).text_sm().muted(); }
+                });
+                ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("发布说明要点").text_size(13.0).font_semibold(); });
+                if notes.is_empty() {
+                    ui.text(if r.kind == "GitHub" { "这个更新源没有提供发布说明。" } else { "这个更新源没有发布说明，升级由对应包管理器处理。" }).text_sm().muted();
+                } else {
+                    ui.scroll().w_fill().max_h(180.0).children(|ui| {
+                        ui.column().w_fill().gap(3.0).children(|ui| {
+                            for line in &notes { ui.text(super::wrap_long(&format!("• {}", line))).text_size(12.0).muted().w_fill(); }
+                        });
+                    });
+                }
+                ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("资产文件与校验").text_size(13.0).font_semibold(); });
+                if r.asset.is_empty() && r.asset_url.is_empty() && r.asset_sha256.is_empty() {
+                    ui.text("由对应包管理器升级，这个更新源没有直接给出资产文件。").text_sm().muted();
+                } else {
+                    if !r.asset.is_empty() { kv(ui, "文件", &r.asset); }
+                    if let Some(size) = &asset_size { kv(ui, "大小", size); }
+                    if !r.asset_url.is_empty() { kv(ui, "下载地址", &r.asset_url); }
+                    if !r.asset_sha256.is_empty() { kv(ui, "SHA-256", &r.asset_sha256); }
+                    else { kv(ui, "SHA-256", if r.kind == "GitHub" { "源未提供摘要，下载后核对仓库摘要" } else { "源未提供摘要" }); }
+                    kv(ui, "下载状态", if r.kind == "GitHub" { if r.downloaded { "已下载到本地仓库" } else { "未下载" } } else { "由包管理器处理" });
+                }
+                ui.container(cpui::Style::row().w_fill().pt(4.0)).children(|ui| { ui.text("更新源").text_size(13.0).font_semibold(); });
+                kv(ui, "来源", r.kind);
+                if !r.repo.is_empty() { kv(ui, "仓库", &r.repo); }
+                if !r.package_id.is_empty() { kv(ui, "包 ID", &r.package_id); }
+                kv(ui, "源 ID", &r.id);
+                kv(ui, "状态", if r.reason.is_empty() { "已核对" } else { &r.reason });
+                if !r.source_url.is_empty() { kv(ui, "发布页", &r.source_url); }
+                ui.row().w_fill().gap(8.0).items_center().flex_wrap().pt(6.0).children(|ui| {
+                    if ui.button("打开发布页").outline().icon(IconName::ExternalLink).disabled(r.source_url.is_empty()).clicked() {
+                        open_release_url = Some(r.source_url.clone());
+                    }
+                    if can_operate && r.kind == "GitHub" && !r.downloaded {
+                        if ui.button("下载并校验").outline().icon(IconName::ShieldCheck).clicked() { release_download = true; }
+                    }
+                    if can_operate {
+                        if ui.button(format!("升级到 {}", if r.latest.is_empty() { "最新版" } else { &r.latest })).primary().icon(IconName::Download).clicked() { release_upgrade = true; }
+                    }
+                    ui.spacer();
+                    if ui.button("关闭").clicked() { close_release = true; }
+                });
+            });
+            if let Some(url) = open_release_url {
+                if !url.is_empty() { stackcore::util::open_url(&url); }
+            }
+            if release_download {
+                let id = r.id.clone();
+                app.updates.busy = true;
+                crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
+                    Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
+                });
+                close_release = true;
+            }
+            if release_upgrade {
+                app.updates.pending_upgrade = Some((r.kind.to_string(), r.id.clone(), r.package_id.clone(), r.program.clone(), r.latest.clone()));
+                ui.open_dialog("updates_single_confirm");
+                close_release = true;
+            }
+            if close_release || ui.dialog_dismissed("update_release") {
+                ui.close_dialog("update_release");
+                app.updates.release_key = None;
+            }
+        } else {
+            app.updates.release_key = None;
+        }
     }
     if app.updates.confirm_batch {
         let n = app.updates.selected.len();
@@ -694,16 +860,37 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             .map(|r| format!("{}  {} → {}", r.program, if r.local.is_empty() { "未知" } else { &r.local }, if r.latest.is_empty() { "—" } else { &r.latest }))
             .collect();
         chosen.sort();
-        let mut desc = format!("将按当前顺序依次升级选中的 {} 个程序。升级前会写入操作快照，单个失败不会影响已完成的项。", n);
-        for line in chosen.iter().take(8) { desc.push('\n'); desc.push_str("• "); desc.push_str(line); }
-        if chosen.len() > 8 { desc.push_str(&format!("\n其余 {} 个未逐一列出。", chosen.len() - 8)); }
-        if ui.alert_dialog("updates_batch_confirm", format!("升级这 {} 个程序？", n))
-            .description(desc).cancel("取消").confirm("开始升级").confirmed()
-        {
+        let mut confirm_go = false;
+        let mut confirm_cancel = false;
+        let _ = ui.dialog("updates_batch_confirm").title(format!("升级这 {} 个程序？", n)).children(|ui| {
+            ui.text(format!("将按当前顺序依次升级选中的 {} 个程序。升级前会写入操作快照，单个失败不会影响已完成的项。", n)).text_sm().muted().w_fill();
+            if !chosen.is_empty() {
+                ui.scroll().w_fill().max_h(140.0).children(|ui| {
+                    ui.column().w_fill().gap(4.0).children(|ui| {
+                        for line in &chosen { ui.text(format!("• {}", line)).text_size(12.0).muted().w_fill(); }
+                    });
+                });
+            }
+            let t = ui.theme();
+            ui.container(cpui::Style::column().w_fill().gap(6.0).p(10.0).bg(t.muted).border(1.0, t.border).rounded(8.0)).children(|ui| {
+                ui.checkbox(&mut app.updates.batch_fail_fast, "一个失败就停");
+                ui.text("默认关掉：单个失败会继续装下一个；勾选后遇到失败立即停止，剩下的不再执行。").text_size(11.5).muted().w_fill();
+                ui.checkbox(&mut app.updates.batch_auto_restart, "装完自动重启电脑");
+                ui.text("不勾就等你点确认；勾选后只有全部成功才自动重启，30 秒倒计时内可用 shutdown /a 取消。").text_size(11.5).muted().w_fill();
+            });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                ui.spacer();
+                if ui.button("取消").outline().clicked() { confirm_cancel = true; }
+                if ui.button("开始升级").primary().icon(IconName::Download).clicked() { confirm_go = true; }
+            });
+        });
+        if confirm_go {
             app.updates.confirm_batch = false;
             app.updates.batch_request = true;
-        } else if ui.dialog_dismissed("updates_batch_confirm") {
+            ui.close_dialog("updates_batch_confirm");
+        } else if confirm_cancel || ui.dialog_dismissed("updates_batch_confirm") {
             app.updates.confirm_batch = false;
+            ui.close_dialog("updates_batch_confirm");
         }
     }
     if let Some((kind, id, pid, program, latest)) = app.updates.pending_upgrade.clone() {
@@ -745,6 +932,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                     if ok_n > 0 { tag(ui, format!("成功 {}", ok_n), Tone::Ok); }
                     if fail_n > 0 { tag(ui, format!("失败 {}", fail_n), Tone::Danger); }
                 });
+                ui.text(format!("本次选项：一个失败就停 {} · 装完自动重启电脑 {}", if app.updates.batch_run_fail_fast { "开启" } else { "关闭" }, if app.updates.batch_run_auto_restart { "开启" } else { "关闭" })).text_sm().muted();
                 if items.is_empty() {
                     ui.text("本次没有逐项结果。").text_sm().muted();
                 } else {

@@ -31,6 +31,32 @@ pub struct SourcesState {
     pub new_web_version_source_regex: String,
     pub new_web_manual_version: String,
     pub new_web_direct_url: String,
+    /// 网页源「绑定程序」选择器：当前正在绑定的网页源 id 与搜索词
+    pub bind_web_id: String,
+    pub bind_query: String,
+    /// 单个更新源编辑对话框的草稿字段
+    pub edit_kind: String,
+    pub edit_id: String,
+    pub edit_program: String,
+    pub edit_repo: String,
+    pub edit_asset: String,
+    pub edit_prerelease: bool,
+    pub edit_package_id: String,
+    pub edit_web_name: String,
+    pub edit_web_url: String,
+    pub edit_web_version_regex: String,
+    pub edit_web_download_regex: String,
+    pub edit_web_version_source: String,
+    pub edit_web_version_source_regex: String,
+    pub edit_web_manual_version: String,
+    pub edit_web_direct_url: String,
+    /// GitHub 批量编辑对话框
+    pub batch_open: bool,
+    pub batch_checked: Vec<(String, bool)>,
+    pub batch_set_pre: bool,
+    pub batch_pre: bool,
+    pub batch_set_program: bool,
+    pub batch_program: String,
 }
 
 fn check_one(kind: &str, id: &str) -> Result<String, String> {
@@ -184,6 +210,15 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "更新源清单", "更新源",
         "统一管理 GitHub、Winget、Chocolatey、Scoop 和网页更新源。GitHub 源可直接粘贴仓库名或链接添加；同一程序多源有更新时取最高版本，并以更新日志里的稳定版约束灰度版本。",
         |ui| {
+            if app.sources.tab == 0 && ui.button("批量编辑").outline().icon(IconName::Edit).clicked() {
+                app.sources.batch_checked = app.db.sources.iter().map(|s| (s.id.clone(), false)).collect();
+                app.sources.batch_set_pre = false;
+                app.sources.batch_pre = false;
+                app.sources.batch_set_program = false;
+                app.sources.batch_program.clear();
+                app.sources.batch_open = true;
+                ui.open_dialog("gh_batch");
+            }
             if ui.button("添加").primary().icon(IconName::Plus).clicked() { app.sources.show_add = !app.sources.show_add; }
             if app.sources.tab == 0 && ui.button("猜仓库").outline().icon(IconName::Link).disabled(app.sources.busy).clicked() {
                 app.sources.busy = true;
@@ -276,6 +311,9 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
         3 => package_tab(app, ui, &q, "scoop", 3),
         _ => web_tab(app, ui, &q),
     }
+    edit_dialog(app, ui);
+    web_bind_dialog(app, ui);
+    batch_dialog(app, ui);
 }
 
 fn add_panels(app: &mut AppState, ui: &mut Ui<'_>) {
@@ -364,6 +402,7 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                         ui.text(format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest })).mono().text_size(12.0).text_color(super::ink2(&t));
                         ui.spacer();
                         ui.text(if *checked > 0 { format_time(*checked) } else { "未核对".into() }).text_sm().muted();
+                        if ui.button("编辑").small().outline().disabled(app.sources.busy).clicked() { action = Some(("edit", id.clone())); }
                         if ui.button("核对").small().outline().disabled(app.sources.busy).clicked() { action = Some(("check", id.clone())); }
                         if ui.button("移除").small().ghost().icon(IconName::Trash).disabled(app.sources.busy).clicked() { action = Some(("remove", id.clone())); }
                     });
@@ -374,11 +413,15 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
         }
     });
     if let Some((kind, id)) = action {
-        app.sources.busy = true;
-        crate::spawn_job(ui, &app.tx, move || match kind {
-            "check" => match check_one("github", &id) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) },
-            _ => match remove_one("github", &id) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) },
-        });
+        if kind == "edit" {
+            open_edit(app, ui, "github", &id);
+        } else {
+            app.sources.busy = true;
+            crate::spawn_job(ui, &app.tx, move || match kind {
+                "check" => match check_one("github", &id) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) },
+                _ => match remove_one("github", &id) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) },
+            });
+        }
     }
 }
 
@@ -423,15 +466,26 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
         crate::spawn_job(ui, &app.tx, move || match add_web_full(&n, &u, &p, &vr, &dr, &vs, &vrs, &mv, &du) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
     }
     if check_all { app.sources.busy = true; crate::spawn_job(ui, &app.tx, || match super::inventory::check_all_sources() { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
-    let rows: Vec<(String, String, String, String, String, String)> = app.db.web_sources.iter()
+    let rows: Vec<(String, String, String, String, String, String, String)> = app.db.web_sources.iter()
         .filter(|s| (q.is_empty() || s.name.to_lowercase().contains(q) || s.program.to_lowercase().contains(q) || s.url.to_lowercase().contains(q)) && source_filter_ok(sf, false, &s.status))
-        .map(|s| (s.id.clone(), if s.name.is_empty() { s.url.clone() } else { s.name.clone() }, s.url.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() })).collect();
+        .map(|s| {
+            let bound = if let Some(p) = app.programs.iter().find(|p| !s.bound_program_id.is_empty() && p.id == s.bound_program_id) {
+                format!("已绑定：{} {}", p.name, if p.version.is_empty() { "—".to_string() } else { p.version.clone() })
+            } else if !s.program.is_empty() {
+                format!("已绑定：{} {}", s.program, if s.local_version.is_empty() { "—".to_string() } else { s.local_version.clone() })
+            } else if !s.bound_program_id.is_empty() {
+                format!("已绑定：程序 ID {}", s.bound_program_id)
+            } else {
+                "未绑定程序".to_string()
+            };
+            (s.id.clone(), if s.name.is_empty() { s.url.clone() } else { s.name.clone() }, s.url.clone(), s.local_version.clone(), s.latest_version.clone(), if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, bound)
+        }).collect();
     panel(ui, "网页更新源列表", &format!("共 {} 个", rows.len()), |ui| {
         if rows.is_empty() { empty_state(ui, "还没有网页更新源", "粘贴官网下载页或直链后点「添加并识别」。"); return; }
         ui.scroll().w_fill().max_h(460.0).children(|ui| {
             ui.column().w_fill().gap(8.0).children(|ui| {
-                for (id, name, url, local, latest, status) in &rows {
-                    let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false;
+                for (id, name, url, local, latest, _status, bound) in &rows {
+                    let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false; let mut edit = false;
                     let t = ui.theme();
                     ui.key(id, |ui| {
                         ui.container(Style::row().w_fill().gap(12.0).items_center().px(14.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(11.0)).children(|ui| {
@@ -439,6 +493,7 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                             ui.column().w_fill().gap(2.0).children(|ui| {
                                 ui.row().w_fill().gap(6.0).items_center().children(|ui| { ui.text(name).font_semibold(); tag(ui, "网页", Tone::Neutral); });
                                 ui.text(url).text_sm().muted().truncate();
+                                ui.text(bound).text_size(11.0).muted().truncate();
                             });
                             ui.column().gap(4.0).items_end().children(|ui| {
                                 super::version_chip(ui, &format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest }), updates::is_newer(local, latest));
@@ -446,6 +501,7 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                                     if ui.button("下载并追踪安装").small().primary().clicked() { dl_track = true; }
                                     if ui.button("打开页面").small().outline().clicked() { open_page = true; }
                                     if ui.button("绑定程序").small().outline().clicked() { bind = true; }
+                                    if ui.button("编辑").small().outline().clicked() { edit = true; }
                                     if ui.button("核对").small().outline().clicked() { check = true; }
                                     if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
                                 });
@@ -454,14 +510,11 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                     });
                     if open_page { stackcore::util::open_url(url); }
                     if bind {
-                        let wanted = app.db.web_sources.iter().find(|s| &s.id == id).map(|s| s.program.clone()).unwrap_or_default();
-                        let hit = app.programs.iter().find(|p| !wanted.is_empty() && p.name.eq_ignore_ascii_case(&wanted)).or_else(|| app.programs.iter().find(|p| p.name.eq_ignore_ascii_case(name))).or_else(|| app.programs.iter().find(|p| p.name.to_lowercase().contains(&name.to_lowercase()) || name.to_lowercase().contains(&p.name.to_lowercase()))).cloned();
-                        if let Some(p) = hit {
-                            if let Some(slot) = app.db.web_sources.iter_mut().find(|s| &s.id == id) { slot.bound_program_id = p.id.clone(); if slot.program.is_empty() { slot.program = p.name.clone(); } slot.local_version = p.version.clone(); }
-                            let db = app.db.clone();
-                            crate::spawn_job(ui, &app.tx, move || match store::save(&db) { Ok(()) => Msg::Done(Ok(format!("已绑定程序：{}", p.name))), Err(e) => Msg::Done(Err(format!("保存绑定失败：{e}"))) });
-                        } else { app.notify(format!("没有找到与「{}」匹配的已安装程序，请先把程序名改成与已安装程序一致", name), true); }
+                        app.sources.bind_web_id = id.clone();
+                        app.sources.bind_query.clear();
+                        ui.open_dialog("web_bind");
                     }
+                    if edit { open_edit(app, ui, "web", id); }
                     if dl_track {
                         let src = app.db.web_sources.iter().find(|s| &s.id == id).cloned();
                         if let Some(src) = src {
@@ -535,7 +588,8 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
                 for r in &rows {
                     let tone = match kind { "winget" => Tone::Winget, "choco" => Tone::Msi, _ => Tone::Store };
                     let up_label = format!("用 {} 升级", label);
-                    let (check, remove, upgrade) = source_row(ui, &r.0, IconName::Package, &r.1, &[(label, tone)], &r.2, &r.3, &r.4, &r.5, Some(&up_label));
+                    let (check, remove, upgrade, edit) = source_row(ui, &r.0, IconName::Package, &r.1, &[(label, tone)], &r.2, &r.3, &r.4, &r.5, Some(&up_label));
+                    if edit { open_edit(app, ui, kind, &r.0); }
                     if check { app.sources.busy = true; let id2 = r.0.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match check_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
                     if remove { app.sources.busy = true; let id2 = r.0.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match remove_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
                     if upgrade { app.sources.busy = true; let pid = r.2.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || { let res = match k.as_str() { "winget" => stackcore::winget::upgrade(&pid), "choco" => stackcore::chocolatey::upgrade(&pid), _ => stackcore::scoop::upgrade(&pid) }; match res { Ok(t) => Msg::Done(Ok(format!("升级完成：{t}"))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) } }); }
@@ -546,10 +600,10 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
     let _ = tab;
 }
 
-fn source_row(ui: &mut Ui<'_>, id: &str, icon: IconName, title: &str, tags: &[(&str, Tone)], sub: &str, local: &str, latest: &str, status: &str, extra: Option<&str>) -> (bool, bool, bool) {
+fn source_row(ui: &mut Ui<'_>, id: &str, icon: IconName, title: &str, tags: &[(&str, Tone)], sub: &str, local: &str, latest: &str, status: &str, extra: Option<&str>) -> (bool, bool, bool, bool) {
     let t = ui.theme();
     let style = Style::row().w_fill().gap(12.0).items_center().px(14.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(t.radius);
-    let mut check = false; let mut remove = false; let mut upgrade = false;
+    let mut check = false; let mut remove = false; let mut upgrade = false; let mut edit = false;
     ui.key(id, |ui| {
         ui.container(style).children(|ui| {
             ui.container(Style::row().w(38.0).h(38.0).center().rounded(10.0).bg(t.muted)).children(|ui| { let _ = ui.icon(icon); });
@@ -564,6 +618,7 @@ fn source_row(ui: &mut Ui<'_>, id: &str, icon: IconName, title: &str, tags: &[(&
             ui.column().gap(4.0).items_end().children(|ui| {
                 super::version_chip(ui, &format!("{} → {}", if local.is_empty() { "—" } else { local }, if latest.is_empty() { "—" } else { latest }), updates::is_newer(local, latest));
                 ui.row().gap(4.0).items_center().children(|ui| {
+                    if ui.button("编辑").small().outline().clicked() { edit = true; }
                     if ui.button("核对").small().outline().clicked() { check = true; }
                     if let Some(label) = extra { if ui.button(label).small().primary().clicked() { upgrade = true; } }
                     if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
@@ -571,5 +626,446 @@ fn source_row(ui: &mut Ui<'_>, id: &str, icon: IconName, title: &str, tags: &[(&
             });
         });
     });
-    (check, remove, upgrade)
+    (check, remove, upgrade, edit)
+}
+
+#[derive(Default, Clone)]
+struct EditFields {
+    program: String,
+    repo: String,
+    asset: String,
+    prerelease: bool,
+    package_id: String,
+    web_name: String,
+    web_url: String,
+    web_version_regex: String,
+    web_download_regex: String,
+    web_version_source: String,
+    web_version_source_regex: String,
+    web_manual_version: String,
+    web_direct_url: String,
+}
+
+fn open_edit(app: &mut AppState, ui: &mut Ui<'_>, kind: &str, id: &str) {
+    let s = &mut app.sources;
+    s.edit_kind = kind.to_string();
+    s.edit_id = id.to_string();
+    s.edit_program.clear();
+    s.edit_repo.clear();
+    s.edit_asset.clear();
+    s.edit_prerelease = false;
+    s.edit_package_id.clear();
+    s.edit_web_name.clear();
+    s.edit_web_url.clear();
+    s.edit_web_version_regex.clear();
+    s.edit_web_download_regex.clear();
+    s.edit_web_version_source.clear();
+    s.edit_web_version_source_regex.clear();
+    s.edit_web_manual_version.clear();
+    s.edit_web_direct_url.clear();
+    match kind {
+        "github" => {
+            if let Some(src) = app.db.sources.iter().find(|x| x.id == id) {
+                s.edit_program = src.program.clone();
+                s.edit_repo = src.repo.clone();
+                s.edit_asset = src.asset.clone();
+                s.edit_prerelease = src.prerelease;
+            }
+        }
+        "winget" => {
+            if let Some(src) = app.db.winget_sources.iter().find(|x| x.id == id) {
+                s.edit_program = src.program.clone();
+                s.edit_package_id = src.package_id.clone();
+            }
+        }
+        "choco" => {
+            if let Some(src) = app.db.chocolatey_sources.iter().find(|x| x.id == id) {
+                s.edit_program = src.program.clone();
+                s.edit_package_id = src.package_id.clone();
+            }
+        }
+        "scoop" => {
+            if let Some(src) = app.db.scoop_sources.iter().find(|x| x.id == id) {
+                s.edit_program = src.program.clone();
+                s.edit_package_id = src.package_id.clone();
+            }
+        }
+        _ => {
+            if let Some(src) = app.db.web_sources.iter().find(|x| x.id == id) {
+                s.edit_program = src.program.clone();
+                s.edit_web_name = src.name.clone();
+                s.edit_web_url = src.url.clone();
+                s.edit_web_version_regex = src.version_regex.clone();
+                s.edit_web_download_regex = src.download_regex.clone();
+                s.edit_web_version_source = src.version_source_url.clone();
+                s.edit_web_version_source_regex = src.version_source_regex.clone();
+                s.edit_web_manual_version = src.manual_version.clone();
+                s.edit_web_direct_url = src.direct_download_url.clone();
+            }
+        }
+    }
+    ui.open_dialog("source_edit");
+}
+
+fn save_edit(kind: &str, id: &str, f: EditFields) -> Result<String, String> {
+    let mut db = store::load();
+    let program = f.program.trim().to_string();
+    let saved = match kind {
+        "github" => {
+            let src = db.sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 GitHub 更新源")?;
+            src.program = program;
+            src.repo = f.repo.trim().to_string();
+            src.asset = f.asset.trim().to_string();
+            src.prerelease = f.prerelease;
+            src.repo.clone()
+        }
+        "winget" => {
+            let src = db.winget_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Winget 更新源")?;
+            src.program = program;
+            src.package_id = f.package_id.trim().to_string();
+            src.package_id.clone()
+        }
+        "choco" => {
+            let src = db.chocolatey_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Chocolatey 更新源")?;
+            src.program = program;
+            src.package_id = f.package_id.trim().to_string();
+            src.package_id.clone()
+        }
+        "scoop" => {
+            let src = db.scoop_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Scoop 更新源")?;
+            src.program = program;
+            src.package_id = f.package_id.trim().to_string();
+            src.package_id.clone()
+        }
+        "web" => {
+            let src = db.web_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个网页更新源")?;
+            src.name = f.web_name.trim().to_string();
+            src.program = program;
+            src.url = f.web_url.trim().to_string();
+            src.version_regex = f.web_version_regex.trim().to_string();
+            src.download_regex = f.web_download_regex.trim().to_string();
+            src.version_source_url = f.web_version_source.trim().to_string();
+            src.version_source_regex = f.web_version_source_regex.trim().to_string();
+            src.manual_version = f.web_manual_version.trim().to_string();
+            src.direct_download_url = f.web_direct_url.trim().to_string();
+            src.name.clone()
+        }
+        _ => return Err("未知更新源".into()),
+    };
+    store::save(&db)?;
+    Ok(format!("已保存更新源：{}", if saved.is_empty() { id.to_string() } else { saved }))
+}
+
+fn bind_web_source(web_id: &str, program_id: &str, program_name: &str, version: &str) -> Result<String, String> {
+    let mut db = store::load();
+    let src = db.web_sources.iter_mut().find(|s| s.id == web_id).ok_or("找不到这个网页更新源")?;
+    src.bound_program_id = program_id.to_string();
+    src.program = program_name.to_string();
+    src.local_version = version.to_string();
+    store::save(&db)?;
+    Ok(format!("已绑定程序：{}", program_name))
+}
+
+fn batch_apply_github(ids: &[String], set_pre: bool, pre: bool, set_program: bool, program: &str, check: bool) -> Result<String, String> {
+    let mut db = store::load();
+    let token = stackcore::features::stored_github_token();
+    let want_program = program.trim();
+    let mut changed = 0usize;
+    for slot in db.sources.iter_mut() {
+        if !ids.iter().any(|id| id == &slot.id) { continue; }
+        if set_program && !want_program.is_empty() { slot.program = want_program.to_string(); }
+        if check {
+            let checked = updates::check_source(slot, token.as_deref());
+            *slot = checked;
+        }
+        if set_pre { slot.prerelease = pre; }
+        changed += 1;
+    }
+    store::save(&db)?;
+    Ok(format!("已{} {} 个 GitHub 更新源", if check { "保存并核对" } else { "保存" }, changed))
+}
+
+fn batch_remove_github(ids: &[String]) -> Result<String, String> {
+    let mut db = store::load();
+    let before = db.sources.len();
+    db.sources.retain(|s| !ids.iter().any(|id| id == &s.id));
+    store::save(&db)?;
+    Ok(format!("已移除 {} 个 GitHub 更新源", before.saturating_sub(db.sources.len())))
+}
+
+fn edit_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    if app.sources.edit_kind.is_empty() { return; }
+    let kind = app.sources.edit_kind.clone();
+    let id = app.sources.edit_id.clone();
+    let title = match kind.as_str() {
+        "github" => "编辑 GitHub 更新源",
+        "winget" => "编辑 Winget 更新源",
+        "choco" => "编辑 Chocolatey 更新源",
+        "scoop" => "编辑 Scoop 更新源",
+        _ => "编辑网页更新源",
+    };
+    let mut action: u8 = 0;
+    {
+        let SourcesState { edit_program, edit_repo, edit_asset, edit_prerelease, edit_package_id, edit_web_name, edit_web_url, edit_web_version_regex, edit_web_download_regex, edit_web_version_source, edit_web_version_source_regex, edit_web_manual_version, edit_web_direct_url, .. } = &mut app.sources;
+        let _ = ui.dialog("source_edit").title(title).children(|ui| {
+            ui.text("保存后点「核对」刷新版本与下载信息。").text_size(12.0).muted().w_fill();
+            match kind.as_str() {
+                "github" => {
+                    ui.text("仓库（owner/repo）").text_sm().muted();
+                    ui.text_input(edit_repo).w_fill().placeholder("例如 microsoft/PowerToys").icon(IconName::GitBranch);
+                    ui.text("对应本机程序名").text_sm().muted();
+                    ui.text_input(edit_program).w_fill().placeholder("对应本机程序名");
+                    ui.text("发布资产筛选（留空自动选择）").text_sm().muted();
+                    ui.text_input(edit_asset).w_fill().placeholder("例如 PowerToysUserSetup-x64.exe");
+                    let _ = ui.switch(edit_prerelease, "允许预发布版本");
+                }
+                "winget" | "choco" | "scoop" => {
+                    ui.text("对应本机程序名").text_sm().muted();
+                    ui.text_input(edit_program).w_fill().placeholder("对应本机程序名（可空，自动匹配）");
+                    ui.text("包 ID").text_sm().muted();
+                    let ph = match kind.as_str() {
+                        "winget" => "Winget 包 ID，例如 Git.Git",
+                        "choco" => "Chocolatey 包 ID，例如 git",
+                        _ => "Scoop 应用名，例如 git",
+                    };
+                    ui.text_input(edit_package_id).w_fill().placeholder(ph);
+                }
+                _ => {
+                    ui.text("名称").text_sm().muted();
+                    ui.text_input(edit_web_name).w_fill().placeholder("名称，例如 某某输入法");
+                    ui.text("对应本机程序名").text_sm().muted();
+                    ui.text_input(edit_program).w_fill().placeholder("本机程序名（可空，自动匹配）");
+                    ui.text("下载页 / 直链 URL").text_sm().muted();
+                    ui.text_input(edit_web_url).w_fill().placeholder("https://example.com/download").icon(IconName::Link);
+                    ui.text("版本正则").text_sm().muted();
+                    ui.text_input(edit_web_version_regex).w_fill().placeholder("版本正则（仅自动识别失败时）");
+                    ui.text("下载链接正则").text_sm().muted();
+                    ui.text_input(edit_web_download_regex).w_fill().placeholder("下载链接正则（仅自动识别失败时）");
+                    ui.text("版本来源页").text_sm().muted();
+                    ui.text_input(edit_web_version_source).w_fill().placeholder("版本来源页（更新日志 / Release Notes URL）");
+                    ui.text("版本来源页正则").text_sm().muted();
+                    ui.text_input(edit_web_version_source_regex).w_fill().placeholder("版本号正则（捕获组 1 为版本）");
+                    ui.text("固定版本号").text_sm().muted();
+                    ui.text_input(edit_web_manual_version).w_fill().placeholder("固定版本号（不推荐，优先用版本来源页）");
+                    ui.text("备用安装包直链").text_sm().muted();
+                    ui.text_input(edit_web_direct_url).w_fill().placeholder("备用安装包直链（可空）");
+                }
+            }
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                ui.spacer();
+                if ui.button("取消").outline().small().clicked() { action = 2; }
+                if ui.button("保存").primary().small().clicked() { action = 1; }
+            });
+            action
+        });
+    }
+    if ui.dialog_dismissed("source_edit") {
+        app.sources.edit_kind.clear();
+        app.sources.edit_id.clear();
+        return;
+    }
+    if action == 2 {
+        ui.close_dialog("source_edit");
+        app.sources.edit_kind.clear();
+        app.sources.edit_id.clear();
+        return;
+    }
+    if action != 1 { return; }
+    let err: Option<String> = match kind.as_str() {
+        "github" if !updates::valid_repo(app.sources.edit_repo.trim()) => Some("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()),
+        "winget" | "choco" | "scoop" if app.sources.edit_package_id.trim().is_empty() => Some("请填写包 ID".into()),
+        "web" if !(app.sources.edit_web_url.trim().starts_with("http://") || app.sources.edit_web_url.trim().starts_with("https://")) => Some("链接必须以 http:// 或 https:// 开头".into()),
+        _ => None,
+    };
+    if let Some(e) = err {
+        app.notify(e, true);
+        return;
+    }
+    let fields = EditFields {
+        program: app.sources.edit_program.clone(),
+        repo: app.sources.edit_repo.clone(),
+        asset: app.sources.edit_asset.clone(),
+        prerelease: app.sources.edit_prerelease,
+        package_id: app.sources.edit_package_id.clone(),
+        web_name: app.sources.edit_web_name.clone(),
+        web_url: app.sources.edit_web_url.clone(),
+        web_version_regex: app.sources.edit_web_version_regex.clone(),
+        web_download_regex: app.sources.edit_web_download_regex.clone(),
+        web_version_source: app.sources.edit_web_version_source.clone(),
+        web_version_source_regex: app.sources.edit_web_version_source_regex.clone(),
+        web_manual_version: app.sources.edit_web_manual_version.clone(),
+        web_direct_url: app.sources.edit_web_direct_url.clone(),
+    };
+    ui.close_dialog("source_edit");
+    app.sources.edit_kind.clear();
+    app.sources.edit_id.clear();
+    app.sources.busy = true;
+    let (k, id2) = (kind.clone(), id.clone());
+    crate::spawn_job(ui, &app.tx, move || match save_edit(&k, &id2, fields) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+}
+
+fn web_bind_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    if app.sources.bind_web_id.is_empty() { return; }
+    let web_id = app.sources.bind_web_id.clone();
+    let Some(src) = app.db.web_sources.iter().find(|s| s.id == web_id).cloned() else {
+        ui.close_dialog("web_bind");
+        app.sources.bind_web_id.clear();
+        app.sources.bind_query.clear();
+        return;
+    };
+    let programs = app.programs.clone();
+    let display_name = if src.name.is_empty() { src.url.clone() } else { src.name.clone() };
+    let bound_text = if let Some(p) = programs.iter().find(|p| !src.bound_program_id.is_empty() && p.id == src.bound_program_id) {
+        format!("当前绑定：{} {}", p.name, if p.version.is_empty() { "—".to_string() } else { p.version.clone() })
+    } else if !src.program.is_empty() {
+        format!("当前绑定：{} {}", src.program, if src.local_version.is_empty() { "—".to_string() } else { src.local_version.clone() })
+    } else if !src.bound_program_id.is_empty() {
+        format!("当前绑定：程序 ID {}", src.bound_program_id)
+    } else {
+        "当前未绑定程序".to_string()
+    };
+    let mut picked: Option<(String, String, String)> = None;
+    let mut cancel = false;
+    {
+        let SourcesState { bind_query, .. } = &mut app.sources;
+        let _ = ui.dialog("web_bind").title(format!("选择要绑定的程序 · {}", display_name)).children(|ui| {
+            ui.text(bound_text.clone()).text_sm().muted().w_fill();
+            ui.text("点选一个已安装程序，将写入绑定程序并保存本地版本。").text_size(12.0).muted().w_fill();
+            ui.text_input(bind_query).w_fill().placeholder("搜索已安装程序名或版本").icon(IconName::Search).clearable();
+            let q = bind_query.trim().to_lowercase();
+            let filtered: Vec<_> = programs.iter().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.version.to_lowercase().contains(&q)).collect();
+            if programs.is_empty() {
+                callout(ui, &format!("没有找到与「{}」匹配的已安装程序，请先把程序名改成与已安装程序一致", display_name), false, true);
+            } else if filtered.is_empty() {
+                ui.text(format!("没有找到匹配「{}」的已安装程序，请调整搜索词", bind_query.trim())).text_sm().muted().w_fill();
+            }
+            ui.scroll().w_fill().max_h(320.0).children(|ui| {
+                ui.column().w_fill().gap(4.0).children(|ui| {
+                    for p in &filtered {
+                        ui.key(&p.id, |ui| {
+                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                ui.column().w_fill().gap(0.0).children(|ui| {
+                                    ui.text(&p.name).font_semibold().text_size(12.0).truncate();
+                                    ui.text(format!("版本 {}", if p.version.is_empty() { "未知" } else { &p.version })).text_size(11.0).muted();
+                                });
+                                if ui.button("绑定").small().outline().clicked() { picked = Some((p.id.clone(), p.name.clone(), p.version.clone())); }
+                            });
+                        });
+                    }
+                });
+            });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                ui.spacer();
+                if ui.button("取消").outline().small().clicked() { cancel = true; }
+            });
+        });
+    }
+    let dismissed = ui.dialog_dismissed("web_bind");
+    if let Some((pid, pname, pver)) = picked {
+        ui.close_dialog("web_bind");
+        app.sources.bind_web_id.clear();
+        app.sources.bind_query.clear();
+        app.sources.busy = true;
+        crate::spawn_job(ui, &app.tx, move || match bind_web_source(&web_id, &pid, &pname, &pver) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+    } else if cancel || dismissed {
+        ui.close_dialog("web_bind");
+        app.sources.bind_web_id.clear();
+        app.sources.bind_query.clear();
+    }
+}
+
+fn batch_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
+    if !app.sources.batch_open { return; }
+    let sources: Vec<(String, String, String, bool)> = app.db.sources.iter().map(|s| (s.id.clone(), s.repo.clone(), s.program.clone(), s.prerelease)).collect();
+    if app.sources.batch_checked.len() != sources.len() || app.sources.batch_checked.iter().zip(&sources).any(|((id, _), (sid, ..))| id != sid) {
+        app.sources.batch_checked = sources.iter().map(|(id, ..)| (id.clone(), false)).collect();
+    }
+    let mut action: u8 = 0;
+    let mut select_all = false;
+    let mut deselect_all = false;
+    {
+        let SourcesState { batch_checked, batch_set_pre, batch_pre, batch_set_program, batch_program, .. } = &mut app.sources;
+        let _ = ui.dialog("gh_batch").title("批量编辑 GitHub 更新源").children(|ui| {
+            ui.text(format!("共 {} 个 GitHub 更新源，勾选要处理的项。", sources.len())).text_size(12.0).muted().w_fill();
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("全选").small().outline().clicked() { select_all = true; }
+                if ui.button("取消全选").small().outline().clicked() { deselect_all = true; }
+                ui.spacer();
+                ui.text(format!("已选 {} 项", batch_checked.iter().filter(|(_, c)| *c).count())).text_sm().muted();
+            });
+            if sources.is_empty() {
+                ui.text("还没有 GitHub 更新源").text_sm().muted();
+            } else {
+                ui.scroll().w_fill().max_h(240.0).children(|ui| {
+                    ui.column().w_fill().gap(2.0).children(|ui| {
+                        for ((id, repo, program_name, prerelease), (_, flag)) in sources.iter().zip(batch_checked.iter_mut()) {
+                            ui.key(id, |ui| {
+                                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                    let _ = ui.checkbox(flag, "");
+                                    tag(ui, if *prerelease { "预发布" } else { "稳定版" }, if *prerelease { Tone::Warn } else { Tone::Neutral });
+                                    ui.column().w_fill().gap(0.0).children(|ui| {
+                                        ui.text(repo).font_semibold().text_size(12.0).mono().truncate();
+                                        ui.text(program_name).text_sm().muted().truncate();
+                                    });
+                                });
+                            });
+                        }
+                    });
+                });
+            }
+            ui.container(Style::row().w_fill().flex_wrap().gap(8.0).items_center()).children(|ui| {
+                let _ = ui.checkbox(batch_set_pre, "统一设置预发布");
+                let _ = ui.switch(batch_pre, "允许预发布版本");
+                let _ = ui.checkbox(batch_set_program, "统一修改程序名");
+                ui.text_input(batch_program).w(220.0).placeholder("统一程序名（留空不改）");
+            });
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                if ui.button("删除所选").small().outline().clicked() { action = 2; }
+                ui.spacer();
+                if ui.button("取消").small().outline().clicked() { action = 3; }
+                if ui.button("保存并核对").primary().small().clicked() { action = 1; }
+            });
+            action
+        });
+    }
+    if select_all { for (_, c) in app.sources.batch_checked.iter_mut() { *c = true; } }
+    if deselect_all { for (_, c) in app.sources.batch_checked.iter_mut() { *c = false; } }
+    if ui.dialog_dismissed("gh_batch") {
+        app.sources.batch_open = false;
+        app.sources.batch_checked.clear();
+        return;
+    }
+    let ids: Vec<String> = app.sources.batch_checked.iter().filter(|(_, c)| *c).map(|(id, _)| id.clone()).collect();
+    match action {
+        1 => {
+            if ids.is_empty() {
+                app.notify("请先勾选要处理的 GitHub 更新源", true);
+            } else {
+                let (set_pre, pre, set_program) = (app.sources.batch_set_pre, app.sources.batch_pre, app.sources.batch_set_program);
+                let program = app.sources.batch_program.trim().to_string();
+                ui.close_dialog("gh_batch");
+                app.sources.batch_open = false;
+                app.sources.batch_checked.clear();
+                app.sources.busy = true;
+                crate::spawn_job(ui, &app.tx, move || match batch_apply_github(&ids, set_pre, pre, set_program, &program, true) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+            }
+        }
+        2 => {
+            if ids.is_empty() {
+                app.notify("请先勾选要删除的 GitHub 更新源", true);
+            } else {
+                ui.close_dialog("gh_batch");
+                app.sources.batch_open = false;
+                app.sources.batch_checked.clear();
+                app.sources.busy = true;
+                crate::spawn_job(ui, &app.tx, move || match batch_remove_github(&ids) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+            }
+        }
+        3 => {
+            ui.close_dialog("gh_batch");
+            app.sources.batch_open = false;
+            app.sources.batch_checked.clear();
+        }
+        _ => {}
+    }
 }
