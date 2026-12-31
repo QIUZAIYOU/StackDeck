@@ -105,7 +105,7 @@ fn verify_signature(bytes: &[u8], signature_b64: &str, announced_version: &str) 
     let sig_text = STANDARD.decode(signature_b64.trim()).map_err(|e| format!("签名 base64 解码失败：{e}"))?;
     let sig_text = String::from_utf8(sig_text).map_err(|_| "签名不是 UTF-8 文本".to_string())?;
     let signature = Signature::decode(&sig_text).map_err(|e| format!("签名格式错误：{e}"))?;
-    public_key.verify(bytes, &signature, true).map_err(|e| format!("更新包签名校验没有通过：{e}"))?;
+    public_key.verify(bytes, &signature, true).map_err(|e| format!("更新包签名校验没有通过：{e}。如果当前是较早的 Tauri 版本，请到 GitHub Releases 手动下载一次新版本（签名密钥已更换）"))?;
     // Tauri CLI 会把版本写进 trusted comment；存在时核对，防止清单把旧包伪装成新版本。
     if let Some(rest) = signature.trusted_comment().split("version:").nth(1) {
         let signed = rest.split(|c: char| c == '\t' || c == '\n' || c == ' ').next().unwrap_or("").trim();
@@ -139,6 +139,37 @@ pub fn launch_installer(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+
+    #[test]
+    #[ignore]
+    fn downloads_and_verifies_latest_release() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+        let latest = dir.join("latest.json");
+        if !latest.exists() { return; }
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&latest).unwrap()).unwrap();
+        let version = v["version"].as_str().unwrap().to_string();
+        let p = &v["platforms"]["windows-x86_64"];
+        let info = UpdateInfo { version, notes: String::new(), pub_date: String::new(), url: p["url"].as_str().unwrap().to_string(), signature: p["signature"].as_str().unwrap().to_string() };
+        let path = download_and_verify(&info, |_, _| {}).expect("自更新下载与验签应通过");
+        assert!(path.is_file());
+        println!("verified: {}", path.display());
+    }
+
+    #[test]
+    fn verify_local_release_artifacts() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+        let latest = dir.join("latest.json");
+        if !latest.exists() { return; }
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&latest).unwrap()).unwrap();
+        let ver = v["version"].as_str().unwrap().to_string();
+        let sig = v["platforms"]["windows-x86_64"]["signature"].as_str().unwrap();
+        let setup = dir.join(format!("StackDeck_{}_x64-setup.exe", ver));
+        if !setup.exists() { return; }
+        let bytes = std::fs::read(&setup).unwrap();
+        verify_signature(&bytes, sig, &ver).unwrap_or_else(|e| panic!("verify failed: {e}"));
+    }
 
     #[test]
     fn rejects_manifest_without_url_or_signature() {

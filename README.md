@@ -34,3 +34,9 @@ Windows 上的本机软件管家：列出已安装程序，核对 GitHub / 网�
 4. 脚本依次执行门禁、构建主程序、复制内嵌载荷并构建 CPUI 安装器、用 `stackdeck-sign` 签名、生成 `dist/latest.json`，最后用 `gh` 上传 `StackDeck_<版本>_x64-setup.exe`、`.sig` 与 `latest.json` 到 GitHub Release。
 
 自更新器指向 `https://github.com/QIUZAIYOU/StackDeck/releases/latest/download/latest.json`，下载后必须通过内置 minisign 公钥校验才会启动安装器。更新器与安装器均为 CPUI 原生实现；仓库中已无 Tauri 依赖、Tauri 配置或 Web 前端资源。
+
+## 签名与自更新说明
+
+- 自更新清单 `latest.json` 与安装包使用 minisign 签名。1.32.5 起改用新的发布密钥（公钥 `E06CFF3FA9FE3AAD`），私钥只保存在发布机（不在仓库）。
+- 旧 Tauri 版本（1.30.5 及更早）内置旧公钥，无法自动升级到新密钥签名的版本，请手动下载安装一次 1.32.5+；之后的自更新可正常验签安装。
+- 发布：设置环境变量 `STACKDECK_SIGNING_PRIVATE_KEY` 指向私钥文件或 base64 私钥，再运行 `scripts/release.ps1 -Version x.y.z`。
