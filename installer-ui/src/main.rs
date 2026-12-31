@@ -144,11 +144,44 @@ fn write_registry(target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn process_running() -> bool {
+    match stackcore::util::quiet_command("tasklist")
+        .args(["/FI", "IMAGENAME eq StackDeck.exe", "/NH"])
+        .stdout(Stdio::piped()).stderr(Stdio::null()).output()
+    {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).to_lowercase().contains("stackdeck.exe"),
+        Err(_) => false,
+    }
+}
+
+/// 结束正在运行的 StackDeck（不能加 /T：自更新时安装器是它的子进程，/T 会连安装器一起杀掉）。
 fn kill_running() {
-    let _ = stackcore::util::quiet_command("taskkill")
-        .args(["/IM", "StackDeck.exe", "/T", "/F"])
-        .stdout(Stdio::null()).stderr(Stdio::null()).status();
-    std::thread::sleep(Duration::from_millis(350));
+    for _ in 0..25 {
+        let _ = stackcore::util::quiet_command("taskkill")
+            .args(["/IM", "StackDeck.exe", "/F"])
+            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+        std::thread::sleep(Duration::from_millis(200));
+        if !process_running() { break; }
+    }
+    std::thread::sleep(Duration::from_millis(200));
+}
+
+/// 旧程序刚退出时文件句柄可能短暂未释放，重试替换并周期性重新结束进程。
+fn replace_with_retry(tmp: &Path, exe_dst: &Path) -> Result<(), String> {
+    let mut last_err = String::new();
+    for attempt in 0..40 {
+        if attempt == 8 || attempt == 20 { kill_running(); }
+        match fs::remove_file(exe_dst) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => { last_err = e.to_string(); std::thread::sleep(Duration::from_millis(200)); continue; }
+        }
+        match fs::rename(tmp, exe_dst) {
+            Ok(()) => return Ok(()),
+            Err(e) => { last_err = e.to_string(); std::thread::sleep(Duration::from_millis(200)); }
+        }
+    }
+    Err(format!("原程序文件被占用，无法替换：{last_err}"))
 }
 
 #[derive(Clone, Debug)]
@@ -163,10 +196,7 @@ fn install_payload(target: &Path, progress: impl Fn(u32, &str) + Send + 'static)
     let exe_dst = target.join("stackdeck.exe");
     let tmp = target.join("stackdeck.exe.new");
     fs::write(&tmp, PAYLOAD).map_err(|e| format!("无法写入程序文件：{e}"))?;
-    if exe_dst.exists() {
-        fs::remove_file(&exe_dst).map_err(|e| format!("原程序文件被占用，无法替换：{e}"))?;
-    }
-    fs::rename(&tmp, &exe_dst).map_err(|e| format!("无法放置程序文件：{e}"))?;
+    replace_with_retry(&tmp, &exe_dst)?;
     progress(42, "正在写入卸载程序");
     if let Ok(me) = std::env::current_exe() {
         let uninst = target.join("uninstall.exe");
