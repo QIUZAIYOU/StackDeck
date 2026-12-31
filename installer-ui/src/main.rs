@@ -17,18 +17,18 @@ const SILENT_ERROR_FILE: &str = "StackDeck-Setup-silent-error.txt";
 #[derive(Default)]
 struct SetupTheme;
 fn theme() -> Theme {
-    let mut t = Theme::light();
-    t.background = Color::hex(0xF6F8F7);
-    t.foreground = Color::hex(0x0F1A17);
-    t.surface = Color::hex(0xFFFFFF);
-    t.muted = Color::hex(0xF4F6F6);
-    t.muted_foreground = Color::hex(0x56655F);
-    t.border = Color::hex(0xD6DDDC);
-    t.border_strong = Color::hex(0xB7C3C0);
-    t.accent = Color::hex(0x0A7554);
-    t.accent_hover = Color::hex(0x075C42);
-    t.accent_active = Color::hex(0x064A35);
-    t.accent_foreground = Color::hex(0xFFFFFF);
+    let mut t = Theme::dark();
+    t.background = Color::hex(0x0D1714);
+    t.foreground = Color::hex(0xEAF2EE);
+    t.surface = Color::hex(0x121F1A);
+    t.muted = Color::hex(0x17261F);
+    t.muted_foreground = Color::hex(0x8FA69B);
+    t.border = Color::hex(0x24382F);
+    t.border_strong = Color::hex(0x345044);
+    t.accent = Color::hex(0x0F9B6E);
+    t.accent_hover = Color::hex(0x13B681);
+    t.accent_active = Color::hex(0x0A7554);
+    t.accent_foreground = Color::hex(0x06231A);
     t.radius = 9.0;
     t.radius_lg = 13.0;
     t.radius_sm = 6.0;
@@ -418,16 +418,29 @@ impl App for SetupApp {
                     }
                     1 => {
                         ui.text("安装程序").text_sm().muted();
-                        ui.title(if self.progress >= 100 { "正在完成安装" } else { "正在安装 StackDeck" });
-                        ui.text(format!("{}（{}%）", self.stage_text, self.progress)).muted();
+                        ui.title(if self.progress >= 100 { "正在完成安装" } else { "正在写入程序文件" });
+                        ui.text(format!("正在安装 StackDeck 的 {}（{}%）", self.stage_text, self.progress)).muted();
                         ui.progress(self.progress as f64 / 100.0);
-                        ui.text("安装期间请不要打开 StackDeck；完成后首次安装会显示启动按钮。").text_sm().muted();
+                        let steps = ["准备安装目录", "写入程序与界面资源", "登记卸载信息与快捷方式", "核对版本与安装目录"];
+                        let cur = (self.progress / 26).min(3) as usize;
+                        for (i, s) in steps.iter().enumerate() {
+                            let state = if i < cur || self.progress >= 100 { "完成" } else if i == cur { "进行中" } else { "" };
+                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                let _ = ui.icon(if state == "完成" { IconName::Check } else { IconName::Circle }).size(14.0).text_color(Color::hex(0x35E0A4));
+                                ui.text(format!("{}. {}", i + 1, s)).text_sm();
+                                ui.spacer();
+                                ui.text(state).text_sm().muted();
+                            });
+                        }
+                        ui.text("安装期间请不要打开 StackDeck。关闭这个窗口不会停止已经开始的安装。").text_sm().muted();
                     }
                     2 => {
                         ui.text("安装程序").text_sm().muted();
                         ui.title("装好了，StackDeck 已经就位。");
-                        ui.text(format!("安装位置：{}", self.target)).muted();
-                        ui.text("原有数据目录里的记录保留不变；快捷方式和卸载信息已登记。").text_sm().muted();
+                        ui.text(format!("程序和界面资源已经写入这台电脑，原来的记录保留在数据目录里。"));
+                        for line in [format!("StackDeck v{} · {}", self.version, self.target), "可以从开始菜单、桌面快捷方式或程序目录启动。".to_string(), "设置里的「更新」可以检查项目的新版本并校验签名。".to_string()] {
+                            ui.row().w_fill().gap(6.0).items_center().children(|ui| { let _ = ui.icon(IconName::Check).size(14.0).text_color(Color::hex(0x35E0A4)); ui.text(line).text_sm(); });
+                        }
                         ui.spacer();
                         ui.row().w_fill().gap(8.0).items_center().children(|ui| {
                             if ui.button("启动 StackDeck").primary().icon(IconName::Play).clicked() {
@@ -439,9 +452,9 @@ impl App for SetupApp {
                     }
                     _ => {
                         ui.text("安装程序").text_sm().muted();
-                        ui.title("安装没有完成");
+                        ui.title("这次没有装成。");
                         ui.alert(&self.error).danger().title("安装失败");
-                        ui.text("现有安装没有被替换，可以重新选择目录后重试。").text_sm().muted();
+                        ui.text("现有安装没有被替换。读完原因后可以重试，或者换一个当前用户能写入的目录。").text_sm().muted();
                         ui.spacer();
                         ui.row().w_fill().gap(8.0).items_center().children(|ui| {
                             if ui.button("重试").primary().icon(IconName::Refresh).clicked() { self.reset(); }
