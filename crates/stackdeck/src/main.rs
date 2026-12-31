@@ -667,7 +667,7 @@ impl App for AppState {
                     ui.text(meta).text_size(12.0).muted();
                     ui.spacer();
                     ui.row().gap(2.0).items_center().children(|ui| {
-                        if winbtn(ui, IconName::Loader, false) { self.page = Page::Updates; }
+                        if winbtn(ui, IconName::Checklist, false) { self.page = Page::Updates; }
                         if winbtn(ui, IconName::Minus, false) { ui.minimize_window(); }
                         let maximized = ui.window_maximized();
                         if winbtn(ui, if maximized { IconName::WindowRestore } else { IconName::WindowMaximize }, false) {
