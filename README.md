@@ -37,6 +37,6 @@ Windows 上的本机软件管家：列出已安装程序，核对 GitHub / 网�
 
 ## 签名与自更新说明
 
-- 自更新清单 `latest.json` 与安装包使用 minisign 签名。1.32.5 起改用新的发布密钥（公钥 `E06CFF3FA9FE3AAD`），私钥只保存在发布机（不在仓库）。
-- 旧 Tauri 版本（1.30.5 及更早）内置旧公钥，无法自动升级到新密钥签名的版本，请手动下载安装一次 1.32.5+；之后的自更新可正常验签安装。
-- 发布：设置环境变量 `STACKDECK_SIGNING_PRIVATE_KEY` 指向私钥文件或 base64 私钥，再运行 `scripts/release.ps1 -Version x.y.z`。
+- 发布包与更新清单经过签名校验，相关密钥只保存在发布机，不进入仓库。
+- 如旧版本无法自动更新，请手动下载并安装一次最新版本；之后可在软件内正常更新。
+- 发布流程见 `scripts/release.ps1`，版本号需与根 `Cargo.toml` 一致并先写好 `docs/releases/v<版本>.md`。

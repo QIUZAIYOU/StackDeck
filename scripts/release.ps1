@@ -12,6 +12,8 @@ $rootCargo = (Select-String -LiteralPath 'Cargo.toml' -Pattern '^version = "([^"
 if ($rootCargo -ne $Version) { throw "Version mismatch: Cargo.toml=$rootCargo want $Version" }
 $notesPath = Join-Path $Root "docs/releases/v$Version.md"
 if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) { throw "Write release notes first: $notesPath" }
+$notesText = Get-Content -Raw -Encoding UTF8 -LiteralPath $notesPath
+if ($notesText -match '(?i)minisign|SIGNING_PRIVATE_KEY|SIGNING_KEY|TAURI_SIGNING|私钥|公钥|密钥|pubkey|-----BEGIN|[0-9A-Fa-f]{16}') { throw 'Release notes contain sensitive/internal signing details (forbidden) - keep them simple and user-facing' }
 
 node scripts/check-no-flash.mjs
 if ($LASTEXITCODE -ne 0) { throw 'bare Command::new without CREATE_NO_WINDOW found' }
