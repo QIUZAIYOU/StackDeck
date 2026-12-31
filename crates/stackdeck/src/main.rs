@@ -1289,7 +1289,6 @@ fn main() -> Result<(), cpui::Error> {
         .locale(Locale::zh_cn())
         .themes(theme::light(), theme::dark())
         .appearance(appearance)
-        .app_id("com.stackdeck.app")
         .keymap(Keymap::new().bind("mod-k", Command::Search));
     if start_hidden { options = options.visible(false); }
     if let Ok(icon) = Bitmap::from_png(include_bytes!("../assets/icon-128.png")) { options = options.icon(icon); }

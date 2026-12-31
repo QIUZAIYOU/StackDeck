@@ -38,6 +38,7 @@ pub struct SourcesState {
     /// 网页源「绑定程序」选择器：当前正在绑定的网页源 id 与搜索词
     pub bind_web_id: String,
     pub bind_query: String,
+    pub web_more: Option<String>,
     /// 单个更新源编辑对话框的草稿字段
     pub edit_kind: String,
     pub edit_id: String,
@@ -613,42 +614,46 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
         ui.scroll().w_fill().max_h(460.0).children(|ui| {
             ui.column().w_fill().gap(8.0).children(|ui| {
                 for (id, name, url, local, latest, reason, status, bound) in &rows {
-                    let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false; let mut edit = false;
+                    let mut check = false; let mut remove = false; let mut open_page = false; let mut bind = false; let mut dl_track = false; let mut edit = false; let mut toggle_more = false;
                     let t = ui.theme();
                     let failed = status == "error" || needs_attention(status);
                     let has_update = !failed && updates::is_newer(local, latest);
                     let (status_label, status_tone) = if failed { ("核对失败", Tone::Danger) } else if has_update { ("有更新", Tone::Ok) } else { ("已是最新", Tone::Neutral) };
                     let local_text = if local.is_empty() { "—" } else { local.as_str() };
                     let latest_text = if latest.is_empty() { "—" } else { latest.as_str() };
+                    let open_more = app.sources.web_more.as_deref() == Some(id.as_str());
                     ui.key(id, |ui| {
-                        ui.container(Style::column().w_fill().gap(8.0).px(14.0).py(14.0).bg(t.surface).border(1.0, t.border).rounded(11.0)).children(|ui| {
-                            ui.container(Style::row().w_fill().gap(10.0).items_start()).children(|ui| {
-                                ui.container(Style::row().w(34.0).h(34.0).center().rounded(9.0).bg(t.muted)).children(|ui| { let _ = ui.icon(IconName::Globe).size(18.0); });
-                                ui.column().w_fill().gap(4.0).children(|ui| {
-                                    ui.row().w_fill().gap(6.0).items_center().children(|ui| { ui.text(name).font_semibold(); tag(ui, "网页", Tone::Neutral); });
-                                    ui.text(super::wrap_long(url)).text_sm().muted().w_fill();
-                                    ui.text(super::wrap_long(bound)).text_size(11.0).muted().w_fill();
+                        ui.container(Style::column().w_fill().gap(6.0).px(12.0).py(10.0).bg(t.surface).border(1.0, t.border).rounded(10.0)).children(|ui| {
+                            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                                ui.container(Style::row().w(30.0).h(30.0).center().rounded(8.0).bg(t.muted)).children(|ui| { let _ = ui.icon(IconName::Globe).size(16.0); });
+                                ui.column().w_fill().gap(1.0).children(|ui| {
+                                    ui.row().gap(6.0).items_center().children(|ui| { let _ = ui.text(name).font_semibold().truncate(); tag(ui, "网页", Tone::Neutral); });
+                                    ui.text(super::wrap_long(url)).text_size(11.0).muted().w_fill().truncate();
                                 });
+                                super::version_chip(ui, &format!("{} → {}", local_text, latest_text), updates::is_newer(local, latest));
                                 web_status(ui, status_label, status_tone);
                             });
-                            ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-                            ui.row().w_fill().gap(8.0).items_center().flex_wrap().justify_between().children(|ui| {
-                                ui.row().gap(6.0).items_center().flex_wrap().children(|ui| {
-                                    super::version_chip(ui, &format!("{} → {}", local_text, latest_text), updates::is_newer(local, latest));
-                                    ui.text(format!("本地 {} → 源上 {}", local_text, latest_text)).text_sm().muted();
-                                });
-                                ui.row().gap(4.0).items_center().flex_wrap().children(|ui| {
-                                    if ui.button("核对").small().outline().clicked() { check = true; }
-                                    if ui.button("下载并追踪安装").small().primary().clicked() { dl_track = true; }
-                                    if ui.button("打开页面").small().outline().clicked() { open_page = true; }
+                            ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+                                ui.text(if bound.is_empty() { "未绑定程序" } else { bound }).text_size(11.0).muted().truncate();
+                                ui.spacer();
+                                if ui.button("核对").small().outline().clicked() { check = true; }
+                                if ui.button("下载并追踪安装").small().primary().clicked() { dl_track = true; }
+                                if ui.button("打开页面").small().outline().clicked() { open_page = true; }
+                                if ui.button(if open_more { "收起" } else { "更多" }).small().ghost().clicked() { toggle_more = true; }
+                            });
+                            if open_more {
+                                ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
+                                ui.row().w_fill().gap(6.0).items_center().children(|ui| {
                                     if ui.button("绑定程序").small().outline().clicked() { bind = true; }
                                     if ui.button("编辑").small().outline().clicked() { edit = true; }
                                     if ui.button("移除").small().ghost().icon(IconName::Trash).clicked() { remove = true; }
+                                    ui.spacer();
+                                    if !reason.is_empty() { ui.text(super::wrap_long(reason)).text_size(11.0).muted().truncate(); }
                                 });
-                            });
-                            if !reason.is_empty() { ui.text(super::wrap_long(reason)).text_size(11.0).muted().w_fill(); }
+                            }
                         });
                     });
+                    if toggle_more { app.sources.web_more = if open_more { None } else { Some(id.clone()) }; }
                     if open_page { stackcore::util::open_url(url); }
                     if bind {
                         app.sources.bind_web_id = id.clone();
