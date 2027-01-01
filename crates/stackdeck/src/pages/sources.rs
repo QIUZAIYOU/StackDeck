@@ -814,14 +814,18 @@ fn source_card(
                 tag(ui, label, tone);
             });
             ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-            ui.row().w_fill().flex_wrap().gap(6.0).items_center().children(|ui| {
-                ui.text(c.version).mono().text_size(12.0).text_color(super::ink2(&t));
+            // 操作行固定单行：版本过长时先收缩并省略，meta 次之，按钮永不换行，保证同一行卡片等高。
+            ui.row().w_fill().gap(6.0).items_center().children(|ui| {
+                let _ = ui.text(c.version).mono().text_size(12.0).text_color(super::ink2(&t)).truncate().layout_priority(-1.0);
                 ui.spacer();
-                if let Some(meta) = c.meta { ui.text(meta).text_sm().muted(); }
+                if let Some(meta) = c.meta { let _ = ui.text(meta).text_sm().muted().truncate(); }
                 actions(ui);
             });
             expanded(ui);
-            ui.text(super::wrap_long(c.bottom)).text_size(12.0).muted().w_fill();
+            // 底部说明固定为一行高度并省略溢出文本，避免长原因/错误把卡片撑高。
+            ui.container(Style::row().w_fill().h(18.0).items_center()).children(|ui| {
+                let _ = ui.text(super::wrap_long(c.bottom)).text_size(12.0).muted().w_fill().truncate();
+            });
         });
     });
 }
