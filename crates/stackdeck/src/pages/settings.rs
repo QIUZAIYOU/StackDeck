@@ -417,8 +417,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         setting_row(ui, "下载代理", "更新源 API 与资产下载使用的代理，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080；留空直连或使用系统环境。", |ui| {
                             ui.text_input(&mut app.settings_page.draft.proxy_url).w(260.0).placeholder("http://127.0.0.1:7890");
                         });
-                        setting_row(ui, "GitHub 镜像", "只改写 github.com 资产下载地址，例如 https://ghproxy.net；API 核对仍走 GitHub。使用镜像时不会向第三方发送令牌。", |ui| {
-                            ui.text_input(&mut app.settings_page.draft.mirror_url).w(260.0).placeholder("https://mirror.example.com");
+                        setting_row(ui, "GitHub 镜像", "直连失败后自动依次尝试内置镜像（ghproxy.chenshaowen.com、gh.monlor.com、ghproxy.io、gh-proxy.com 等）；这里填写的镜像前缀会排在内置镜像之前，例如 https://ghproxy.chenshaowen.com/。镜像只用于下载，不会收到 GitHub 令牌。", |ui| {
+                            ui.text_input(&mut app.settings_page.draft.mirror_url).w(260.0).placeholder("https://ghproxy.chenshaowen.com/");
                         });
                     });
                     anchor_card(ui, target, 8, &mut positions, card_vis[8], "桌面通知", "", |ui| {

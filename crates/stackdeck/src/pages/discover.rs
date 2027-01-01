@@ -689,14 +689,31 @@ fn collection_row(ui: &mut Ui<'_>, icon: IconName, label: &str, count: usize, on
 }
 
 fn probe_mirrors() -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (key, url) in [("direct", "https://github.com"), ("ghfast", "https://ghfast.top"), ("ghproxy", "https://gh-proxy.com")] {
-        let start = Instant::now();
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
-        match agent.get(url).header("User-Agent", "StackDeck").call() {
-            Ok(_) => out.push((key.to_string(), format!("{} ms", start.elapsed().as_millis()))),
-            Err(_) => out.push((key.to_string(), "不可用".to_string())),
+    use std::sync::Mutex;
+    let raw = "https://raw.githubusercontent.com/github/gitignore/main/README.md";
+    let mut keys: Vec<(String, String)> = vec![("direct".to_string(), "https://github.com".to_string())];
+    for m in stackcore::updates::GITHUB_MIRRORS {
+        keys.push((m.key.to_string(), format!("{}{}", m.prefix, raw)));
+    }
+    let results: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for (key, url) in &keys {
+            let results = &results;
+            let (key, url) = (key.clone(), url.clone());
+            scope.spawn(move || {
+                let start = Instant::now();
+                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(4))).http_status_as_error(false).build().into();
+                let ok = agent.get(&url).header("User-Agent", "StackDeck").call().map(|r| r.status().as_u16() < 400).unwrap_or(false);
+                let text = if ok { format!("{} ms", start.elapsed().as_millis()) } else { "不可用".to_string() };
+                if let Ok(mut g) = results.lock() { g.push((key, text)); }
+            });
         }
+    });
+    let mut got = results.into_inner().unwrap_or_default();
+    let mut out = Vec::new();
+    for (k, _) in &keys {
+        if let Some(pos) = got.iter().position(|(gk, _)| gk == k) { out.push(got.remove(pos)); }
+        else { out.push((k.clone(), "不可用".to_string())); }
     }
     out
 }
@@ -767,25 +784,29 @@ fn sidebar(app: &mut AppState, ui: &mut Ui<'_>) {
         }
         if let Some(repo) = open { let tx = app.tx.clone(); open_detail(ui, &tx, &mut app.discover, &repo); }
     });
-    // 下载镜像（对齐设计稿：镜像清单 + 单选 + 测速；选择即时保存）
+    // 下载镜像：直连优先，失败后按顺序切换内置镜像；选中的镜像排在内置镜像之前
     let mirror = app.db.settings.mirror_url.trim().trim_end_matches('/').to_string();
-    let selected_mirror = if mirror.is_empty() { "direct" }
-        else if mirror.starts_with("https://ghfast.top") { "ghfast" }
-        else if mirror.starts_with("https://gh-proxy.com") { "ghproxy" }
-        else { "custom" };
+    let matched_mirror = stackcore::updates::GITHUB_MIRRORS.iter().find(|m| !mirror.is_empty() && mirror.starts_with(m.prefix.trim_end_matches('/')));
+    let selected_mirror = if mirror.is_empty() { "auto".to_string() }
+        else if let Some(m) = matched_mirror { m.key.to_string() }
+        else { "custom".to_string() };
+    let mirrors_all = stackcore::updates::GITHUB_MIRRORS;
     super::card(ui, "下载镜像", "仅加速，仍校验", |ui| {
         let latency = app.discover.mirror_latency.clone();
         let mut pick: Option<String> = None;
-        let rows: [(&str, &str, Option<(&str, Tone)>, &str); 4] = [
-            ("direct", "", Some(("官方", Tone::Ok)), "release-assets.githubusercontent.com"),
-            ("ghfast", "https://ghfast.top/", Some(("社区", Tone::Warn)), "{url} 代理模板"),
-            ("ghproxy", "https://gh-proxy.com/", Some(("社区", Tone::Warn)), "{url} 代理模板"),
-            ("custom", "", None, "使用 {url} / {owner} / {repo} / {ref} / {path}"),
+        let rows: Vec<(&str, &str, Option<(&str, Tone)>, String)> = vec![
+            ("auto", "", Some(("推荐", Tone::Ok)), "直连优先；失败后依次尝试内置镜像".to_string()),
+            (mirrors_all[0].key, mirrors_all[0].prefix, Some(("社区", Tone::Warn)), mirrors_all[0].note.to_string()),
+            (mirrors_all[1].key, mirrors_all[1].prefix, Some(("社区", Tone::Warn)), mirrors_all[1].note.to_string()),
+            (mirrors_all[2].key, mirrors_all[2].prefix, Some(("社区", Tone::Warn)), mirrors_all[2].note.to_string()),
+            (mirrors_all[3].key, mirrors_all[3].prefix, Some(("社区", Tone::Warn)), mirrors_all[3].note.to_string()),
+            ("custom", "", None, "设置里的自定义前缀排在内置镜像之前".to_string()),
         ];
-        let names = ["直连 GitHub", "ghfast.top", "gh-proxy.com", "自定义模板"];
+        let names = ["自动切换", mirrors_all[0].name, mirrors_all[1].name, mirrors_all[2].name, mirrors_all[3].name, "自定义模板"];
         for (i, (key, prefix, badge, sub)) in rows.iter().enumerate() {
             let on = selected_mirror == *key;
             let lat = if *key == "custom" { if on { "自定义".to_string() } else { "未配置".to_string() } }
+                else if *key == "auto" { latency.get("direct").cloned().map(|v| format!("直连 {}", v)).unwrap_or_else(|| "自动".to_string()) }
                 else { latency.get(*key).cloned().unwrap_or_else(|| "— ms".to_string()) };
             if mirror_row(ui, names[i], *badge, sub, &lat, on) {
                 if *key == "custom" { open_network_settings(app); } else { pick = Some(prefix.to_string()); }
@@ -801,19 +822,16 @@ fn sidebar(app: &mut AppState, ui: &mut Ui<'_>) {
             }
             if ui.button("镜像设置").outline().small().clicked() { open_settings = true; }
             ui.spacer();
-            let now = match selected_mirror {
-                "direct" => "直连 GitHub（官方）".to_string(),
-                "ghfast" => "ghfast.top".to_string(),
-                "ghproxy" => "gh-proxy.com".to_string(),
-                _ => format!("自定义（{}）", if mirror.is_empty() { "未配置" } else { &mirror }),
-            };
+            let now = if selected_mirror == "auto" { "自动（直连优先，失败切换镜像）".to_string() }
+                else if selected_mirror == "custom" { format!("自定义（{}）", if mirror.is_empty() { "未配置" } else { &mirror }) }
+                else { matched_mirror.map(|m| format!("直连优先，失败先试 {}", m.name)).unwrap_or_else(|| "自动".to_string()) };
             ui.text(super::wrap_long(&format!("当前：{}", now))).text_size(11.5).muted().truncate();
         });
-        ui.text("下载仍按 GitHub Release 提供的 SHA-256 与 Windows 代码签名核对；镜像失败会自动回落到直连。").text_sm().muted();
+        ui.text("下载仍按 GitHub Release 提供的 SHA-256 与 Windows 代码签名核对；直连失败后自动依次尝试内置镜像，镜像不会收到 GitHub 令牌。").text_sm().muted();
         if let Some(v) = pick {
             app.db.settings.mirror_url = v.clone();
             if app.settings_page.synced { app.settings_page.draft.mirror_url = v.clone(); }
-            let label = if v.is_empty() { "已切换为直连 GitHub".to_string() } else { format!("已切换下载镜像：{}", v.trim_end_matches('/')) };
+            let label = if v.is_empty() { "已切换为自动切换镜像".to_string() } else { format!("已设为直连失败后优先尝试：{}", v.trim_end_matches('/')) };
             crate::spawn_job(ui, &app.tx, move || {
                 let mut db = stackcore::store::load();
                 db.settings.mirror_url = v;
@@ -1326,7 +1344,7 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 }
                 // 下载源行：展示当前源，就地更换（跳到网络与下载设置）
                 let mirror = app.db.settings.mirror_url.trim().trim_end_matches('/').to_string();
-                let source_text = if mirror.is_empty() { "直连 GitHub（官方）".to_string() } else { format!("镜像 {}", mirror) };
+                let source_text = if mirror.is_empty() { "直连优先；失败自动切换内置镜像".to_string() } else { format!("直连优先；失败先试 {}", mirror) };
                 let mut change_source = false;
                 {
                     let (ink, muted) = (super::ink2(&t), t.muted_foreground);
@@ -1336,7 +1354,7 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                         if ui.button("更换").link().clicked() { change_source = true; }
                     });
                 }
-                crate::pages::kv(ui, "镜像策略", if mirror.is_empty() { "直连；可在设置里配置加速镜像" } else { "镜像优先，失败自动回直连" });
+                crate::pages::kv(ui, "镜像策略", "直连失败后依次尝试 ghproxy.chenshaowen.com、gh.monlor.com、ghproxy.io、gh-proxy.com 等镜像");
                 crate::pages::kv(ui, "完整性", "SHA-256 对照 GitHub digest");
                 crate::pages::kv(ui, "签名", "Windows 代码签名 · 发布者匹配");
                 crate::pages::kv(ui, "读取状态", &format!("采集于 {} · {}", if item.fetched_at == 0 { "—".to_string() } else { item.fetched_at.to_string() }, if item.error.is_empty() { "正常" } else { &item.error }));

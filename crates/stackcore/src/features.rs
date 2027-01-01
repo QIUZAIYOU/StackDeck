@@ -681,8 +681,8 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
     let dest_dir = store::repo_path(); std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
     set_download_progress(id, "downloading", 0, None, true);
-    let sha = match crate::updates::download_asset_with_progress(&src.asset_url, &dest_dir, &name, token.as_deref(), |downloaded, total| set_download_progress(id, "downloading", downloaded, total, true)) {
-        Ok(sha) => sha,
+    let (sha, via) = match crate::updates::download_asset_with_progress_ex(&src.asset_url, &dest_dir, &name, token.as_deref(), |downloaded, total| set_download_progress(id, "downloading", downloaded, total, true)) {
+        Ok(v) => v,
         Err(e) => { set_download_progress(id, "error", 0, None, false); crate::diagnostics::error("download", &format!("{} 下载 {} 失败：{e}", src.program, src.asset)); return Err(e); }
     };
     let path = dest_dir.join(&name);
@@ -717,12 +717,12 @@ pub fn download_update(id: &str) -> Result<Value, String> {
         s.reason = if digest_ok { format!("安装包已下载；SHA-256 与仓库一致（{}）", &sha[..sha.len().min(12)]) } else { "安装包已下载；仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截".into() };
     }
     let now = util::now_unix();
-    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if digest_ok || !digest_available { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 仓库摘要 {} · 完整性 {} · Windows 签名 {}：{} · 代理 {} · 镜像 {}", name, util::human_size(size), sha, if digest_available { expected.as_str() } else { "未提供" }, integrity_status, if verify { win_status.as_str() } else { "Off" }, win_detail, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, if cfg.mirror_url.is_empty() { "直连" } else { &cfg.mirror_url }), undo: None, rollback_state: "none".into() });
+    store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-download"), created: now, title: format!("下载 {} {}", src.program, src.latest_version), action: "download".into(), program: src.program.clone(), result: if digest_ok || !digest_available { "ok".into() } else { "warn".into() }, detail: format!("{} · {} · SHA-256 {} · 仓库摘要 {} · 完整性 {} · Windows 签名 {}：{} · 代理 {} · 下载源 {}", name, util::human_size(size), sha, if digest_available { expected.as_str() } else { "未提供" }, integrity_status, if verify { win_status.as_str() } else { "Off" }, win_detail, if cfg.proxy_url.is_empty() { "直连" } else { &cfg.proxy_url }, via), undo: None, rollback_state: "none".into() });
     store::save(&db)?;
     let keep = cfg.repo_keep.clamp(1, 20) as usize; let _ = prune_repo(keep); let _ = enforce_repo_cap(cfg.repo_max_mb);
     set_download_progress(id, "done", size, Some(size.max(1)), false);
     let message = if digest_ok { "下载完成，SHA-256 与仓库提供的摘要一致，可以升级" } else { "下载完成，仓库未提供 SHA-256 摘要，已跳过 Windows 签名拦截，可以升级" };
-    Ok(json!({"ok":ready,"file":name,"sha256":sha,"expected_sha256":expected,"digest_available":digest_available,"digest_ok":digest_ok,"signed":signed,"verified":true,"policy":if digest_ok { "sha256" } else { "unsigned-allowed" },"signature_status":integrity_status,"signature_detail":integrity_detail,"windows_signature_status":win_status,"windows_signature_detail":win_detail,"message":message}))
+    Ok(json!({"ok":ready,"file":name,"sha256":sha,"expected_sha256":expected,"digest_available":digest_available,"digest_ok":digest_ok,"signed":signed,"verified":true,"policy":if digest_ok { "sha256" } else { "unsigned-allowed" },"signature_status":integrity_status,"signature_detail":integrity_detail,"windows_signature_status":win_status,"windows_signature_detail":win_detail,"via":via,"message":message}))
 }
 
 /// 运行已经下载并核对过的安装包。GitHub 发布包以 SHA-256 摘要为准，Windows 签名仅记录不拦截；支持 MSI 静默安装和 NSIS/常见 /S 静默参数的 EXE。

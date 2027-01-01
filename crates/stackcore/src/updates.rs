@@ -331,64 +331,178 @@ fn www_host_fallback(url: &str, err: &str) -> Option<String> {
     Some(format!("https://{}{}", www, tail))
 }
 
-/// 流式下载并回调进度：on_progress(已下载字节, 总字节[Content-Length 未知时为 None])。
-pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>, mut on_progress: F) -> std::result::Result<String, String> {
+/// 实测可用的 GitHub 下载镜像前缀（2026-01 北京阿里云线路）。
+#[derive(Clone, Copy, Debug)]
+pub struct GithubMirror {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub prefix: &'static str,
+    pub note: &'static str,
+}
+
+/// 镜像按实测速度与稳定性排序；ghproxy.net 在本机超时，放在最后备用。
+pub const GITHUB_MIRRORS: &[GithubMirror] = &[
+    GithubMirror { key: "ghproxy-chenshaowen", name: "ghproxy.chenshaowen.com", prefix: "https://ghproxy.chenshaowen.com/", note: "Release 下载约 2.2 MB/s" },
+    GithubMirror { key: "gh-monlor", name: "gh.monlor.com", prefix: "https://gh.monlor.com/", note: "Release 下载约 2.0 MB/s" },
+    GithubMirror { key: "ghproxy-io", name: "ghproxy.io", prefix: "https://ghproxy.io/", note: "Release 下载约 1.6 MB/s" },
+    GithubMirror { key: "gh-proxy", name: "gh-proxy.com", prefix: "https://gh-proxy.com/", note: "raw 最快，大文件偏慢" },
+    GithubMirror { key: "gh-proxy-hk", name: "hk.gh-proxy.com", prefix: "https://hk.gh-proxy.com/", note: "gh-proxy 分流节点" },
+    GithubMirror { key: "gh-proxy-edgeone", name: "edgeone.gh-proxy.com", prefix: "https://edgeone.gh-proxy.com/", note: "gh-proxy 分流节点" },
+    GithubMirror { key: "ghproxy-net", name: "ghproxy.net", prefix: "https://ghproxy.net/", note: "备用通道" },
+];
+
+/// 已确认失效或触发限流的镜像主机；旧设置里残留的也会被跳过。
+const DEAD_MIRROR_HOSTS: &[&str] = &["ghfast.top", "mirror.ghproxy.com", "ghproxy.com", "hub.gitmirror.com", "ghproxy.cc", "github.moeyy.xyz", "kkgithub.com", "bgithub.xyz", "ghproxy.cxkpro.top", "gh.ddlc.top"];
+
+fn mirror_prefix_dead(prefix: &str) -> bool {
+    let l = prefix.to_lowercase();
+    DEAD_MIRROR_HOSTS.iter().any(|h| l.contains(h))
+}
+
+fn is_github_download_url(url: &str) -> bool {
+    url.starts_with("https://github.com/") || url.starts_with("https://raw.githubusercontent.com/") || url.starts_with("https://codeload.github.com/")
+}
+
+fn mirror_join(prefix: &str, url: &str) -> String {
+    let p = prefix.trim().trim_end_matches('/');
+    if p.contains("{url}") { p.replace("{url}", url) } else { format!("{}/{}", p, url) }
+}
+
+/// raw.githubusercontent.com 的地址可转成 jsDelivr 的 gh 路径（仅 raw 小文件，不用于 Release 二进制）。
+fn jsdelivr_raw_candidates(url: &str) -> Vec<String> {
+    let Some(rest) = url.strip_prefix("https://raw.githubusercontent.com/") else { return Vec::new(); };
+    let parts: Vec<&str> = rest.splitn(4, '/').collect();
+    if parts.len() < 4 || parts.iter().any(|p| p.is_empty()) { return Vec::new(); }
+    let (owner, repo, git_ref, path) = (parts[0], parts[1], parts[2], parts[3]);
+    ["https://cdn.jsdelivr.net/gh/", "https://fastly.jsdelivr.net/gh/", "https://gcore.jsdelivr.net/gh/"]
+        .iter().map(|base| format!("{base}{owner}/{repo}@{git_ref}/{path}")).collect()
+}
+
+/// 下载候选：直连在前，随后是首选镜像、内置镜像，raw 地址最后追加 jsDelivr。
+/// 返回 (来源标签, URL, 是否镜像)；镜像请求永远不会携带 GitHub 令牌。
+fn download_candidates(url: &str) -> Vec<(String, String, bool)> {
+    let preferred = crate::store::load().settings.mirror_url.trim().to_string();
+    download_candidates_with(url, &preferred)
+}
+
+/// 同 download_candidates，但首选镜像由调用方给出（便于测试）。
+fn download_candidates_with(url: &str, preferred_raw: &str) -> Vec<(String, String, bool)> {
+    let mut out = vec![("直连".to_string(), url.to_string(), false)];
+    if !is_github_download_url(url) { return out; }
+    let preferred = preferred_raw.trim().to_string();
+    let mut seen: Vec<String> = Vec::new();
+    let mut add_prefix = |out: &mut Vec<(String, String, bool)>, seen: &mut Vec<String>, label: String, prefix: &str| {
+        let p = prefix.trim().trim_end_matches('/').to_string();
+        if p.is_empty() || mirror_prefix_dead(&p) { return; }
+        let norm = p.to_lowercase();
+        if seen.contains(&norm) || norm == "https://github.com" || norm == "https://raw.githubusercontent.com" { return; }
+        seen.push(norm);
+        out.push((label, mirror_join(&p, url), true));
+    };
+    if !preferred.is_empty() {
+        let host = preferred.trim_end_matches('/').rsplit('/').next().unwrap_or("首选镜像").to_string();
+        let host = if host.contains('{') || host.is_empty() { "首选镜像".to_string() } else { host };
+        add_prefix(&mut out, &mut seen, host, &preferred);
+    }
+    for m in GITHUB_MIRRORS { add_prefix(&mut out, &mut seen, m.name.to_string(), m.prefix); }
+    if url.starts_with("https://raw.githubusercontent.com/") {
+        let labels = ["cdn.jsdelivr.net", "fastly.jsdelivr.net", "gcore.jsdelivr.net"];
+        for (i, u) in jsdelivr_raw_candidates(url).into_iter().enumerate() {
+            out.push((labels[i].to_string(), u, true));
+        }
+    }
+    out
+}
+
+/// 流式下载并回调进度；直连失败时按顺序切换首选镜像与内置镜像重试。
+/// 返回 (sha256, 实际使用的下载来源标签)。
+pub fn download_asset_with_progress_ex<F: FnMut(u64, Option<u64>)>(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>, mut on_progress: F) -> std::result::Result<(String, String), String> {
     std::fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let dest = dest_dir.join(file_name);
-    let agent = download_agent();
-    let mirror = crate::store::load().settings.mirror_url.trim().trim_end_matches('/').to_string();
-    // shortcut: 镜像只改写 github.com 资产地址；第三方镜像拿不到令牌，避免把凭据交给镜像。
-    let via_mirror = !mirror.is_empty() && url.starts_with("https://github.com/");
-    let final_url = if via_mirror { format!("{}/{}", mirror, url) } else { url.to_string() };
-    let mut req = agent.get(&final_url).header("User-Agent", USER_AGENT);
-    if !via_mirror { if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); } }
-    let mut resp = match req.call() {
-        Ok(r) => r,
-        Err(first) => {
-            let first_msg = first.to_string();
-            if let Some(alt) = www_host_fallback(&final_url, &first_msg) {
-                let mut retry = agent.get(&alt).header("User-Agent", USER_AGENT);
-                if let Some(t) = token.filter(|t| !t.is_empty()) { retry = retry.header("Authorization", &format!("Bearer {}", t)); }
-                retry.call().map_err(|e| format!("下载失败: {}", e))?
-            } else {
-                return Err(format!("下载失败: {}", first_msg));
-            }
-        }
-    };
-    if !resp.status().is_success() { return Err(format!("下载失败：HTTP {}", resp.status().as_u16())); }
-    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()).filter(|n| *n > 0);
-    // 流式写盘，不受 ureq read_to_vec 默认 10MB 响应上限影响；限制总大小，失败时清理临时文件。
-    use std::io::{Read, Write};
     let tmp = dest_dir.join(format!(".{}.part", file_name));
-    let mut file = std::fs::File::create(&tmp).map_err(|e| format!("无法创建临时下载文件：{e}"))?;
-    let mut reader = resp.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1);
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut copied = 0u64;
-    on_progress(0, total);
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(format!("下载中断：{e}")); }
-        };
-        copied += n as u64;
-        if copied > MAX_DOWNLOAD_BYTES {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("安装包超过下载大小上限（{}）", util::human_size(MAX_DOWNLOAD_BYTES)));
-        }
-        if let Err(e) = file.write_all(&buf[..n]) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(format!("写入安装包失败：{e}"));
-        }
-        on_progress(copied, total);
-    }
-    drop(file);
-    let _ = std::fs::remove_file(&dest);
-    if let Err(e) = std::fs::rename(&tmp, &dest) {
+    let agent = download_agent();
+    let candidates = download_candidates(url);
+    let mut errors: Vec<String> = Vec::new();
+    for (label, candidate_url, via_mirror) in candidates {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("保存安装包失败：{e}"));
+        let mut req = agent.get(&candidate_url).header("User-Agent", USER_AGENT);
+        if !via_mirror {
+            if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {}", t)); }
+        }
+        let mut resp = match req.call() {
+            Ok(r) => r,
+            Err(first) => {
+                let first_msg = first.to_string();
+                let alt = if via_mirror { None } else { www_host_fallback(&candidate_url, &first_msg) };
+                if let Some(alt_url) = alt {
+                    let mut retry = agent.get(&alt_url).header("User-Agent", USER_AGENT);
+                    if let Some(t) = token.filter(|t| !t.is_empty()) { retry = retry.header("Authorization", &format!("Bearer {}", t)); }
+                    match retry.call() { Ok(r) => r, Err(e) => { errors.push(format!("{label}：{e}")); continue; } }
+                } else {
+                    errors.push(format!("{label}：{first_msg}"));
+                    continue;
+                }
+            }
+        };
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            errors.push(format!("{label}：HTTP {status}"));
+            // 404 等明确客户端错误对后续镜像同样无效，直接结束；408/429 与 5xx 继续尝试。
+            if (400..500).contains(&status) && status != 408 && status != 429 { break; }
+            continue;
+        }
+        let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()).filter(|n| *n > 0);
+        use std::io::{Read, Write};
+        let mut file = match std::fs::File::create(&tmp) {
+            Ok(f) => f,
+            Err(e) => { errors.push(format!("{label}：无法创建临时下载文件：{e}")); continue; }
+        };
+        let mut reader = resp.body_mut().as_reader().take(MAX_DOWNLOAD_BYTES + 1);
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut copied = 0u64;
+        on_progress(0, total);
+        let mut failed: Option<String> = None;
+        loop {
+            let n = match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => { failed = Some(format!("下载中断：{e}")); break; }
+            };
+            copied += n as u64;
+            if copied > MAX_DOWNLOAD_BYTES {
+                failed = Some(format!("安装包超过下载大小上限（{}）", util::human_size(MAX_DOWNLOAD_BYTES)));
+                break;
+            }
+            if let Err(e) = file.write_all(&buf[..n]) { failed = Some(format!("写入安装包失败：{e}")); break; }
+            on_progress(copied, total);
+        }
+        drop(file);
+        if let Some(e) = failed {
+            let _ = std::fs::remove_file(&tmp);
+            if e.starts_with("安装包超过下载大小上限") { return Err(e); }
+            errors.push(format!("{label}：{e}"));
+            continue;
+        }
+        let _ = std::fs::remove_file(&dest);
+        if let Err(e) = std::fs::rename(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            errors.push(format!("{label}：保存安装包失败：{e}"));
+            continue;
+        }
+        let sha = util::sha256_file(&dest).map_err(|e| e.to_string())?;
+        return Ok((sha, label));
     }
-    util::sha256_file(&dest).map_err(|e| e.to_string())
+    let _ = std::fs::remove_file(&tmp);
+    if errors.is_empty() { return Err("下载失败：没有可用的下载地址".into()); }
+    let tried_mirrors = errors.iter().any(|e| !e.starts_with("直连："));
+    let summary = if errors.len() > 3 { format!("{}；……共尝试 {} 个来源", errors[..3].join("；"), errors.len()) }
+        else { errors.join("；") };
+    Err(format!("下载失败（已尝试直连{}）：{summary}", if tried_mirrors { "与镜像" } else { "" }))
+}
+
+/// 流式下载并回调进度：on_progress(已下载字节, 总字节[Content-Length 未知时为 None])。
+pub fn download_asset_with_progress<F: FnMut(u64, Option<u64>)>(url: &str, dest_dir: &std::path::Path, file_name: &str, token: Option<&str>, on_progress: F) -> std::result::Result<String, String> {
+    download_asset_with_progress_ex(url, dest_dir, file_name, token, on_progress).map(|(sha, _)| sha)
 }
 
 /// 从程序信息猜 GitHub 仓库（自动发现的粗糙版）
@@ -632,4 +746,54 @@ mod tests {
         assert_eq!(installed_version_for(&git, &programs), None);
     }
 
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    #[test]
+    fn candidates_try_direct_then_builtin_mirrors_in_order() {
+        let release = "https://github.com/cli/cli/releases/download/v2.65.0/gh_2.65.0_linux_amd64.tar.gz";
+        let c = download_candidates_with(release, "");
+        assert_eq!(c[0].0, "直连");
+        assert!(!c[0].2);
+        assert_eq!(c[1].0, "ghproxy.chenshaowen.com");
+        assert_eq!(c[1].1, format!("https://ghproxy.chenshaowen.com/{release}"));
+        assert!(c[1].2);
+        assert_eq!(c[2].0, "gh.monlor.com");
+        assert_eq!(c[3].0, "ghproxy.io");
+        assert_eq!(c[4].0, "gh-proxy.com");
+        // Release 二进制不加 jsDelivr
+        assert!(c.iter().all(|(label, _, _)| !label.contains("jsdelivr")));
+    }
+
+    #[test]
+    fn preferred_mirror_comes_first_and_dead_mirrors_are_skipped() {
+        let url = "https://github.com/a/b/releases/download/v1/x.exe";
+        let c = download_candidates_with(url, "https://gh.monlor.com/");
+        assert_eq!(c[0].0, "直连");
+        assert_eq!(c[1].0, "gh.monlor.com");
+        assert_eq!(c[1].1, format!("https://gh.monlor.com/{url}"));
+        // 内置列表里重复的 gh.monlor.com 不再出现第二次
+        assert_eq!(c.iter().filter(|(_, u, _)| u.starts_with("https://gh.monlor.com/")).count(), 1);
+        let dead = download_candidates_with(url, "https://ghfast.top/");
+        assert_eq!(dead[0].0, "直连");
+        assert!(dead.iter().all(|(label, _, _)| !label.contains("ghfast")));
+        let tpl = download_candidates_with(url, "https://m.example/{url}");
+        assert_eq!(tpl[1].1, format!("https://m.example/{url}"));
+    }
+
+    #[test]
+    fn raw_urls_get_prefix_mirrors_then_jsdelivr_and_non_github_urls_stay_direct() {
+        let raw = "https://raw.githubusercontent.com/github/gitignore/main/README.md";
+        let c = download_candidates_with(raw, "");
+        assert!(c.len() > GITHUB_MIRRORS.len());
+        let labels: Vec<&str> = c.iter().map(|(l, _, _)| l.as_str()).collect();
+        assert!(labels.contains(&"cdn.jsdelivr.net"));
+        assert_eq!(c.last().unwrap().1, "https://gcore.jsdelivr.net/gh/github/gitignore@main/README.md");
+        let other = download_candidates_with("https://example.com/a.exe", "https://gh.monlor.com/");
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].2, false);
+    }
 }
