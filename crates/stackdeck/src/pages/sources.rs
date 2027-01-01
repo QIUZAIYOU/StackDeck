@@ -814,17 +814,17 @@ fn source_card(
                 tag(ui, label, tone);
             });
             ui.container(Style::row().w_fill().h(1.0).bg(super::row_line(&t)));
-            // 操作行固定单行：版本过长时先收缩并省略，meta 次之，按钮永不换行，保证同一行卡片等高。
+            // 操作行固定单行：只放版本号和操作按钮，版本过长时收缩并省略，按钮永不换行。
             ui.row().w_fill().gap(6.0).items_center().children(|ui| {
                 let _ = ui.text(c.version).mono().text_size(12.0).text_color(super::ink2(&t)).truncate().layout_priority(-1.0);
                 ui.spacer();
-                if let Some(meta) = c.meta { let _ = ui.text(meta).text_sm().muted().truncate(); }
                 actions(ui);
             });
             expanded(ui);
-            // 底部说明固定为一行高度并省略溢出文本，避免长原因/错误把卡片撑高。
-            ui.container(Style::row().w_fill().h(18.0).items_center()).children(|ui| {
+            // 底部说明固定一行：左边是说明/原因，右边是核对时间等 meta，避免撑高卡片。
+            ui.container(Style::row().w_fill().h(18.0).items_center().gap(8.0)).children(|ui| {
                 let _ = ui.text(super::wrap_long(c.bottom)).text_size(12.0).muted().w_fill().truncate();
+                if let Some(meta) = c.meta { let _ = ui.text(meta).text_size(12.0).muted().truncate(); }
             });
         });
     });
