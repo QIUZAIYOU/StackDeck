@@ -1243,7 +1243,8 @@ fn detail_ui(app: &mut AppState, ui: &mut Ui<'_>) {
                 });
                 ui.text("历史版本列表由 GitHub Releases 提供；这里展示当前最新发布，完整记录可在 Releases 里查看。").text_sm().muted().w_fill();
             });
-            crate::pages::card(ui, "README", "仓库原文节选 · 只展示与安装有关的部分", |ui| {
+            let readme_sub = if item.readme_variant == "zh" { "中文 README · 只展示与安装有关的部分" } else { "仓库原文节选 · 只展示与安装有关的部分" };
+            crate::pages::card(ui, "README", readme_sub, |ui| {
                 let readme = if item.readme.trim().is_empty() { item.description.clone() } else { item.readme.clone() };
                 let text: String = readme.chars().take(6000).collect();
                 ui.scroll().w_fill().h(280.0).children(|ui| {

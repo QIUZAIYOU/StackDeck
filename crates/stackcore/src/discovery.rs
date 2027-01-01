@@ -177,6 +177,8 @@ pub struct DiscoveryItem {
     #[serde(default)] pub html_url: String,
     #[serde(default)] pub assets: Vec<DiscoveryAsset>,
     #[serde(default)] pub readme: String,
+    /// README 来源：zh = 中文版，default = 仓库默认版本，空 = 尚未按中文偏好读取
+    #[serde(default)] pub readme_variant: String,
     #[serde(default)] pub status: String,
     #[serde(default)] pub error: String,
     #[serde(default)] pub fetched_at: u64,
@@ -625,6 +627,7 @@ fn refresh_item(repo: &str, seed: Option<&DiscoverySeed>, old: Option<DiscoveryI
             item.html_url = chosen["html_url"].as_str().unwrap_or("").to_string();
             item.assets = parse_assets(chosen);
             item.readme = old_clean.as_ref().map(|o| o.readme.clone()).unwrap_or_default();
+            item.readme_variant = old_clean.as_ref().map(|o| o.readme_variant.clone()).unwrap_or_default();
             item.status = "ok".into();
             item.error.clear();
             item
@@ -641,15 +644,115 @@ fn build_agent() -> ureq::Agent {
     builder.build().into()
 }
 
-fn fetch_readme(repo: &str, token: Option<&str>) -> Result<String, String> {
-    let url = format!("https://api.github.com/repos/{repo}/readme");
-    let agent = build_agent();
-    let mut req = agent.get(&url).header("User-Agent", USER_AGENT).header("Accept", "application/vnd.github.raw");
+/// 判断文件名是否中文版 README，返回优先级（数字越小越优先）：0 简体，1 通用 zh，2 CN，3 繁体。
+fn chinese_readme_rank(name: &str) -> Option<u8> {
+    let lower = name.trim().to_lowercase();
+    if lower.is_empty() { return None; }
+    let (base, ext) = match lower.rsplit_once('.') { Some((b, e)) => (b, e), None => (lower.as_str(), "") };
+    if !matches!(ext, "" | "md" | "markdown" | "txt" | "rst" | "text") { return None; }
+    if !base.starts_with("readme") { return None; }
+    let rest = base.trim_start_matches("readme");
+    let norm: String = rest.chars().map(|c| if matches!(c, '_' | '-' | '.' | ' ') { '-' } else { c }).collect();
+    let norm = norm.trim_matches('-');
+    let has = |p: &str| norm == p || norm.starts_with(&format!("{p}-")) || norm.contains(&format!("-{p}-")) || norm.ends_with(&format!("-{p}"));
+    if has("zh-cn") || has("zhcn") || has("zh-hans") || has("zhhans") || norm.contains("chinese") || lower.contains("中文") || norm.contains("简体") { return Some(0); }
+    if has("zh-tw") || has("zh-hk") || has("zh-hant") || has("zhtw") || lower.contains("繁體") || lower.contains("繁体") { return Some(3); }
+    if has("zh") { return Some(1); }
+    if has("cn") || has("china") { return Some(2); }
+    None
+}
+
+/// 路径编码：保留 URL 安全字符与 '/'，其余按 UTF-8 字节转义（中文文件名也能访问）。
+fn encode_path(path: &str) -> String {
+    let mut out = String::new();
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'/') { out.push(b as char); }
+        else { out.push_str(&format!("%{b:02X}")); }
+    }
+    out
+}
+
+/// 列出仓库某个目录（path 为空表示根目录）：(文件名, 仓库内路径, download_url, 是否目录)。
+fn list_github_dir(agent: &ureq::Agent, repo: &str, path: &str, token: Option<&str>) -> Result<Vec<(String, String, String, bool)>, String> {
+    let url = if path.is_empty() { format!("https://api.github.com/repos/{repo}/contents") }
+        else { format!("https://api.github.com/repos/{repo}/contents/{}", encode_path(path)) };
+    let mut req = agent.get(&url).header("User-Agent", USER_AGENT).header("Accept", "application/vnd.github+json");
+    if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {t}")); }
+    let mut resp = req.call().map_err(|e| e.to_string())?;
+    if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+    let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(arr) = v.as_array() {
+        for e in arr {
+            let name = e["name"].as_str().unwrap_or("").to_string();
+            let p = e["path"].as_str().unwrap_or("").to_string();
+            if name.is_empty() || p.is_empty() { continue; }
+            let dl = e["download_url"].as_str().unwrap_or("").to_string();
+            let is_dir = e["type"].as_str() == Some("dir");
+            out.push((name, p, dl, is_dir));
+        }
+    }
+    Ok(out)
+}
+
+/// 在目录条目里挑最好的中文 README：返回 (优先级, 小写路径, 原路径, download_url)。
+fn pick_chinese_readme(entries: &[(String, String, String, bool)]) -> Option<(u8, String, String, String)> {
+    let mut best: Option<(u8, String, String, String)> = None;
+    for (name, path, dl, is_dir) in entries {
+        if *is_dir { continue; }
+        let Some(rank) = chinese_readme_rank(name) else { continue; };
+        let key_lower = path.to_lowercase();
+        let better = match &best { None => true, Some((br, bk, _, _)) => rank < *br || (rank == *br && key_lower.as_str() < bk.as_str()) };
+        if better { best = Some((rank, key_lower, path.clone(), dl.clone())); }
+    }
+    best
+}
+
+/// 在仓库根目录以及 docs/doc/documentation 子目录里寻找中文版 README，返回 (仓库内路径, download_url)。
+fn find_chinese_readme(agent: &ureq::Agent, repo: &str, token: Option<&str>) -> Option<(String, String)> {
+    let root = list_github_dir(agent, repo, "", token).ok()?;
+    let mut best = pick_chinese_readme(&root);
+    if best.is_none() {
+        for (name, path, _, is_dir) in &root {
+            if *is_dir && matches!(name.to_lowercase().as_str(), "docs" | "doc" | "documentation") {
+                if let Ok(sub) = list_github_dir(agent, repo, path, token) {
+                    if let Some(c) = pick_chinese_readme(&sub) { best = Some(c); break; }
+                }
+            }
+        }
+    }
+    best.map(|(_, _, path, dl)| (path, dl))
+}
+
+fn fetch_text(agent: &ureq::Agent, url: &str, accept: &str, token: Option<&str>) -> Result<String, String> {
+    let mut req = agent.get(url).header("User-Agent", USER_AGENT).header("Accept", accept);
     if let Some(t) = token.filter(|t| !t.is_empty()) { req = req.header("Authorization", &format!("Bearer {t}")); }
     let mut resp = req.call().map_err(|e| format!("GitHub README 请求失败：{e}"))?;
     if !resp.status().is_success() { return Err(format!("GitHub README 请求失败：HTTP {}", resp.status().as_u16())); }
     let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
     Ok(body.chars().take(12000).collect())
+}
+
+/// 读取仓库 README：有中文版优先中文版，没有或获取失败时回退默认 README；返回 (正文, "zh"|"default")。
+fn fetch_readme(repo: &str, token: Option<&str>) -> Result<(String, String), String> {
+    let agent = build_agent();
+    if let Some((path, download_url)) = find_chinese_readme(&agent, repo, token) {
+        if !download_url.is_empty() {
+            if let Ok(text) = fetch_text(&agent, &download_url, "application/vnd.github.raw", token) {
+                if !text.trim().is_empty() { return Ok((text, "zh".to_string())); }
+            }
+        }
+        if !path.is_empty() {
+            let api_url = format!("https://api.github.com/repos/{repo}/contents/{}", encode_path(&path));
+            if let Ok(text) = fetch_text(&agent, &api_url, "application/vnd.github.raw", token) {
+                if !text.trim().is_empty() { return Ok((text, "zh".to_string())); }
+            }
+        }
+    }
+    let url = format!("https://api.github.com/repos/{repo}/readme");
+    let text = fetch_text(&agent, &url, "application/vnd.github.raw", token)?;
+    Ok((text, "default".to_string()))
 }
 
 pub fn feed() -> Value {
@@ -762,8 +865,11 @@ pub fn detail(repo: &str) -> Value {
         if refreshed.error.is_empty() || refreshed.latest_version.is_empty() { item = refreshed; }
         else { item.error = refreshed.error; }
     }
-    if item.readme.trim().is_empty() {
-        if let Ok(text) = fetch_readme(repo, token.as_deref()) { item.readme = text; }
+    if item.readme.trim().is_empty() || item.readme_variant.is_empty() {
+        if let Ok((text, variant)) = fetch_readme(repo, token.as_deref()) {
+            item.readme = text;
+            item.readme_variant = variant;
+        }
     }
     if let Some(slot) = cache.items.iter_mut().find(|it| it.repo.eq_ignore_ascii_case(repo)) { *slot = item.clone(); }
     else { cache.items.push(item.clone()); }
@@ -906,5 +1012,35 @@ mod tests {
         assert_eq!(it.license, "MIT");
         assert_eq!(it.html_url, "https://github.com/DEEIX-AI/Winc");
         assert!(!it.icon.is_empty() && !it.tone.is_empty());
+    }
+
+    #[test]
+    fn prefers_simplified_chinese_readme_names() {
+        assert_eq!(chinese_readme_rank("README.zh-CN.md"), Some(0));
+        assert_eq!(chinese_readme_rank("README_zh_CN.md"), Some(0));
+        assert_eq!(chinese_readme_rank("README.zh-Hans.md"), Some(0));
+        assert_eq!(chinese_readme_rank("README_CN.md"), Some(2));
+        assert_eq!(chinese_readme_rank("README_zh.md"), Some(1));
+        assert_eq!(chinese_readme_rank("README_zh-TW.md"), Some(3));
+        assert_eq!(chinese_readme_rank("README-中文.md"), Some(0));
+        assert_eq!(chinese_readme_rank("README.md"), None);
+        assert_eq!(chinese_readme_rank("README_en.md"), None);
+        assert_eq!(chinese_readme_rank("CONTRIBUTING_zh.md"), None);
+        assert_eq!(chinese_readme_rank("README_changelog.md"), None);
+    }
+
+    #[test]
+    fn picks_best_chinese_readme_and_encodes_path() {
+        let entries = vec![
+            ("README.md".to_string(), "README.md".to_string(), "u1".to_string(), false),
+            ("README_zh.md".to_string(), "README_zh.md".to_string(), "u2".to_string(), false),
+            ("README.zh-CN.md".to_string(), "README.zh-CN.md".to_string(), "u3".to_string(), false),
+            ("README_zh-TW.md".to_string(), "README_zh-TW.md".to_string(), "u4".to_string(), false),
+            ("docs".to_string(), "docs".to_string(), String::new(), true),
+        ];
+        let best = pick_chinese_readme(&entries).unwrap();
+        assert_eq!(best.2, "README.zh-CN.md");
+        assert_eq!(best.3, "u3");
+        assert_eq!(encode_path("文档/README 中文.md"), "%E6%96%87%E6%A1%A3/README%20%E4%B8%AD%E6%96%87.md");
     }
 }
