@@ -67,9 +67,21 @@ pub fn check_version(package_id: &str) -> Result<String, String> {
     parse_search_version(&out, id).ok_or_else(|| format!("winget 未找到包 {id}，或返回格式无法解析"))
 }
 
+/// 某些安装器在目标程序运行时无法升级（会弹窗等待或直接退出），预先拦下给出可操作提示。
+fn blocking_process_reason(package_id: &str) -> Option<&'static str> {
+    let id = package_id.to_lowercase();
+    if id.starts_with("tencent.wechat") && crate::util::process_running(&["weixin", "wechat", "wechatappex"]) {
+        return Some("检测到微信正在运行，WinGet 的微信安装程序需要先退出微信才能升级；请完全退出微信（含托盘图标）后重试，或在微信内检查更新。");
+    }
+    None
+}
+
 pub fn upgrade(package_id: &str) -> Result<String, String> {
     let id = package_id.trim();
     if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
+    if let Some(reason) = blocking_process_reason(id) {
+        return Err(manual_upgrade_error(reason, ""));
+    }
     match run_winget_watch_dialog(&["upgrade", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 1800) {
         Ok(text) => Ok(text),
         Err(e) => {
@@ -81,6 +93,11 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
             } else if e.contains("弹出窗口等待确认") {
                 Err(manual_upgrade_error(
                     "安装程序弹出了等待确认的窗口（可能提示先退出正在运行的软件或手动确认）；已结束本次升级，请关闭提示窗口后重试，或改用软件自带的检查更新/手动安装。",
+                    &e,
+                ))
+            } else if l.contains("退出代码为: 2") || l.contains("退出代码为：2") || l.contains("exit code: 2") || l.contains("exit code 2") || l.contains("shellexecute installer failed") {
+                Err(manual_upgrade_error(
+                    "安装程序提前退出（退出码 2），可能是安装被中断或目标程序正在运行；请完全退出相关程序后重试，或改用软件自带的检查更新/手动安装。",
                     &e,
                 ))
             } else if is_upgrade_denied(&e) {

@@ -50,6 +50,40 @@ fn kill_process_tree(pid: u32) {
 #[cfg(not(windows))]
 fn kill_process_tree(_pid: u32) {}
 
+
+/// 是否有文件名匹配的进程正在运行（忽略大小写，可带或不带 .exe）；只读进程快照。
+#[cfg(windows)]
+pub fn process_running(names: &[&str]) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap.is_null() || snap as isize == -1 { return false; }
+    let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut found = false;
+    unsafe {
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let end = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase();
+                let stem = exe.trim_end_matches(".exe").to_string();
+                if names.iter().any(|n| {
+                    let nl = n.to_lowercase();
+                    let ns = nl.trim_end_matches(".exe");
+                    exe == nl || stem == ns || exe == ns || stem == nl
+                }) { found = true; break; }
+                if Process32NextW(snap, &mut entry) == 0 { break; }
+            }
+        }
+        CloseHandle(snap);
+    }
+    found
+}
+
+#[cfg(not(windows))]
+pub fn process_running(_names: &[&str]) -> bool { false }
+
 /// 确认类弹窗判定：class 为 #32770 或 AlertDialog（忽略大小写）且标题非空。
 fn is_confirm_dialog(class: &str, title: &str) -> bool {
     let c = class.trim().to_ascii_lowercase();

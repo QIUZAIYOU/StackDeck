@@ -478,8 +478,82 @@ pub(crate) fn check_all_sources() -> Result<String, String> {
     Ok(format!("已核对 {} 个更新源", n))
 }
 
-fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String> {
+/// WinGet 说“找不到可用的升级”时，以 winget list 的真实安装版本刷新源里的本地版本。
+/// 返回 (本地版本, 源上最新版)；查不到已安装记录时返回 None。
+fn refresh_winget_local(id: &str, package_id: &str) -> Option<(String, String)> {
+    let installed = stackcore::winget::list_installed().ok()?;
+    let row = stackcore::winget::best_row(&installed, package_id)?;
+    let mut db = store::load();
+    let s = db.winget_sources.iter_mut().find(|s| s.id == id)?;
+    if !row.version.trim().is_empty() { s.local_version = row.version.clone(); }
+    if !row.name.trim().is_empty() { s.program = row.name.clone(); }
+    s.reason = "已核对".into();
+    s.checked_at = stackcore::util::now_unix();
+    let pair = (s.local_version.clone(), s.latest_version.clone());
+    let _ = store::save(&db);
+    Some(pair)
+}
+
+/// 升级成功后刷新源里的本地版本，避免已升级的程序下一轮仍显示可更新、再点又报“没有可用升级”。
+fn mark_source_upgraded(kind: &str, id: &str, package_id: &str) {
+    let now = stackcore::util::now_unix();
+    let mut db = store::load();
+    let mut changed = false;
     match kind {
+        "Winget" => {
+            if let Some(s) = db.winget_sources.iter_mut().find(|s| s.id == id) {
+                let installed = stackcore::winget::list_installed().unwrap_or_default();
+                if let Some(row) = stackcore::winget::best_row(&installed, package_id) {
+                    if !row.version.trim().is_empty() { s.local_version = row.version.clone(); }
+                    if !row.name.trim().is_empty() { s.program = row.name.clone(); }
+                } else if !s.latest_version.trim().is_empty() {
+                    s.local_version = s.latest_version.clone();
+                }
+                s.status = "ok".into();
+                s.reason = "已核对".into();
+                s.checked_at = now;
+                changed = true;
+            }
+        }
+        "GitHub" => {
+            if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) {
+                if !s.latest_version.trim().is_empty() { s.local_version = s.latest_version.clone(); }
+                s.checked_at = now;
+                changed = true;
+            }
+        }
+        "网页" => {
+            if let Some(s) = db.web_sources.iter_mut().find(|s| s.id == id) {
+                if !s.latest_version.trim().is_empty() { s.local_version = s.latest_version.clone(); }
+                changed = true;
+            }
+        }
+        "Chocolatey" => {
+            if let Some(s) = db.chocolatey_sources.iter_mut().find(|s| s.id == id) {
+                if !s.latest_version.trim().is_empty() { s.local_version = s.latest_version.clone(); }
+                s.checked_at = now;
+                changed = true;
+            }
+        }
+        "Scoop" => {
+            if let Some(s) = db.scoop_sources.iter_mut().find(|s| s.id == id) {
+                if !s.latest_version.trim().is_empty() { s.local_version = s.latest_version.clone(); }
+                s.checked_at = now;
+                changed = true;
+            }
+        }
+        _ => {}
+    }
+    if changed { let _ = store::save(&db); }
+}
+
+fn is_winget_no_update(e: &str) -> bool {
+    let l = e.to_lowercase();
+    l.contains("没有可用的升级") || l.contains("找不到可用的升级") || l.contains("no applicable update") || l.contains("配置的源中没有可用的较新的包版本")
+}
+
+fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String> {
+    let result = match kind {
         "GitHub" => {
             stackcore::features::download_update(id)?;
             let v = stackcore::features::run_upgrade(id, false)?;
@@ -496,12 +570,27 @@ fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String>
         }
         "Winget" => {
             let mode = store::load().winget_sources.iter().find(|s| s.id == id).map(|s| s.upgrade_mode.clone()).unwrap_or_default();
-            stackcore::winget::upgrade_with_mode(package_id, &mode)
+            match stackcore::winget::upgrade_with_mode(package_id, &mode) {
+                Ok(text) => Ok(text),
+                Err(e) if is_winget_no_update(&e) => {
+                    match refresh_winget_local(id, package_id) {
+                        Some((local, latest)) if !local.trim().is_empty() && !latest.trim().is_empty()
+                            && !stackcore::updates::is_newer(&local, &latest) => Ok("已是最新，无需升级".into()),
+                        Some(_) => Err(format!("需手动处理：WinGet 报告没有可用的升级（可能安装架构不匹配，或该包不支持自动升级）；已刷新本机版本，请核对后手动更新。原始信息：{}", e.chars().take(240).collect::<String>())),
+                        None => Err(format!("需手动处理：WinGet 报告没有可用的升级（可能已是最新、安装架构不匹配，或该包不支持自动升级）；请重新核对或手动更新。原始信息：{}", e.chars().take(240).collect::<String>())),
+                    }
+                }
+                Err(e) => Err(e),
+            }
         }
         "Chocolatey" => stackcore::chocolatey::upgrade(package_id),
         "Scoop" => stackcore::scoop::upgrade(package_id),
         _ => Err("未知的更新源类型".into()),
+    };
+    if result.is_ok() {
+        mark_source_upgraded(kind, id, package_id);
     }
+    result
 }
 
 fn kind_tone(kind: &str) -> Tone {

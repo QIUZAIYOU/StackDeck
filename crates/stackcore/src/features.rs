@@ -456,6 +456,22 @@ pub fn auto_discover_sources() -> Vec<String> {
 
 /// 后台周期核对到期源。每核对完一个就保存，避免网络中断丢掉已完成结果。返回本轮核对数量。
 pub fn auto_check_due_sources() -> usize {
+    // 先用本机 winget list 刷新 winget 源里的本地版本（不访问网络），
+    // 让升级成功后残留的旧本地版本及时更新，避免下次一键更新再报“没有可用升级”。
+    if crate::winget::available() {
+        let installed = crate::winget::list_installed().unwrap_or_default();
+        if !installed.is_empty() {
+            let mut fresh = store::load();
+            let mut changed = false;
+            for w in fresh.winget_sources.iter_mut() {
+                if let Some(row) = crate::winget::best_row(&installed, &w.package_id) {
+                    if !row.version.trim().is_empty() && row.version != w.local_version { w.local_version = row.version.clone(); changed = true; }
+                    if !row.name.trim().is_empty() && row.name != w.program { w.program = row.name.clone(); changed = true; }
+                }
+            }
+            if changed { let _ = store::save(&fresh); }
+        }
+    }
     let db = store::load(); let interval = db.settings.check_interval_hours.max(1) as u64 * 3600; let now = util::now_unix();
     let due: Vec<store::GithubSource> = db.sources.iter().filter(|s| s.checked_at == 0 || now.saturating_sub(s.checked_at) >= interval).cloned().collect();
     let mut n = 0; let token = stored_github_token();
