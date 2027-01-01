@@ -14,6 +14,12 @@ pub struct UpdatesState {
     pub show_all: bool,
     pub show_filter_hint: bool,
     pub busy: bool,
+    /// 正在核对更新源（右上角「重新核对」/「核对更新」）。
+    pub checking: bool,
+    /// 单条升级或下载任务：运行标记、对应更新源 ID 与卡片标题。
+    pub task_running: bool,
+    pub task_id: String,
+    pub task_title: String,
     pub kind_filter: u8,
     pub selected: std::collections::HashSet<String>,
     pub manual_order: Vec<String>,
@@ -95,8 +101,9 @@ pub fn software_ui(app: &mut AppState, ui: &mut Ui<'_>) {
     page_header(ui, "程序清单", "全部软件",
         "本机已安装的程序、版本和来源都在这里。选一行看详情，更新或卸载都从这里走。",
         |ui| {
-            if ui.button("核对更新").outline().icon(IconName::Sync).loading(app.updates.busy).disabled(app.updates.busy).clicked() {
+            if ui.button("核对更新").outline().icon(IconName::Sync).loading(app.updates.checking).disabled(app.updates.busy).clicked() {
                 app.updates.busy = true;
+                app.updates.checking = true;
                 crate::spawn_job(ui, &app.tx, || match check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
             }
             if ui.button("添加更新源").outline().icon(IconName::Plus).clicked() { app.page = crate::Page::Sources; }
@@ -879,8 +886,9 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             let running = app.updates.batch_running;
             let sel_n = app.updates.selected.len();
             if ui.button("添加更新").outline().icon(IconName::Plus).disabled(running).clicked() { app.page = crate::Page::Sources; }
-            if ui.button("重新核对").outline().icon(IconName::Refresh).loading(app.updates.busy).disabled(app.updates.busy || running).clicked() {
+            if ui.button("重新核对").outline().icon(IconName::Refresh).loading(app.updates.checking).disabled(app.updates.busy || running).clicked() {
                 app.updates.busy = true;
+                app.updates.checking = true;
                 crate::spawn_job(ui, &app.tx, || match check_all_sources() { Ok(text) => Msg::Done(Ok(text)), Err(e) => Msg::Done(Err(e)) });
             }
             let label = if sel_n > 0 { format!("一键更新选中 ({})", sel_n) } else { "一键更新选中".to_string() };
@@ -890,7 +898,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
         });
     let rows_all = collect_updates(app);
-    if (app.loading || app.updates.busy) && rows_all.is_empty() {
+    if (app.loading || (app.updates.busy && !app.updates.task_running)) && rows_all.is_empty() {
         super::loading_skeleton(ui, "正在核对更新源…", 8);
         return;
     }
@@ -933,7 +941,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         {
             app.updates.show_filter_hint = !app.updates.show_filter_hint;
         }
-        if app.updates.busy { let _ = ui.spinner(); }
+        if app.updates.checking { let _ = ui.spinner(); }
     });
     if app.updates.show_filter_hint {
         callout(ui, "高级筛选与排序：搜索框匹配程序名、更新源类型或安装包 / 包 ID；上方胶囊按稳定版、预发布、已下载、未下载筛选；列表内「排序安装」可切换手动顺序、名称 A→Z / Z→A、已下载优先、未下载优先，「全选 / 清空」只作用于当前筛选结果。", false, false);
@@ -1056,6 +1064,11 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             if u.running_key.is_some() { format!("正在升级 {}/{}：{}", (u.batch_done + 1).min(u.batch_total), u.batch_total, u.batch_current) }
             else { format!("正在准备一键更新：共 {} 个", u.batch_total) }
         } else { u.last_summary.clone().unwrap_or_else(|| format!("已完成 {}/{}", u.batch_done, u.batch_total)) };
+        let cur_dl = if u.batch_running {
+            u.running_key.as_ref()
+                .and_then(|k| rows_all.iter().find(|r| format!("{}-{}", r.kind, r.id) == *k))
+                .map(|r| stackcore::features::download_progress(&r.id))
+        } else { None };
         let style = cpui::Style::column().w_fill().gap(8.0).px(14.0).py(12.0).bg(t.surface).border(1.0, t.border).rounded(10.0);
         ui.container(style).children(|ui| {
             ui.row().w_fill().gap(8.0).items_center().children(|ui| {
@@ -1073,14 +1086,68 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             });
             let step_text = if u.batch_running {
                 if u.batch_current.is_empty() { "步骤：准备开始第一项，进度按已完成项数计算".to_string() }
-                else { format!("步骤：正在处理当前项「{}」（第 {} / {} 项）· 进度按已完成项数计算，单包下载字节进度由更新源处理", u.batch_current, (u.batch_done + 1).min(u.batch_total), u.batch_total) }
+                else { format!("步骤：正在处理当前项「{}」（第 {} / {} 项）· 进度按已完成项数计算", u.batch_current, (u.batch_done + 1).min(u.batch_total), u.batch_total) }
             } else if u.batch_total > 0 {
                 format!("步骤：批量更新已结束，完成 {} / {} 项", u.batch_done, u.batch_total)
             } else { String::new() };
             if !step_text.is_empty() { ui.text(super::wrap_long(&step_text)).text_size(11.5).muted().w_fill(); }
+            if let Some(p) = &cur_dl {
+                let phase = p.get("phase").and_then(Value::as_str).unwrap_or("idle");
+                let downloaded = p.get("downloaded").and_then(Value::as_u64).unwrap_or(0);
+                let total = p.get("total").and_then(Value::as_u64);
+                let percent = p.get("percent").and_then(Value::as_u64);
+                let dl_text = match phase {
+                    "downloading" => Some(match (total, percent) {
+                        (Some(tot), Some(pc)) => format!("当前安装包：正在下载 {} / {}（{}%）", stackcore::util::human_size(downloaded), stackcore::util::human_size(tot), pc),
+                        _ => format!("当前安装包：正在下载 {}", stackcore::util::human_size(downloaded)),
+                    }),
+                    "verifying" => Some("当前安装包已下载完成，正在校验 SHA-256…".to_string()),
+                    _ => None,
+                };
+                if let Some(dl) = dl_text { ui.text(dl).text_size(11.5).mono().muted().w_fill(); }
+            }
         });
+        if app.updates.batch_running { ui.request_repaint_after(std::time::Duration::from_millis(200)); }
     }
     if cancel_now { if let Some(c) = &app.updates.batch_cancel { c.store(true, std::sync::atomic::Ordering::SeqCst); } }
+    // 单条升级 / 下载进度卡片：点详情里的「一键更新到」或「下载并校验」时显示，避免只有按钮置灰没有反馈。
+    if app.updates.task_running {
+        let t = ui.theme();
+        let p = stackcore::features::download_progress(&app.updates.task_id);
+        let phase = p.get("phase").and_then(Value::as_str).unwrap_or("idle");
+        let downloaded = p.get("downloaded").and_then(Value::as_u64).unwrap_or(0);
+        let total = p.get("total").and_then(Value::as_u64);
+        let percent = p.get("percent").and_then(Value::as_u64);
+        let (detail, ratio) = match phase {
+            "downloading" => {
+                let r = total.filter(|x| *x > 0).map(|x| (downloaded as f32 / x as f32).clamp(0.0, 1.0));
+                let d = match (total, percent) {
+                    (Some(tot), Some(pc)) => format!("正在下载 {} / {}（{}%）", stackcore::util::human_size(downloaded), stackcore::util::human_size(tot), pc),
+                    _ => format!("正在下载 {}", stackcore::util::human_size(downloaded)),
+                };
+                (d, r)
+            }
+            "verifying" => ("下载完成，正在校验安装包…".to_string(), Some(1.0)),
+            "error" => ("下载出错，请查看提醒".to_string(), None),
+            _ => ("正在安装或等待安装程序…".to_string(), None),
+        };
+        let style = cpui::Style::column().w_fill().gap(8.0).px(14.0).py(12.0).bg(t.surface).border(1.0, t.border).rounded(10.0);
+        ui.container(style).children(|ui| {
+            ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                let _ = ui.spinner();
+                let _ = ui.text(app.updates.task_title.clone()).text_size(12.0).font_medium().w_fill().truncate();
+            });
+            ui.container(cpui::Style::row().w_fill().h(6.0).rounded(3.0).bg(t.muted)).children(|ui| {
+                if let Some(r) = ratio { ui.container(cpui::Style::row().w(cpui::Sizing::Percent((r * 100.0).max(2.0))).h(6.0).rounded(3.0).bg(t.accent)); }
+            });
+            ui.row().w_fill().items_center().children(|ui| {
+                let _ = ui.text(detail).text_size(11.0).mono().muted();
+                ui.spacer();
+                if let Some(pc) = percent { if phase == "downloading" { let _ = ui.text(format!("{}%", pc)).text_size(11.0).mono().muted(); } }
+            });
+        });
+        ui.request_repaint_after(std::time::Duration::from_millis(200));
+    }
 
     let mut selected_idx: usize = app.updates.detail_key.as_ref().and_then(|k| rows.iter().position(|r| &key_of(r) == k)).unwrap_or(0);
     if selected_idx >= rows.len() { selected_idx = 0; }
@@ -1250,6 +1317,11 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         ui.open_dialog("update_release");
     }
     if let Some(id) = verify_dl {
+        app.updates.task_running = true;
+        app.updates.task_id = id.clone();
+        app.updates.task_title = rows_all.iter().find(|r| r.kind == "GitHub" && r.id == id)
+            .map(|r| format!("正在下载并校验 {} {}", r.program, r.latest))
+            .unwrap_or_else(|| "正在下载并校验更新包".to_string());
         app.updates.busy = true;
         crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
             Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
@@ -1323,6 +1395,9 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             }
             if release_download {
                 let id = r.id.clone();
+                app.updates.task_running = true;
+                app.updates.task_id = id.clone();
+                app.updates.task_title = format!("正在下载并校验 {} {}", r.program, r.latest);
                 app.updates.busy = true;
                 crate::spawn_job(ui, &app.tx, move || match stackcore::features::download_update(&id) {
                     Ok(_) => Msg::Done(Ok("更新包已下载并通过校验".into())), Err(e) => Msg::Done(Err(format!("下载校验失败：{e}"))),
@@ -1388,6 +1463,9 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
             .description(desc).cancel("取消").confirm("开始升级").confirmed()
         {
             app.updates.pending_upgrade = None;
+            app.updates.task_running = true;
+            app.updates.task_id = id.clone();
+            app.updates.task_title = format!("正在升级 {} 到 {}", program, if latest.is_empty() { "最新版本" } else { &latest });
             app.updates.busy = true;
             crate::spawn_job(ui, &app.tx, move || {
                 match upgrade_row(&kind, &id, &pid) { Ok(text) => Msg::Done(Ok(format!("升级完成：{}", text))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) }

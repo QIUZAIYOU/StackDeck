@@ -271,6 +271,9 @@ impl AppState {
                 self.install.busy = false;
                 self.uninstall.busy = false;
                 self.updates.busy = false;
+                self.updates.checking = false;
+                self.updates.task_running = false;
+                self.updates.task_id.clear();
                 self.sources.busy = false;
                 self.discover.busy = false;
                 self.drivers_page.busy = false;
@@ -1104,7 +1107,22 @@ fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) 
         others.push((format!("正在下载 StackDeck 更新{ver}"), msg));
     }
     if app.self_update.installing { others.push(("正在安装 StackDeck 更新".into(), "即将重启".into())); }
-    if app.updates.busy { others.push(("正在处理更新任务".into(), String::new())); }
+    if app.updates.busy {
+        if app.updates.task_running {
+            let p = stackcore::features::download_progress(&app.updates.task_id);
+            let d = p.get("downloaded").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let msg = match p.get("phase").and_then(serde_json::Value::as_str).unwrap_or("idle") {
+                "downloading" => format!("正在下载 {}", stackcore::util::human_size(d)),
+                "verifying" => "正在校验安装包".to_string(),
+                _ => "正在安装或等待安装程序".to_string(),
+            };
+            others.push((app.updates.task_title.clone(), msg));
+        } else if app.updates.checking {
+            others.push(("正在核对更新源".into(), String::new()));
+        } else {
+            others.push(("正在处理更新任务".into(), String::new()));
+        }
+    }
     if app.install.busy { others.push(("正在处理安装包仓库操作".into(), String::new())); }
     if app.uninstall.busy { others.push(("正在卸载或扫描残留".into(), String::new())); }
     if app.migrate.busy { others.push(("正在评估或迁移程序".into(), String::new())); }
