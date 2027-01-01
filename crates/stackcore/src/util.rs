@@ -38,7 +38,7 @@ pub struct CapturedOutput {
 
 /// 结束整个进程树：winget / choco / scoop 都会派生子进程，只杀父进程会留下孤儿继续占用管道与文件。
 #[cfg(windows)]
-fn kill_process_tree(pid: u32) {
+pub fn kill_process_tree(pid: u32) {
     use std::process::Stdio;
     let _ = quiet_command("taskkill")
         .args(["/PID", &pid.to_string(), "/T", "/F"])
@@ -48,7 +48,7 @@ fn kill_process_tree(pid: u32) {
 }
 
 #[cfg(not(windows))]
-fn kill_process_tree(_pid: u32) {}
+pub fn kill_process_tree(_pid: u32) {}
 
 
 /// 是否有文件名匹配的进程正在运行（忽略大小写，可带或不带 .exe）；只读进程快照。

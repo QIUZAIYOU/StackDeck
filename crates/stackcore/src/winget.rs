@@ -76,11 +76,26 @@ fn blocking_process_reason(package_id: &str) -> Option<&'static str> {
     None
 }
 
+/// 交互式安装最多等待用户操作多久；超时后结束安装进程并转为需手动处理。
+const INTERACTIVE_TIMEOUT_SECS: u64 = 600;
+
+/// 打开交互式安装程序，等用户在窗口里操作；成功返回说明，超时或窗口被关闭则返回「需手动处理：…」。
+fn interactive_install(id: &str, hint: &str) -> Result<String, String> {
+    match install(id, true) {
+        Ok(_) => Ok(format!("{hint}，交互式安装已完成：{id}")),
+        Err(e) => Err(manual_upgrade_error(
+            &format!("{hint}，但等待操作超时（{INTERACTIVE_TIMEOUT_SECS} 秒）或安装窗口被关闭，交互式安装未完成；可重新尝试或手动完成更新。"),
+            &e,
+        )),
+    }
+}
+
 pub fn upgrade(package_id: &str) -> Result<String, String> {
     let id = package_id.trim();
     if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
-    if let Some(reason) = blocking_process_reason(id) {
-        return Err(manual_upgrade_error(reason, ""));
+    if blocking_process_reason(id).is_some() {
+        // 目标程序正在运行时不直接放弃：打开官方安装程序，让用户在窗口里退出/处理并完成安装。
+        return interactive_install(id, "检测到微信正在运行，已打开微信安装程序，请在窗口中按提示先退出或处理正在运行的微信并完成安装");
     }
     match run_winget_watch_dialog(&["upgrade", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 1800) {
         Ok(text) => Ok(text),
@@ -91,33 +106,13 @@ pub fn upgrade(package_id: &str) -> Result<String, String> {
             } else if l.contains("no installed package found") || l.contains("找不到已安装") {
                 Err(format!("Winget 找不到对应的已安装包，可能安装来源与包 ID 不匹配。原始信息：{}", e.chars().take(320).collect::<String>()))
             } else if e.contains("弹出窗口等待确认") {
-                Err(manual_upgrade_error(
-                    "安装程序弹出了等待确认的窗口（可能提示先退出正在运行的软件或手动确认）；已结束本次升级，请关闭提示窗口后重试，或改用软件自带的检查更新/手动安装。",
-                    &e,
-                ))
-            } else if l.contains("退出代码为: 2") || l.contains("退出代码为：2") || l.contains("exit code: 2") || l.contains("exit code 2") || l.contains("shellexecute installer failed") {
-                Err(manual_upgrade_error(
-                    "安装程序提前退出（退出码 2），可能是安装被中断或目标程序正在运行；请完全退出相关程序后重试，或改用软件自带的检查更新/手动安装。",
-                    &e,
-                ))
+                interactive_install(id, "静默升级时安装程序弹出了等待确认的窗口，已改为打开交互式安装程序等待你操作")
             } else if is_upgrade_denied(&e) {
-                match package_info(id) {
-                    Ok(info) if needs_interactive(&info) => match install(id, true) {
-                        Ok(_) => Ok(format!("已按 WinGet 清单要求完成交互式安装：{id}")),
-                        Err(install_err) => Err(manual_upgrade_error(
-                            "WinGet 清单禁止自动升级此包，交互式安装未完成；请使用软件自带更新或手动安装最新版。",
-                            &format!("{e}；交互式安装：{install_err}"),
-                        )),
-                    },
-                    Ok(_) => Err(manual_upgrade_error(
-                        "WinGet 清单禁止自动升级此包，清单也未要求交互式安装；请使用软件自带更新或手动安装最新版。",
-                        &e,
-                    )),
-                    Err(info_err) => Err(manual_upgrade_error(
-                        &format!("WinGet 清单禁止自动升级此包，且读取清单信息失败（{info_err}）；请使用软件自带更新或手动安装最新版。"),
-                        &e,
-                    )),
-                }
+                interactive_install(id, "WinGet 清单禁止自动升级此包，已打开交互式安装程序等待你操作")
+            } else if l.contains("退出代码为: 2") || l.contains("退出代码为：2") || l.contains("exit code: 2") || l.contains("exit code 2") || l.contains("shellexecute installer failed") {
+                interactive_install(id, "静默安装未完成（安装程序退出码 2），已打开交互式安装程序等待你操作")
+            } else if l.contains("安装程序失败") || l.contains("installer failed") {
+                interactive_install(id, "静默安装未完成，已打开交互式安装程序等待你操作")
             } else { Err(e) }
         }
     }
@@ -215,7 +210,13 @@ fn run_winget_windowed(args: &[&str], timeout_secs: u64) -> Result<String, Strin
                 return Err(format!("winget 退出码 {:?}", st.code()));
             }
             None => {
-                if start.elapsed() > Duration::from_secs(timeout_secs) { let _ = child.kill(); let _ = child.wait(); return Err(format!("winget 执行超时（{timeout_secs} 秒）")); }
+                if start.elapsed() > Duration::from_secs(timeout_secs) {
+                    let pid = child.id();
+                    crate::util::kill_process_tree(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("等待安装程序操作超时（{timeout_secs} 秒），已结束本次安装"));
+                }
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
@@ -228,7 +229,7 @@ pub fn install(package_id: &str, interactive: bool) -> Result<String, String> {
     if id.is_empty() { return Err("Winget 包 ID 不能为空".into()); }
     if interactive {
         // 清单要求交互式：winget install --interactive --force，安装器窗口自己弹出，等用户完成。
-        return run_winget_windowed(&["install", "--id", id, "--exact", "--source", "winget", "--interactive", "--force", "--accept-package-agreements", "--accept-source-agreements"], 1800);
+        return run_winget_windowed(&["install", "--id", id, "--exact", "--source", "winget", "--interactive", "--force", "--accept-package-agreements", "--accept-source-agreements"], INTERACTIVE_TIMEOUT_SECS);
     }
     run_winget(&["install", "--id", id, "--exact", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"], 900)
 }
