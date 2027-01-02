@@ -331,6 +331,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
             s.release_notes = chosen.body.chars().take(8000).collect();
             s.release_date = chosen.published_at.chars().take(10).collect();
             s.prerelease = chosen.prerelease;
+            let old_asset = s.asset.clone();
             s.asset.clear();
             s.asset_url.clear();
             s.asset_sha256.clear();
@@ -339,6 +340,8 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                 s.asset_url = a.browser_download_url.clone();
                 s.asset_sha256 = a.digest.as_deref().map(normalize_sha256).unwrap_or_default();
             }
+            // 版本或安装包变了，之前的“已下载”标记不再成立。
+            if s.latest_version != src.latest_version || s.asset != old_asset { s.download_ready = false; }
             s.status = if s.latest_version.is_empty() { "error".into() } else if s.status == "prerelease_only" { "prerelease_only".into() } else { "ok".into() };
             s.reason = if s.status == "prerelease_only" {
                 "只有预发布版本".into()

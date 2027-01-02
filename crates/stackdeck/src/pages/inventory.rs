@@ -46,6 +46,8 @@ pub struct UpdatesState {
     pub release_key: Option<String>,
     pub pending_upgrade: Option<(String, String, String, String, String)>,
     pub result_shown: bool,
+    /// 下一次在确认弹窗停留期间刷新所涉及更新源的时间。
+    pub dialog_refresh_at: Option<std::time::Instant>,
 }
 #[derive(Default)]
 pub struct HistoryState { pub query: String, pub selected: Option<String>, pub filter: u8, pub pending_rollback: Option<String> }
@@ -561,6 +563,66 @@ fn is_winget_no_update(e: &str) -> bool {
     l.contains("没有可用的升级") || l.contains("找不到可用的升级") || l.contains("no applicable update") || l.contains("配置的源中没有可用的较新的包版本")
 }
 
+/// 弹窗停留期间按 key 刷新指定更新源的最新版本与下载信息；只处理弹窗涉及的来源，忽略单个来源的临时网络错误。
+fn refresh_update_rows(keys: &[String]) -> Result<String, String> {
+    let mut db = store::load();
+    let token = stackcore::features::stored_github_token();
+    let installed = if keys.iter().any(|k| k.starts_with("Winget-")) { stackcore::winget::list_installed().unwrap_or_default() } else { Vec::new() };
+    let now = stackcore::util::now_unix();
+    let mut changed = false;
+    for key in keys {
+        let Some((kind, id)) = key.split_once('-') else { continue; };
+        match kind {
+            "GitHub" => {
+                if let Some(src) = db.sources.iter().find(|s| s.id == id).cloned() {
+                    let checked = stackcore::updates::check_source(&src, token.as_deref());
+                    if let Some(slot) = db.sources.iter_mut().find(|s| s.id == id) { *slot = checked; changed = true; }
+                }
+            }
+            "Winget" => {
+                let Some(src) = db.winget_sources.iter().find(|s| s.id == id).cloned() else { continue; };
+                if let Some(row) = stackcore::winget::best_row(&installed, &src.package_id) {
+                    if let Some(slot) = db.winget_sources.iter_mut().find(|s| s.id == id) {
+                        if !row.version.trim().is_empty() { slot.local_version = row.version.clone(); }
+                        if !row.name.trim().is_empty() { slot.program = row.name.clone(); }
+                        changed = true;
+                    }
+                }
+                if let Ok(v) = stackcore::winget::check_version(&src.package_id) {
+                    if let Some(slot) = db.winget_sources.iter_mut().find(|s| s.id == id) {
+                        slot.latest_version = v; slot.status = "ok".into(); slot.reason = "已核对".into(); slot.checked_at = now; changed = true;
+                    }
+                }
+            }
+            "网页" => {
+                if let Some(src) = db.web_sources.iter().find(|s| s.id == id).cloned() {
+                    let checked = stackcore::web_updates::check_source(&src);
+                    if checked.status != "error" {
+                        if let Some(slot) = db.web_sources.iter_mut().find(|s| s.id == id) { *slot = checked; changed = true; }
+                    }
+                }
+            }
+            "Chocolatey" => {
+                if let Some(src) = db.chocolatey_sources.iter().find(|s| s.id == id).cloned() {
+                    if let Ok(v) = stackcore::chocolatey::check_version(&src.package_id) {
+                        if let Some(slot) = db.chocolatey_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = v; slot.status = "ok".into(); slot.reason = "已核对".into(); slot.checked_at = now; changed = true; }
+                    }
+                }
+            }
+            "Scoop" => {
+                if let Some(src) = db.scoop_sources.iter().find(|s| s.id == id).cloned() {
+                    if let Ok((latest, _)) = stackcore::scoop::check(&src.package_id) {
+                        if let Some(slot) = db.scoop_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = latest; slot.status = "ok".into(); slot.reason = "已核对".into(); slot.checked_at = now; changed = true; }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if changed { store::save(&db)?; }
+    Ok(String::new())
+}
+
 pub(crate) fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String> {
     let result = match kind {
         "GitHub" => {
@@ -573,6 +635,14 @@ pub(crate) fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<Stri
         "网页" => {
             let db = store::load();
             let src = db.web_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到网页更新源")?;
+            // 下载前刷新版本与下载地址，避免弹窗停留期间远端发新版却仍安装缓存旧版本。
+            let refreshed = stackcore::web_updates::check_source(&src);
+            let src = if refreshed.status != "error" {
+                let mut db2 = store::load();
+                if let Some(slot) = db2.web_sources.iter_mut().find(|s| s.id == id) { *slot = refreshed.clone(); }
+                let _ = store::save(&db2);
+                refreshed
+            } else { src };
             stackcore::web_updates::download(&src)?;
             let v = stackcore::web_updates::install_downloaded(id)?;
             Ok(v.get("message").and_then(Value::as_str).unwrap_or("升级已完成").to_string())
@@ -931,6 +1001,27 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         app.updates.manual_order.retain(|k| keep.contains(k));
         for k in &available_keys {
             if !app.updates.manual_order.contains(k) { app.updates.manual_order.push(k.clone()); }
+        }
+    }
+    // 确认弹窗 / 发布说明弹窗停留期间，定期只刷新涉及的更新源，让弹窗里的版本和下载地址跟上远端最新版。
+    let dialog_keys: Vec<String> = if app.updates.confirm_batch {
+        app.updates.selected.iter().filter(|k| available_keys.contains(k)).cloned().collect()
+    } else if let Some((kind, id, _, _, _)) = &app.updates.pending_upgrade {
+        vec![format!("{}-{}", kind, id)]
+    } else if let Some(k) = &app.updates.release_key {
+        vec![k.clone()]
+    } else { Vec::new() };
+    if dialog_keys.is_empty() || app.updates.batch_running {
+        app.updates.dialog_refresh_at = None;
+    } else if !app.updates.busy && !app.updates.task_running {
+        let now = std::time::Instant::now();
+        let due = app.updates.dialog_refresh_at.map(|t| now >= t).unwrap_or(true);
+        if due {
+            app.updates.dialog_refresh_at = Some(now + std::time::Duration::from_secs(15));
+            app.updates.busy = true;
+            crate::spawn_job(ui, &app.tx, move || match refresh_update_rows(&dialog_keys) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) });
+        } else if let Some(t) = app.updates.dialog_refresh_at {
+            ui.request_repaint_after(t.saturating_duration_since(now).min(std::time::Duration::from_secs(5)));
         }
     }
     let count_kind = |k: &str| rows_all.iter().filter(|r| r.kind == k).count();
@@ -1446,6 +1537,7 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         let mut confirm_cancel = false;
         let _ = ui.dialog("updates_batch_confirm").title(format!("升级这 {} 个程序？", n)).children(|ui| {
             ui.text(format!("将按当前顺序依次升级选中的 {} 个程序。升级前会写入操作快照，单个失败不会影响已完成的项。", n)).text_sm().muted().w_fill();
+            ui.text("弹窗停留期间会自动核对最新版本，点「开始升级」时按当时的最新版下载和安装。").text_sm().muted().w_fill();
             if !chosen.is_empty() {
                 ui.scroll().w_fill().max_h(140.0).children(|ui| {
                     ui.column().w_fill().gap(4.0).children(|ui| {
@@ -1476,6 +1568,8 @@ pub fn updates_ui(app: &mut AppState, ui: &mut Ui<'_>) {
         }
     }
     if let Some((kind, id, pid, program, latest)) = app.updates.pending_upgrade.clone() {
+        // 弹窗可能停留很久，期间核对到的新版本要立刻反映到提示文案。
+        let latest = rows_all.iter().find(|r| r.kind == kind && r.id == id).map(|r| r.latest.clone()).filter(|v| !v.is_empty()).unwrap_or(latest);
         let desc = format!("将把 {} 升级到 {}。升级前会写入操作快照，失败可回滚；升级过程中请不要关闭程序。", program, if latest.is_empty() { "最新版本" } else { &latest });
         if ui.alert_dialog("updates_single_confirm", format!("升级 {}？", program))
             .description(desc).cancel("取消").confirm("开始升级").confirmed()

@@ -668,14 +668,12 @@ pub fn download_update(id: &str) -> Result<Value, String> {
     let mut db = store::load();
     let mut src = db.sources.iter().find(|s| s.id == id).cloned().ok_or("找不到更新源")?;
     let token = stored_github_token();
-    // 旧数据没有 asset_sha256：下载前先刷新一次发布信息，补齐 GitHub 提供的 SHA-256 摘要。
-    if crate::updates::normalize_sha256(&src.asset_sha256).is_empty() {
-        let refreshed = crate::updates::check_source(&src, token.as_deref());
-        if !refreshed.asset_url.trim().is_empty() && refreshed.status != "error" {
-            if let Some(slot) = db.sources.iter_mut().find(|s| s.id == id) { *slot = refreshed.clone(); }
-            let _ = store::save(&db);
-            src = refreshed;
-        }
+    // 下载前始终刷新一次发布信息：补齐摘要，同时避免确认弹窗停留期间远端发新版却仍按缓存旧版本下载。
+    let refreshed = crate::updates::check_source(&src, token.as_deref());
+    if !refreshed.asset_url.trim().is_empty() && refreshed.status != "error" {
+        if let Some(slot) = db.sources.iter_mut().find(|s| s.id == id) { *slot = refreshed.clone(); }
+        let _ = store::save(&db);
+        src = refreshed;
     }
     if src.asset_url.trim().is_empty() { return Err("这个源没有可下载的资产，请先核对更新。".into()); }
     let name = src.asset.rsplit('/').next().unwrap_or("update.bin").replace(|c: char| !(c.is_ascii_alphanumeric() || ". _-()".contains(c)), "_");
