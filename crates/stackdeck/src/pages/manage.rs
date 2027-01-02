@@ -1871,7 +1871,7 @@ mod driver_update_tests {
     }
 
     fn winget(package_id: &str, program: &str, local: &str, latest: &str, status: &str) -> WingetSource {
-        WingetSource { id: format!("winget-{package_id}"), package_id: package_id.into(), program: program.into(), local_version: local.into(), latest_version: latest.into(), status: status.into(), reason: String::new(), checked_at: 0, upgrade_mode: String::new() }
+        WingetSource { id: format!("winget-{package_id}"), package_id: package_id.into(), program: program.into(), local_version: local.into(), latest_version: latest.into(), status: status.into(), reason: String::new(), checked_at: 0, upgrade_mode: String::new(), held_version: String::new() }
     }
 
     #[test]

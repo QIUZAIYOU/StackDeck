@@ -102,6 +102,8 @@ pub struct WingetSource {
     #[serde(default)] pub checked_at: u64,
     /// 升级提示：空 = 可静默升级；uninstall_first = 需先卸载再安装；interactive = 需交互式安装
     #[serde(default)] pub upgrade_mode: String,
+    /// 上次升级安装器实际装回旧版时的目标版本；等于 latest_version 时先不重复提醒，重新核对时清除。
+    #[serde(default)] pub held_version: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -154,6 +156,10 @@ impl WebSource {
 impl WingetSource {
     pub fn is_self(&self) -> bool {
         [self.id.as_str(), self.package_id.as_str(), self.program.as_str()].iter().any(|s| is_self_text(s))
+    }
+    /// 该版本已经尝试过升级但本机版本没有变化，暂不重复计入可更新。
+    pub fn is_held(&self) -> bool {
+        !self.held_version.is_empty() && self.held_version == self.latest_version
     }
 }
 
@@ -598,5 +604,15 @@ mod tests {
         assert_eq!(db.chocolatey_sources.len(), 1);
         assert_eq!(db.scoop_sources.len(), 1);
         assert_eq!(purge_self_sources(&mut db), 0);
+    }
+
+    #[test]
+    fn winget_held_version_stays_hidden_until_latest_changes() {
+        let mut s = WingetSource { local_version: "0.6.6.28".into(), latest_version: "0.6.6.32".into(), ..Default::default() };
+        assert!(!s.is_held());
+        s.held_version = "0.6.6.32".into();
+        assert!(s.is_held());
+        s.latest_version = "0.6.6.33".into();
+        assert!(!s.is_held());
     }
 }

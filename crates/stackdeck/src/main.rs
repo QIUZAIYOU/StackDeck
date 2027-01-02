@@ -576,7 +576,7 @@ fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
         let program = if s.program.trim().is_empty() { s.name.as_str() } else { s.program.as_str() };
         consider(program, &s.url, &s.local_version, &s.latest_version, "网页", true);
     }
-    for s in &db.winget_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Winget", s.status == "ok"); }
+    for s in &db.winget_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Winget", s.status == "ok" && !s.is_held()); }
     for s in &db.chocolatey_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Chocolatey", s.status == "ok"); }
     for s in &db.scoop_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Scoop", s.status == "ok"); }
     let count = |k: &str| best.values().filter(|(kind, _)| *kind == k).count();

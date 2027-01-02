@@ -90,7 +90,7 @@ fn check_one(kind: &str, id: &str) -> Result<String, String> {
             let src = db.winget_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到这个 Winget 更新源")?;
             let latest = stackcore::winget::check_version(&src.package_id)?;
             let mut fresh = store::load();
-            if let Some(slot) = fresh.winget_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = latest.clone(); slot.status = "ok".into(); slot.reason = "已核对".into(); slot.checked_at = stackcore::util::now_unix(); }
+            if let Some(slot) = fresh.winget_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = latest.clone(); slot.status = "ok".into(); slot.reason = "已核对".into(); slot.held_version.clear(); slot.checked_at = stackcore::util::now_unix(); }
             store::save(&fresh)?;
             Ok(format!("{}：源上 {}", src.program, latest))
         }
@@ -178,7 +178,7 @@ fn add_winget(package_id: &str, program: &str) -> Result<String, String> {
     let program = if program.trim().is_empty() { row.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| id_in.to_string()) } else { program.trim().to_string() };
     let latest = stackcore::winget::check_version(id_in).unwrap_or_default();
     let status = if latest.is_empty() { "error".to_string() } else { "ok".to_string() };
-    db.winget_sources.push(WingetSource { id, package_id: id_in.to_string(), program, local_version: local, latest_version: latest, status, reason: "手动添加".into(), checked_at: stackcore::util::now_unix(), upgrade_mode: String::new() });
+    db.winget_sources.push(WingetSource { id, package_id: id_in.to_string(), program, local_version: local, latest_version: latest, status, reason: "手动添加".into(), checked_at: stackcore::util::now_unix(), upgrade_mode: String::new(), held_version: String::new() });
     store::save(&db)?; Ok(format!("已添加并核对 Winget 更新源：{}", id_in))
 }
 
@@ -211,7 +211,7 @@ fn add_scoop(app_name: &str, program: &str) -> Result<String, String> {
 fn auto_match_pkg(kind: &str) -> Result<String, String> {
     let mut db = store::load(); let mut added = 0usize;
     match kind {
-        "winget" => { for r in stackcore::winget::list_installed().unwrap_or_default() { if r.id.trim().is_empty() { continue; } if store::is_self_text(&r.id) || store::is_self_text(&r.name) { continue; } let id = format!("winget-{}", stackcore::util::slug(&r.id)); if db.winget_sources.iter().any(|s| s.id == id) { continue; } db.winget_sources.push(WingetSource { id, package_id: r.id.clone(), program: r.name.clone(), local_version: r.version.clone(), latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0, upgrade_mode: String::new() }); added += 1; } }
+        "winget" => { for r in stackcore::winget::list_installed().unwrap_or_default() { if r.id.trim().is_empty() { continue; } if store::is_self_text(&r.id) || store::is_self_text(&r.name) { continue; } let id = format!("winget-{}", stackcore::util::slug(&r.id)); if db.winget_sources.iter().any(|s| s.id == id) { continue; } db.winget_sources.push(WingetSource { id, package_id: r.id.clone(), program: r.name.clone(), local_version: r.version.clone(), latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0, upgrade_mode: String::new(), held_version: String::new() }); added += 1; } }
         "choco" => { for (name, ver) in stackcore::chocolatey::list_installed().unwrap_or_default() { if store::is_self_text(&name) { continue; } let id = format!("choco-{}", stackcore::util::slug(&name)); if db.chocolatey_sources.iter().any(|s| s.id == id) { continue; } db.chocolatey_sources.push(ChocolateySource { id, package_id: name.clone(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
         _ => { for (name, ver) in stackcore::scoop::list_installed().unwrap_or_default() { if store::is_self_text(&name) { continue; } let id = format!("scoop-{}", stackcore::util::slug(&name)); if db.scoop_sources.iter().any(|s| s.id == id) { continue; } db.scoop_sources.push(ScoopSource { id, package_id: name.clone(), bucket: String::new(), program: name.clone(), local_version: ver, latest_version: String::new(), status: "ok".into(), reason: "自动匹配".into(), checked_at: 0 }); added += 1; } }
     }
@@ -764,7 +764,7 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
                     if edit { open_edit(app, ui, kind, id); }
                     if check { app.sources.busy = true; let id2 = id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match check_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
                     if remove { app.sources.busy = true; let id2 = id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || match remove_one(&k, &id2) { Ok(t) => Msg::Done(Ok(t)), Err(e) => Msg::Done(Err(e)) }); }
-                    if upgrade { app.sources.busy = true; let pid = package_id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || { let res = match k.as_str() { "winget" => stackcore::winget::upgrade(&pid), "choco" => stackcore::chocolatey::upgrade(&pid), _ => stackcore::scoop::upgrade(&pid) }; match res { Ok(t) => Msg::Done(Ok(format!("升级完成：{t}"))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) } }); }
+                    if upgrade { app.sources.busy = true; let pid = package_id.clone(); let inv_id = id.clone(); let k = kind.to_string(); crate::spawn_job(ui, &app.tx, move || { let kind_name = match k.as_str() { "winget" => "Winget", "choco" => "Chocolatey", _ => "Scoop" }; match super::inventory::upgrade_row(kind_name, &inv_id, &pid) { Ok(t) => Msg::Done(Ok(format!("升级完成：{t}"))), Err(e) => Msg::Done(Err(format!("升级失败：{e}"))) } }); }
                 }
             });
         });

@@ -313,7 +313,7 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
     for s in &app.db.winget_sources {
         if stackcore::store::is_self_text(&s.package_id) || stackcore::store::is_self_text(&s.program) { continue; }
         let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
-            && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version) && !s.is_held();
         all.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
@@ -448,6 +448,8 @@ pub(crate) fn check_all_sources() -> Result<String, String> {
         let installed = stackcore::winget::list_installed().unwrap_or_default();
         let mut fresh = store::load();
         for w in fresh.winget_sources.iter_mut() {
+            // 手动重新核对视为重试：清掉上次“装回旧版”的暂存标记，让该更新重新参与。
+            w.held_version.clear();
             if let Some(row) = stackcore::winget::best_row(&installed, &w.package_id) {
                 if !row.version.trim().is_empty() { w.local_version = row.version.clone(); }
                 if !row.name.trim().is_empty() { w.program = row.name.clone(); }
@@ -518,6 +520,7 @@ fn mark_source_upgraded(kind: &str, id: &str, package_id: &str) {
                 }
                 s.status = "ok".into();
                 s.reason = "已核对".into();
+                s.held_version.clear();
                 s.checked_at = now;
                 changed = true;
             }
@@ -559,7 +562,7 @@ fn is_winget_no_update(e: &str) -> bool {
     l.contains("没有可用的升级") || l.contains("找不到可用的升级") || l.contains("no applicable update") || l.contains("配置的源中没有可用的较新的包版本")
 }
 
-fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String> {
+pub(crate) fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String> {
     let result = match kind {
         "GitHub" => {
             stackcore::features::download_update(id)?;
@@ -578,7 +581,23 @@ fn upgrade_row(kind: &str, id: &str, package_id: &str) -> Result<String, String>
         "Winget" => {
             let mode = store::load().winget_sources.iter().find(|s| s.id == id).map(|s| s.upgrade_mode.clone()).unwrap_or_default();
             match stackcore::winget::upgrade_with_mode(package_id, &mode) {
-                Ok(text) => Ok(text),
+                Ok(text) => {
+                    // 引导安装器退出码 0 不等于版本真的变了：部分软件只更新自己的更新服务，实际装什么版本由厂商通道决定（分批推送时仍装回旧版）。
+                    // 以 winget list 的实测版本为准，没变化就不算成功，并暂不重复提醒这一目标版本。
+                    match refresh_winget_local(id, package_id) {
+                        Some((local, latest)) if !local.trim().is_empty() && !latest.trim().is_empty() && stackcore::updates::is_newer(&local, &latest) => {
+                            let mut db = store::load();
+                            if let Some(s) = db.winget_sources.iter_mut().find(|s| s.id == id) {
+                                s.held_version = latest.clone();
+                                s.reason = format!("WinGet 报告可升级到 {latest}，但安装器实际装回 {local}（新版本可能还在分批推送中）；点重新核对可重试");
+                                s.checked_at = stackcore::util::now_unix();
+                            }
+                            let _ = store::save(&db);
+                            Err(format!("需手动处理：WinGet 安装程序执行成功，但升级后本机版本仍是 {local}（源上 {latest}）。实际版本由软件自己的更新服务决定，新版本可能还在分批推送中、本机尚未收到；已暂时不提示这条更新，稍后点「重新核对」可再试，或打开软件内检查更新。"))
+                        }
+                        _ => Ok(text),
+                    }
+                }
                 Err(e) if is_winget_no_update(&e) => {
                     match refresh_winget_local(id, package_id) {
                         Some((local, latest)) if !local.trim().is_empty() && !latest.trim().is_empty()
