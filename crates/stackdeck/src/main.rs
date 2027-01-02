@@ -1357,6 +1357,22 @@ fn update_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
 }
 
 fn main() -> Result<(), cpui::Error> {
+    // 启动默认以管理员身份运行：未提权时通过 UAC 重新拉起自身（保留 --tray 等启动参数）并退出当前进程。
+    if !stackcore::elevation::is_elevated() && !std::env::args().any(|a| a == "--no-elevate") {
+        if let Ok(exe) = std::env::current_exe() {
+            let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-elevate").collect();
+            let joined = args.iter().map(|a| {
+                if a.contains(' ') || a.contains('"') { format!("\"{}\"", a.replace('"', "\\\"")) } else { a.clone() }
+            }).collect::<Vec<_>>().join(" ");
+            if stackcore::util::run_as_admin_args(&exe.to_string_lossy(), &joined) {
+                stackcore::diagnostics::info("elevation", "启动时请求以管理员身份运行（UAC runas）");
+                return Ok(());
+            }
+            stackcore::diagnostics::warn("elevation", "请求管理员权限未获批准，继续以当前权限运行");
+        }
+    } else if stackcore::elevation::is_elevated() {
+        stackcore::diagnostics::info("elevation", "当前进程以管理员身份运行");
+    }
     let instance = match SingleInstance::acquire("com.stackdeck.app") {
         Ok(Acquired::Held(instance)) => Some(instance),
         Ok(Acquired::Forwarded) => return Ok(()),
