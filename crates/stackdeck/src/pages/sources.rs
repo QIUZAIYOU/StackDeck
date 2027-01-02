@@ -398,11 +398,13 @@ fn github_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
             let (status_label, status_tone) = if *ok && *avail { ("正常", Tone::Ok) } else if *ok { ("已是最新", Tone::Ok) } else { ("源不可达", Tone::Danger) };
             let reason_text: String = if reason.is_empty() { if *ok { "已核对".into() } else { "尚未核对".into() } } else { reason.clone() };
             let meta = if *checked > 0 { format_time(*checked) } else { "未核对".into() };
+            let repo_url = format!("https://github.com/{}", repo);
             let card = SourceCard {
                 id: id.as_str(),
                 icon: IconName::GitBranch,
                 title: repo.as_str(),
                 title_mono: true,
+                title_href: Some(repo_url.as_str()),
                 tags: &[],
                 subtitle: &subtitle,
                 status: (status_label, status_tone),
@@ -634,6 +636,7 @@ fn web_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str) {
                         icon: IconName::Globe,
                         title: name.as_str(),
                         title_mono: false,
+                        title_href: None,
                         tags: &tags,
                         subtitle: url.as_str(),
                         status: (status_label, status_tone),
@@ -750,6 +753,7 @@ fn package_tab(app: &mut AppState, ui: &mut Ui<'_>, q: &str, kind: &'static str,
                         icon: IconName::Package,
                         title: title.as_str(),
                         title_mono: false,
+                        title_href: None,
                         tags: &tags,
                         subtitle: package_id.as_str(),
                         status: (status_label, status_tone),
@@ -779,6 +783,8 @@ struct SourceCard<'a> {
     icon: IconName,
     title: &'a str,
     title_mono: bool,
+    /// 标题可点击时打开的链接。
+    title_href: Option<&'a str>,
     tags: &'a [(&'a str, Tone)],
     subtitle: &'a str,
     status: (&'a str, Tone),
@@ -803,7 +809,23 @@ fn source_card(
                 ui.container(Style::row().w(34.0).h(34.0).center().rounded(9.0).bg(super::surface3(&t)).border(1.0, super::row_line(&t))).children(|ui| { let _ = ui.icon(c.icon).size(19.0); });
                 ui.column().w_fill().gap(1.0).children(|ui| {
                     ui.row().gap(6.0).items_center().children(|ui| {
-                        if c.title_mono {
+                        if let Some(href) = c.title_href {
+                            // 标题做成链接：悬停变色并显示手型，点击直接打开仓库。
+                            let hover_bg = if t.is_dark() { cpui::Color::hex(0x233A31) } else { cpui::Color::hex(0xE4F3ED) };
+                            let link_ink = super::signal_ink(&t);
+                            let (_, resp) = ui.container(Style::row().px(4.0).py(1.0).mx(-4.0).rounded(4.0))
+                                .hover(move |s| s.bg(hover_bg))
+                                .children_with_response(|ui| {
+                                    if c.title_mono {
+                                        let _ = ui.text(c.title).font_semibold().text_size(12.0).mono().truncate().text_color(link_ink);
+                                    } else {
+                                        let _ = ui.text(c.title).font_semibold().text_size(12.0).truncate().text_color(link_ink);
+                                    }
+                                    let _ = ui.icon(IconName::ExternalLink).size(11.0).text_color(t.muted_foreground);
+                                });
+                            if resp.hovered() { ui.set_cursor(cpui::CursorIcon::Pointer); }
+                            if resp.clicked() { stackcore::util::open_url(href); }
+                        } else if c.title_mono {
                             ui.text(c.title).font_semibold().text_size(12.0).mono().truncate();
                         } else {
                             ui.text(c.title).font_semibold().text_size(12.0).truncate();
