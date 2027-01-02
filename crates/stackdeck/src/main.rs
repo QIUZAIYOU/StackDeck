@@ -82,6 +82,7 @@ pub enum Msg {
     BgChecked(usize),
     SelfUpdateChecked(Result<Option<updater::UpdateInfo>, String>, bool),
     SelfUpdateReady(Result<std::path::PathBuf, String>),
+    SelfUpdateInstallerExited(Result<(), String>),
     SelfUpdateProgress { downloaded: u64, total: Option<u64> },
     UpgradeProgress { key: String, done: usize, total: usize, label: String, ok: bool, text: String, running: bool },
     UpgradeBatchDone { summary: String, cancelled: bool },
@@ -466,6 +467,17 @@ impl AppState {
                     }
                 }
             }
+            Msg::SelfUpdateInstallerExited(r) => {
+                self.self_update.installing = false;
+                match r {
+                    Ok(()) => { self.self_update.status = "更新安装器已完成安装".into(); }
+                    Err(e) => {
+                        self.self_update.error = e.clone();
+                        self.self_update.status = "更新安装器未能完成".into();
+                        self.notify(format!("StackDeck 更新未完成：{e}"), true);
+                    }
+                }
+            }
         }
     }
 }
@@ -734,18 +746,22 @@ impl App for AppState {
         if self.self_update.install_ready {
             self.self_update.install_ready = false;
             self.self_update.installing = true;
+            self.self_update.error.clear();
             if let Some(path) = self.self_update.downloaded_path.clone() {
-                match updater::launch_installer(&path) {
-                    Ok(()) => { ui.quit(); return; }
-                    Err(e) => {
-                        self.self_update.installing = false;
-                        self.self_update.error = e.clone();
-                        self.self_update.status = "启动更新安装器失败".into();
-                        self.notify(e, true);
-                    }
-                }
+                self.self_update.status = "正在启动更新安装器…".into();
+                // 不在拉起的瞬间退出：安装器成功后会把旧进程结束并启动新版本；
+                // 如果安装器提前退出或写入失败，当前进程仍然活着，可以显示原因并允许重试。
+                let tx = self.tx.clone();
+                let waker = ui.waker();
+                std::thread::spawn(move || {
+                    let r = updater::launch_installer(&path);
+                    let _ = tx.send(Msg::SelfUpdateInstallerExited(r));
+                    waker.wake();
+                });
             } else {
                 self.self_update.installing = false;
+                self.self_update.error = "找不到已下载的更新安装器".into();
+                self.self_update.status = "启动更新安装器失败".into();
             }
         }
 

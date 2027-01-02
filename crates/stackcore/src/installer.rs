@@ -139,7 +139,7 @@ fn new_msi_log(prefix: &str) -> std::path::PathBuf {
 /// 非管理员进程直接 CreateProcess 启动需要提权的安装器会被拒绝（ERROR_ELEVATION_REQUIRED），
 /// 或者安装器的自提权逻辑失败（如 WiX Burn 返回 0x800700A1），用 ShellExecuteExW 的 runas 启动并等退出码。
 #[cfg(windows)]
-fn run_elevated_wait(program: &Path, args: &str, show: bool) -> Result<i32, String> {
+pub fn run_elevated_wait(program: &Path, args: &str, show: bool) -> Result<i32, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
@@ -170,7 +170,7 @@ fn run_elevated_wait(program: &Path, args: &str, show: bool) -> Result<i32, Stri
 }
 
 #[cfg(not(windows))]
-fn run_elevated_wait(_program: &Path, _args: &str, _show: bool) -> Result<i32, String> {
+pub fn run_elevated_wait(_program: &Path, _args: &str, _show: bool) -> Result<i32, String> {
     Err("当前系统不支持提权启动安装包".into())
 }
 

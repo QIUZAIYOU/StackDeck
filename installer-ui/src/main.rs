@@ -199,11 +199,12 @@ fn install_payload(target: &Path, progress: impl Fn(u32, &str) + Send + 'static)
     if PAYLOAD.is_empty() { return Err("安装器没有内嵌程序文件，请先构建 stackdeck 并通过发布脚本重新生成安装器。".into()); }
     progress(5, "正在准备安装目录");
     fs::create_dir_all(target).map_err(|e| format!("无法创建安装目录 {}：{e}", target.display()))?;
-    kill_running();
     progress(16, "正在写入程序文件");
     let exe_dst = target.join("stackdeck.exe");
     let tmp = target.join("stackdeck.exe.new");
+    // 先写新文件再结束旧进程：目录不可写或写入失败时旧进程还活着，不会出现「旧版退出、新版没装成」。
     fs::write(&tmp, PAYLOAD).map_err(|e| format!("无法写入程序文件：{e}"))?;
+    kill_running();
     replace_with_retry(&tmp, &exe_dst)?;
     progress(42, "正在写入卸载程序");
     if let Ok(me) = std::env::current_exe() {
@@ -493,14 +494,18 @@ fn main() -> Result<(), cpui::Error> {
         }
     }
     if has(&["--silent", "/S"]) {
+        let _ = fs::remove_file(std::env::temp_dir().join(SILENT_ERROR_FILE));
         let target_raw = silent_target();
         if installed().as_ref().is_some_and(|v| parts(&v.0) > parts(VERSION)) { std::process::exit(2); }
         let target = match normalize_target(&target_raw) { Ok(p) => p, Err(e) => { let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), &e); std::process::exit(1); } };
         match install_payload(&target, |_, _| {}) {
-            Ok(()) => {
-                let _ = launch_app(&target);
-                std::process::exit(0);
-            }
+            Ok(()) => match launch_app(&target) {
+                Ok(()) => std::process::exit(0),
+                Err(e) => {
+                    let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), format!("安装已完成，但无法重新启动 StackDeck：{e}"));
+                    std::process::exit(1);
+                }
+            },
             Err(e) => {
                 let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), &e);
                 std::process::exit(1);

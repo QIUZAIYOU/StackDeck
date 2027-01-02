@@ -135,11 +135,46 @@ pub fn download_and_verify<P: FnMut(u64, Option<u64>)>(info: &UpdateInfo, mut pr
     Ok(path)
 }
 
-/// 启动已验证的安装器（静默安装会替换旧文件并重新启动 StackDeck）。
+/// 安装器实际会写入的目录：优先注册表里的安装位置，读不到则用当前 exe 所在目录。
+fn install_target_dir() -> PathBuf {
+    if let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StackDeck") {
+        if let Ok(loc) = key.get_value::<String, _>("InstallLocation") {
+            let t = loc.trim().trim_matches('"').trim_end_matches(['\\', '/']);
+            if t.len() >= 4 { return PathBuf::from(t); }
+        }
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 安装目录当前用户是否可写；不可写时安装器需要用管理员身份运行。
+fn install_target_writable(dir: &Path) -> bool {
+    let _ = std::fs::create_dir_all(dir);
+    let probe = dir.join(format!(".stackdeck-update-probe-{}", std::process::id()));
+    match std::fs::write(&probe, b"probe") {
+        Ok(()) => { let _ = std::fs::remove_file(&probe); true }
+        Err(_) => false,
+    }
+}
+
+/// 启动已验证的安装器并等待它退出：成功时安装器会结束当前进程、替换文件并启动新版本；
+/// 失败时把静默安装器写下的错误原因带回界面，避免 StackDeck 无声消失。
 pub fn launch_installer(path: &Path) -> Result<(), String> {
     if !path.is_file() { return Err("找不到已下载的更新安装器".into()); }
-    stackcore::util::quiet_command(path).arg("--silent").spawn()
-        .map(|_| ()).map_err(|e| format!("无法启动更新安装器：{e}"))
+    let error_file = std::env::temp_dir().join("StackDeck-Setup-silent-error.txt");
+    let _ = std::fs::remove_file(&error_file);
+    let dir = install_target_dir();
+    let code = if install_target_writable(&dir) {
+        let mut child = stackcore::util::quiet_command(path).arg("--silent").spawn().map_err(|e| format!("无法启动更新安装器：{e}"))?;
+        let status = child.wait().map_err(|e| format!("等待更新安装器失败：{e}"))?;
+        status.code().unwrap_or(-1)
+    } else {
+        // 安装目录受保护（例如之前用管理员身份装到 Program Files）：走 UAC 提权静默安装。
+        stackcore::installer::run_elevated_wait(path, "--silent", false)?
+    };
+    if code == 0 { return Ok(()); }
+    let detail = std::fs::read_to_string(&error_file).map(|t| t.trim().to_string()).unwrap_or_default();
+    let detail = if detail.is_empty() { String::new() } else { format!("：{}", detail.chars().take(300).collect::<String>()) };
+    Err(format!("更新安装器退出码 {code}{detail}"))
 }
 
 #[cfg(test)]
