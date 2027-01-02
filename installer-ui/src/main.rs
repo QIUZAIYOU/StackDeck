@@ -487,6 +487,21 @@ fn silent_target() -> String {
 fn main() -> Result<(), cpui::Error> {
     let args: Vec<String> = std::env::args().collect();
     let has = |names: &[&str]| args.iter().any(|a| names.iter().any(|n| a.eq_ignore_ascii_case(n)));
+    let silent = has(&["--silent", "/S"]);
+    // 安装器需要结束默认以管理员身份运行的 StackDeck 并替换安装目录里的文件：启动时同样先提权（保留原参数）。
+    if !stackcore::elevation::is_elevated() && !args.iter().any(|a| a == "--no-elevate") {
+        if let Ok(exe) = std::env::current_exe() {
+            let rest: Vec<String> = args.iter().skip(1).filter(|a| a.as_str() != "--no-elevate").cloned().collect();
+            let joined = rest.iter().map(|a| {
+                if a.contains(' ') || a.contains('"') { format!("\"{}\"", a.replace('"', "\\\"")) } else { a.clone() }
+            }).collect::<Vec<_>>().join(" ");
+            if stackcore::util::run_as_admin_args(&exe.to_string_lossy(), &joined) { std::process::exit(0); }
+            if silent {
+                let _ = fs::write(std::env::temp_dir().join(SILENT_ERROR_FILE), "需要管理员权限才能结束正在运行的 StackDeck 并替换安装文件，但提权请求被取消或失败。");
+                std::process::exit(1);
+            }
+        }
+    }
     if has(&["--uninstall", "/UNINSTALL"]) {
         match uninstall() {
             Ok(()) => std::process::exit(0),
