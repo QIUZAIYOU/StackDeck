@@ -72,8 +72,8 @@ pub fn tag_colors(t: &Theme, tone: Tone) -> (Color, Color) {
 
 pub fn tag(ui: &mut Ui<'_>, text: impl std::fmt::Display, tone: Tone) {
     let (bg, fg) = tag_colors(&ui.theme(), tone);
-    ui.container(Style::row().px(7.0).py(2.0).rounded(5.0).bg(bg))
-        .children(|ui| { ui.text(text).text_size(11.0).font_medium().text_color(fg); });
+    ui.container(Style::row().px(7.0).py(2.0).rounded(5.0).bg(bg).layout_priority(1.0))
+        .children(|ui| { let _ = ui.text(text).text_size(11.0).font_medium().text_color(fg).truncate(); });
 }
 
 pub fn live_dot(ui: &mut Ui<'_>, tone: Tone) {
@@ -84,9 +84,9 @@ pub fn live_dot(ui: &mut Ui<'_>, tone: Tone) {
 pub fn version_chip(ui: &mut Ui<'_>, text: &str, update: bool) {
     let t = ui.theme();
     let (bg, fg) = if update { tag_colors(&t, Tone::Ok) } else { (surface3(&t), ink2(&t)) };
-    ui.container(Style::row().px(7.0).py(1.0).rounded(5.0).bg(bg))
+    ui.container(Style::row().px(7.0).py(1.0).rounded(5.0).bg(bg).layout_priority(1.0))
         .children(|ui| {
-            let txt = ui.text(text).text_size(12.0).mono().text_color(fg).tabular_nums(true);
+            let txt = ui.text(text).text_size(12.0).mono().text_color(fg).tabular_nums(true).truncate();
             if update { txt.font_semibold(); }
         });
 }
@@ -431,22 +431,23 @@ fn soft_row_impl(
                     .children(|ui| { let _ = ui.icon(icon).size(18.0).text_color(icon_fg); });
                 ui.column().w_fill().gap(0.0).children(|ui| {
                     ui.row().w_fill().gap(7.0).items_center().children(|ui| {
-                        ui.text(title).font_semibold().text_size(13.0);
+                        // 长文件名单行省略并吃满剩余宽度，标签保持单行完整，不把右侧按钮挤出卡片。
+                        let _ = ui.text(title).font_semibold().text_size(13.0).truncate().w_fill().layout_priority(-1.0);
                         for (text, tone) in tags { tag(ui, *text, *tone); }
                     });
                     if !sub.is_empty() {
                         ui.container(Style::row().w_fill().pt(2.0)).children(|ui| {
-                            ui.text(sub).text_size(12.0).muted().truncate();
+                            let _ = ui.text(sub).text_size(12.0).muted().truncate().w_fill();
                         });
                     }
                 });
                 if action_label.is_none() {
-                    ui.column().gap(4.0).items_end().children(|ui| {
+                    ui.container(Style::column().gap(4.0).items_end().layout_priority(1.0)).children(|ui| {
                         if !version.is_empty() { version_chip(ui, version, version_update); }
                         if let Some((text, tone)) = side_tag { tag(ui, text, tone); }
                     });
                 } else {
-                    ui.row().gap(8.0).items_center().children(|ui| {
+                    ui.container(Style::row().gap(8.0).items_center().layout_priority(1.0)).children(|ui| {
                         if !version.is_empty() { version_chip(ui, version, version_update); }
                         if let Some((text, tone)) = side_tag { tag(ui, text, tone); }
                         if let Some(label) = action_label {
