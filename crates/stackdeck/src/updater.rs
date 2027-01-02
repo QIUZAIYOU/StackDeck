@@ -38,6 +38,8 @@ pub struct SelfUpdateState {
     pub install_after_download: bool,
     pub installing: bool,
     pub downloaded_version: String,
+    /// 更新弹窗停留期间下一次重新检查的时间。
+    pub dialog_refresh_at: Option<std::time::Instant>,
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {

@@ -398,7 +398,9 @@ impl AppState {
                 match res {
                     Ok(Some(info)) => {
                         let ver = info.version.clone();
-                        if self.db.settings.desktop_notify {
+                        // 弹窗停留期间会定期重查；同一版本不要重复弹桌面通知。
+                        let new_version = self.self_update.available.as_ref().map(|i| i.version.as_str()) != Some(ver.as_str());
+                        if self.db.settings.desktop_notify && new_version {
                             self.pending_notify = Some((
                                 "StackDeck 有可用更新".into(),
                                 format!("新版本 v{} 已发布，可在设置中下载并安装。", ver),
@@ -1242,15 +1244,28 @@ fn tasks_popover(app: &mut AppState, ui: &mut Ui<'_>, trigger: &cpui::Response) 
 }
 
 fn update_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
-    if !app.self_update.show_update_dialog { return; }
+    if !app.self_update.show_update_dialog { app.self_update.dialog_refresh_at = None; return; }
+    // 更新弹窗一直停留时也要跟上远端最新版：打开时和之后每 30 秒重新检查一次。
+    if !app.self_update.busy && !app.self_update.downloading && !app.self_update.installing {
+        let now = std::time::Instant::now();
+        let due = app.self_update.dialog_refresh_at.map(|t| now >= t).unwrap_or(true);
+        if due {
+            app.self_update.dialog_refresh_at = Some(now + std::time::Duration::from_secs(30));
+            crate::start_self_update_check(ui, app, false);
+        } else if let Some(t) = app.self_update.dialog_refresh_at {
+            ui.request_repaint_after(t.saturating_duration_since(now).min(std::time::Duration::from_secs(5)));
+        }
+    }
     let Some(info) = app.self_update.available.clone() else {
         app.self_update.show_update_dialog = false;
+        app.self_update.dialog_refresh_at = None;
         return;
     };
     let downloading = app.self_update.downloading;
     let installing = app.self_update.installing;
     let error = app.self_update.error.clone();
     let downloaded = app.self_update.downloaded_path.is_some();
+    let checking_update = app.self_update.busy;
     let downloaded_now = app.self_update.downloaded;
     let total = app.self_update.total;
     let progress = app.self_update.progress;
@@ -1299,6 +1314,7 @@ fn update_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
                 ui.spacer();
                 let (label, enabled) = if downloading { ("正在下载…", false) }
                     else if installing { ("正在安装…", false) }
+                    else if checking_update { ("检查更新中…", false) }
                     else if phase == "downloaded" { ("立即安装", true) }
                     else if phase == "error" { ("重试下载", true) }
                     else { ("下载并安装", true) };
@@ -1308,8 +1324,8 @@ fn update_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
             });
         });
     });
-    if close { ui.close_dialog("stackdeck_update"); app.self_update.show_update_dialog = false; }
-    else if ui.dialog_dismissed("stackdeck_update") { app.self_update.show_update_dialog = false; }
+    if close { ui.close_dialog("stackdeck_update"); app.self_update.show_update_dialog = false; app.self_update.dialog_refresh_at = None; }
+    else if ui.dialog_dismissed("stackdeck_update") { app.self_update.show_update_dialog = false; app.self_update.dialog_refresh_at = None; }
     if action == 1 {
         app.self_update.error.clear();
         app.self_update.installing = false;
