@@ -227,6 +227,9 @@ pub struct Settings {
     pub restore_point_before_reg: bool,
     pub auto_discover: bool,
     pub prerelease_policy: String,
+    /// 是否显示并安装灰度 / 预览 / 预发布版本（默认关闭，只提示稳定版）
+    #[serde(default)]
+    pub install_prerelease: bool,
     pub github_token_set: bool,
     pub repo_dir: String,
     pub capture_default_on: bool,
@@ -308,6 +311,7 @@ impl Default for Settings {
             restore_point_before_reg: true,
             auto_discover: true,
             prerelease_policy: "show".into(),
+            install_prerelease: false,
             github_token_set: false,
             repo_dir: crate::paths::repo_dir().to_string_lossy().to_string(),
             capture_default_on: true,
@@ -614,5 +618,14 @@ mod tests {
         assert!(s.is_held());
         s.latest_version = "0.6.6.33".into();
         assert!(!s.is_held());
+    }
+
+    #[test]
+    fn settings_default_to_hiding_prerelease_versions() {
+        assert!(!Settings::default().install_prerelease);
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("install_prerelease");
+        let s: Settings = serde_json::from_value(v).unwrap();
+        assert!(!s.install_prerelease);
     }
 }

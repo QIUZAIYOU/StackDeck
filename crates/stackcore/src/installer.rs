@@ -54,6 +54,19 @@ pub fn sniff(path: &Path) -> Kind {
     Kind::Unknown
 }
 
+/// 读取 PE 可选头的 Subsystem：3 为控制台（命令行）程序，2 为 GUI。读不到返回 None。
+fn pe_subsystem(path: &Path) -> Option<u16> {
+    let head = read_head(path, 8192);
+    if head.len() < 0x40 || &head[0..2] != b"MZ" { return None; }
+    let lfanew = u32::from_le_bytes([head[0x3C], head[0x3D], head[0x3E], head[0x3F]]) as usize;
+    if lfanew + 24 > head.len() || &head[lfanew..lfanew + 4] != b"PE\0\0" { return None; }
+    let opt = lfanew + 24;
+    if opt + 0x46 > head.len() { return None; }
+    Some(u16::from_le_bytes([head[opt + 0x44], head[opt + 0x45]]))
+}
+
+fn pe_is_console(path: &Path) -> bool { pe_subsystem(path) == Some(3) }
+
 /// 给安装器加上静默参数。未知类型返回 None，调用方应改为可见安装。
 pub fn silent_command(path: &Path, kind: &Kind) -> Option<std::process::Command> {
     match kind {
@@ -171,6 +184,10 @@ pub fn run(path: &Path, prefer_silent: bool) -> Result<(bool, i32, String), Stri
 /// 部分 MSI（ArtCraft 系列）发现旧版属于另一安装范围时，会以 1603 拒绝升级；这里按旧安装范围传参并在 1603 时按日志自动重试。
 pub fn run_with_scope(path: &Path, prefer_silent: bool, scope: Option<&str>) -> Result<(bool, i32, String), String> {
     let kind = sniff(path);
+    // 未知类型的控制台程序（服务端 / 命令行工具）不是图形安装器，直接运行只会弹出终端窗口；改为提示手动处理。
+    if matches!(kind, Kind::Unknown) && pe_is_console(path) {
+        return Err("需手动处理：下载的资产是命令行或服务端程序，不是图形安装器，已取消运行。请到发布页寻找桌面安装包（一般在文件名里带 setup / installer）或查看安装说明。".into());
+    }
     let is_msi = matches!(kind, Kind::Msi);
     let silent = prefer_silent && (is_msi || kind.silent());
     let mut note = if silent { format!("{} 静默安装", kind.label()) } else { format!("{} 不能静默安装，已显示安装器窗口由你确认", kind.label()) };
@@ -259,6 +276,29 @@ mod tests {
         let kind = sniff(&p);
         let _ = std::fs::remove_file(&p);
         assert_eq!(kind, Kind::WixBurn);
+    }
+
+    #[test]
+    fn pe_subsystem_reads_gui_and_console_executables() {
+        let mk = |name: &str, sub: u16| {
+            let p = std::env::temp_dir().join(format!("stackdeck-pe-{}-{}.exe", std::process::id(), name));
+            let mut bytes = vec![0u8; 256];
+            bytes[0] = b'M'; bytes[1] = b'Z';
+            bytes[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+            bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+            let opt = 0x40 + 24;
+            bytes[opt + 0x44..opt + 0x46].copy_from_slice(&sub.to_le_bytes());
+            std::fs::write(&p, &bytes).unwrap();
+            p
+        };
+        let gui = mk("gui", 2);
+        let con = mk("con", 3);
+        assert_eq!(pe_subsystem(&gui), Some(2));
+        assert_eq!(pe_subsystem(&con), Some(3));
+        assert!(pe_is_console(&con));
+        assert!(!pe_is_console(&gui));
+        let _ = std::fs::remove_file(gui);
+        let _ = std::fs::remove_file(con);
     }
     #[test]
     fn msi_command_passes_install_scope_properties() {

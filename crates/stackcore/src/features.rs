@@ -800,7 +800,13 @@ pub fn run_upgrade_with_phase<F: FnMut(&str)>(id: &str, _allow_unsigned: bool, m
     let rec = crate::trace::TraceRecord { id: trace_id.clone(), created: started, duration_ms: util::now_unix().saturating_sub(started) * 1000, installer: path.to_string_lossy().to_string(), installer_sha256: sha.clone(), installer_size, publisher: if signed { win_detail.clone() } else { String::new() }, version: src.latest_version.clone(), events: events.clone(), net_bytes: crate::trace::net_bytes(&events), note: trace_note.clone() };
     let _ = crate::trace::save(&rec);
     db.captures.push(store::CaptureEntry { id: trace_id.clone(), created: started, installer: rec.installer.clone(), program: src.program.clone(), event_count: events.len(), net_bytes: rec.net_bytes, done: success });
-    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) { s.local_version = s.latest_version.clone(); s.download_ready = false; s.checked_at = started; s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") }; }
+    if let Some(s) = db.sources.iter_mut().find(|s| s.id == id) {
+        // 只有安装成功才把本地版本写成最新版；失败时保留旧版本，下一次核对/更新仍能重试。
+        if success { s.local_version = s.latest_version.clone(); }
+        s.download_ready = false;
+        s.checked_at = started;
+        s.reason = if wait_restart { "升级已安装，等待重启".into() } else if success { "升级安装程序正常退出".into() } else { format!("升级安装程序退出码 {code}") };
+    }
     let now = util::now_unix();
     store::add_history(&mut db, store::HistoryEntry { id: format!("h-{now}-upgrade"), created: now, title: format!("升级 {} 到 {}", src.program, src.latest_version), action: "upgrade".into(), program: src.program.clone(), result: if success { if wait_restart { "warn" } else { "ok" } } else { "error" }.into(), detail: format!("旧版 {}，新版 {}，资产 {}，SHA-256 {}，完整性 {}，Windows 签名 {}：{}，{}退出码 {code}{}。旧安装包保留在仓库 {}；已自动记录追踪 {} 条变化（{}）", src.local_version, src.latest_version, src.asset, sha, integrity, if signed { "有效" } else { win_status.as_str() }, win_detail, stop_note, if wait_restart { "（等待重启）" } else { "" }, src.asset, events.len(), trace_note), undo: if success && !previous_asset.is_empty() { Some(store::UndoSnapshot { moved: Vec::new(), regs: Vec::new(), created_dirs: Vec::new(), old_version: old_version.clone(), rollback_asset: previous_asset.clone() }) } else { None }, rollback_state: if success && !previous_asset.is_empty() { "available".into() } else { "none".into() } });
     store::save(&db)?;

@@ -505,6 +505,7 @@ fn spawn_snapshot(ui: &mut Ui<'_>, app: &mut AppState) {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut db = store::load();
             let programs = stackcore::inventory::list_programs().unwrap_or_default();
+            let allow_pre = db.settings.install_prerelease;
             let repo = store::index_repo();
             let mut pending_notify = None;
             let (gh, web, wg, ch, sk) = update_counts(&db);
@@ -524,6 +525,7 @@ fn spawn_snapshot(ui: &mut Ui<'_>, app: &mut AppState) {
             for p in &programs {
                 for s in &db.sources {
                     if s.status != "ok" { continue; }
+                    if !allow_pre && s.prerelease { continue; }
                     if stackcore::updates::installed_program_for(s, std::slice::from_ref(p)).is_some()
                         && stackcore::updates::is_newer(&p.version, &s.latest_version)
                     {
@@ -554,6 +556,7 @@ pub fn search_kbd(ui: &mut Ui<'_>) {
 
 fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
     // 去重后的待升级程序计数：同一程序多个来源只算一次，版本号最高优先，版本相同按 GitHub > Winget > 网页 > Chocolatey > Scoop。
+    let allow_pre = db.settings.install_prerelease;
     fn priority(kind: &str) -> u8 { match kind { "GitHub" => 0, "Winget" => 1, "网页" => 2, "Chocolatey" => 3, _ => 4 } }
     let mut best: std::collections::HashMap<String, (&'static str, String)> = std::collections::HashMap::new();
     let mut consider = |program: &str, package_id: &str, local: &str, latest: &str, kind: &'static str, ok: bool| {
@@ -571,12 +574,12 @@ fn update_counts(db: &store::Db) -> (usize, usize, usize, usize, usize) {
         };
         if replace { best.insert(key, (kind, latest.to_string())); }
     };
-    for s in &db.sources { consider(&s.program, &s.repo, &s.local_version, &s.latest_version, "GitHub", s.status == "ok"); }
+    for s in &db.sources { consider(&s.program, &s.repo, &s.local_version, &s.latest_version, "GitHub", s.status == "ok" && (allow_pre || !s.prerelease)); }
     for s in &db.web_sources {
         let program = if s.program.trim().is_empty() { s.name.as_str() } else { s.program.as_str() };
         consider(program, &s.url, &s.local_version, &s.latest_version, "网页", true);
     }
-    for s in &db.winget_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Winget", s.status == "ok" && !s.is_held()); }
+    for s in &db.winget_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Winget", s.status == "ok" && (allow_pre || !s.is_held())); }
     for s in &db.chocolatey_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Chocolatey", s.status == "ok"); }
     for s in &db.scoop_sources { consider(&s.program, &s.package_id, &s.local_version, &s.latest_version, "Scoop", s.status == "ok"); }
     let count = |k: &str| best.values().filter(|(kind, _)| *kind == k).count();

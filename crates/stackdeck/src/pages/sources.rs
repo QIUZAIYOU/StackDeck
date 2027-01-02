@@ -90,7 +90,7 @@ fn check_one(kind: &str, id: &str) -> Result<String, String> {
             let src = db.winget_sources.iter().find(|s| s.id == id).cloned().ok_or("找不到这个 Winget 更新源")?;
             let latest = stackcore::winget::check_version(&src.package_id)?;
             let mut fresh = store::load();
-            if let Some(slot) = fresh.winget_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = latest.clone(); slot.status = "ok".into(); slot.reason = "已核对".into(); slot.held_version.clear(); slot.checked_at = stackcore::util::now_unix(); }
+            if let Some(slot) = fresh.winget_sources.iter_mut().find(|s| s.id == id) { slot.latest_version = latest.clone(); slot.status = "ok".into(); slot.reason = "已核对".into(); slot.checked_at = stackcore::util::now_unix(); }
             store::save(&fresh)?;
             Ok(format!("{}：源上 {}", src.program, latest))
         }

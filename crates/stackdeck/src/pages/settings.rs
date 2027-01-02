@@ -68,6 +68,7 @@ pub fn apply_editable(draft: &Settings, target: &mut Settings) {
     target.restore_point_before_reg = draft.restore_point_before_reg;
     target.auto_discover = draft.auto_discover;
     target.prerelease_policy = draft.prerelease_policy.clone();
+    target.install_prerelease = draft.install_prerelease;
     target.capture_default_on = draft.capture_default_on;
     target.start_with_windows = draft.start_with_windows;
     target.verify_signature = draft.verify_signature;
@@ -89,7 +90,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("常规", "关闭窗口时 · 退回托盘"),
     ("外观", "主题 · 浅色 / 深色"),
     ("卸载与残留", "残留扫描 · 还原点 · 隔离区"),
-    ("更新源与核对", "检查间隔 · 预发布 · GitHub 令牌"),
+    ("更新源与核对", "检查间隔 · 安装预览版 · GitHub 令牌"),
     ("安装包仓库", "保留版本 · 容量上限"),
     ("权限与安全", "数字签名 · 管理员权限"),
     ("网络", "HTTP 代理 · 下载镜像"),
@@ -166,7 +167,7 @@ const CARD_KEYS: [&str; 14] = [
     "常规 关闭窗口 托盘 界面语言",
     "外观 主题 浅色 深色",
     "卸载与残留 残留扫描 还原点 隔离区 迁移 用户数据 捕获安装",
-    "更新源与核对 自动核对 预发布 winget 自动发现",
+    "更新源与核对 自动核对 安装预览版 预览 灰度 预发布 winget 自动发现",
     "GitHub 令牌 github token dpapi 凭据",
     "安装包仓库 保留版本 容量 仓库位置",
     "权限与安全 数字签名 未签名 管理员",
@@ -309,12 +310,8 @@ pub fn ui(app: &mut AppState, ui: &mut Ui<'_>) {
                             let opts = [(1u32, "每 1 小时"), (6, "每 6 小时"), (12, "每 12 小时"), (24, "每 24 小时"), (168, "每 7 天")];
                             ui.select(&mut app.settings_page.draft.check_interval_hours, &opts).w(140.0);
                         });
-                        setting_row(ui, "预发布版本", "仅稳定版时只采用正式发布；采用最新预发布时按仓库最新发布选取，包括预发布。", |ui| {
-                            let opts = [("show".to_string(), "仅稳定版"), ("allow".to_string(), "采用最新预发布")];
-                            ui.select(&mut app.settings_page.draft.prerelease_policy, &opts).w(180.0);
-                        });
-                        setting_row(ui, "允许 Winget 灰度 / 预发布版本", "Winget 给出的最新版高于更新日志里的稳定版时（通常是灰度或预发布），默认以稳定版为准。", |ui| {
-                            switch(ui, &mut app.settings_page.draft.winget_allow_prerelease);
+                        setting_row(ui, "安装预览版", "默认关闭：只提示和安装稳定版，灰度、预览和预发布版本不会出现在可更新列表、数量统计和更新提醒里。开启后才会显示并允许升级这些版本。", |ui| {
+                            switch(ui, &mut app.settings_page.draft.install_prerelease);
                         });
                         setting_row(ui, "启动时自动发现更新源", "根据内置官方仓库映射自动登记高置信更新源。", |ui| {
                             switch(ui, &mut app.settings_page.draft.auto_discover);

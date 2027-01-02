@@ -283,11 +283,12 @@ fn update_source_ready(kind: &str) -> bool {
 }
 
 fn collect_updates(app: &AppState) -> Vec<UpRow> {
+    let allow_pre = app.db.settings.install_prerelease;
     let mut all: Vec<UpRow> = Vec::new();
     for s in &app.db.sources {
         if stackcore::store::is_self_text(&s.repo) || stackcore::store::is_self_text(&s.program) { continue; }
         let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
-            && stackcore::updates::is_newer(&s.local_version, &s.latest_version);
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version) && (allow_pre || !s.prerelease);
         all.push(UpRow { kind: "GitHub", id: s.id.clone(), package_id: String::new(), program: s.program.clone(),
             local: s.local_version.clone(), latest: s.latest_version.clone(),
             reason: if s.reason.is_empty() { s.status.clone() } else { s.reason.clone() }, available: avail, prerelease: s.prerelease, downloaded: s.download_ready,
@@ -313,7 +314,7 @@ fn collect_updates(app: &AppState) -> Vec<UpRow> {
     for s in &app.db.winget_sources {
         if stackcore::store::is_self_text(&s.package_id) || stackcore::store::is_self_text(&s.program) { continue; }
         let avail = s.status == "ok" && !s.local_version.is_empty() && !s.latest_version.is_empty()
-            && stackcore::updates::is_newer(&s.local_version, &s.latest_version) && !s.is_held();
+            && stackcore::updates::is_newer(&s.local_version, &s.latest_version) && (allow_pre || !s.is_held());
         all.push(UpRow { kind: "Winget", id: s.id.clone(), package_id: s.package_id.clone(),
             program: if s.program.is_empty() { s.package_id.clone() } else { s.program.clone() },
             local: s.local_version.clone(), latest: s.latest_version.clone(),
@@ -448,8 +449,6 @@ pub(crate) fn check_all_sources() -> Result<String, String> {
         let installed = stackcore::winget::list_installed().unwrap_or_default();
         let mut fresh = store::load();
         for w in fresh.winget_sources.iter_mut() {
-            // 手动重新核对视为重试：清掉上次“装回旧版”的暂存标记，让该更新重新参与。
-            w.held_version.clear();
             if let Some(row) = stackcore::winget::best_row(&installed, &w.package_id) {
                 if !row.version.trim().is_empty() { w.local_version = row.version.clone(); }
                 if !row.name.trim().is_empty() { w.program = row.name.clone(); }

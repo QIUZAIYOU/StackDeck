@@ -131,18 +131,21 @@ pub fn prefer_arch(name: &str) -> bool {
 }
 
 fn pick_asset(assets: &[Asset]) -> Option<&Asset> {
-    // 优先：架构匹配 + 可静默安装的 exe/msi 形态；zip 只作后备
+    // 优先：架构匹配 + 显式安装器命名（setup / installer / install）+ exe/msi 形态；zip 与便携版只作后备。
+    // Release 常同时挂桌面安装包和服务端/命令行程序（例如 adgod-home_..._windows-x64.exe），只按架构和扩展名会打平。
     let installerish = |n: &str| {
         let l = n.to_lowercase();
         l.ends_with(".exe") || l.ends_with(".msi") || l.ends_with(".zip")
     };
-    let mut best: Option<(&Asset, u8)> = None;
+    let mut best: Option<(&Asset, i32)> = None;
     for a in assets {
         if !installerish(&a.name) { continue; }
         let l = a.name.to_lowercase();
-        let score = (prefer_arch(&a.name) as u8) * 2
-            + ((l.ends_with(".exe") || l.ends_with(".msi")) as u8)
-            + (!l.contains("portable") as u8);
+        let mut score: i32 = 0;
+        if prefer_arch(&a.name) { score += 20; }
+        if l.ends_with(".exe") || l.ends_with(".msi") { score += 10; } else { score -= 10; }
+        if l.contains("setup") || l.contains("installer") || l.contains("install") { score += 30; }
+        if l.contains("portable") || l.contains("noinstall") { score -= 20; }
         if best.map(|(_, best_score)| score > best_score).unwrap_or(true) { best = Some((a, score)); }
     }
     best.map(|(a, _)| a).or_else(|| assets.first())
@@ -312,7 +315,7 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                 return s;
             }
             let stable = releases.iter().find(|r| !r.prerelease);
-            let allow_pre = crate::store::load().settings.prerelease_policy == "allow";
+            let allow_pre = crate::store::load().settings.install_prerelease;
             let chosen = if allow_pre {
                 match releases.first() { Some(r) => r.clone(), None => return s }
             } else {
@@ -322,7 +325,8 @@ pub fn check_source(src: &GithubSource, token: Option<&str>) -> GithubSource {
                     _ => return s,
                 }
             };
-            if chosen.prerelease { s.status = "prerelease_only".into(); }
+            // 仅在未开启「安装预览版」时把预发布标记为不可用；开启后按正常版本进入更新流程。
+            if chosen.prerelease && !allow_pre { s.status = "prerelease_only".into(); }
             s.latest_version = chosen.tag_name.trim_start_matches('v').to_string();
             s.release_notes = chosen.body.chars().take(8000).collect();
             s.release_date = chosen.published_at.chars().take(10).collect();
@@ -708,6 +712,18 @@ mod tests {
             mk("App-1.0-x64.msi"),
         ];
         assert_eq!(pick_asset(&assets).unwrap().name, "App-1.0-x64-setup.exe");
+    }
+
+    #[test]
+    fn asset_selection_skips_console_server_for_explicit_desktop_setup() {
+        let mk = |name: &str| Asset { name: name.into(), browser_download_url: String::new(), size: 0, digest: None };
+        let assets = vec![
+            mk("AdGod_1.0.1_android.apk"),
+            mk("AdGod_1.0.1_chrome-edge.zip"),
+            mk("adgod-home_1.0.1_windows-x64.exe"),
+            mk("AdGod_1.0.1_x64-setup.exe"),
+        ];
+        assert_eq!(pick_asset(&assets).unwrap().name, "AdGod_1.0.1_x64-setup.exe");
     }
     #[test]
     fn guesses_skip_store_packages_and_non_repo_text() {
