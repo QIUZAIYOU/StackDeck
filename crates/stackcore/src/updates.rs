@@ -211,6 +211,38 @@ pub fn valid_repo(repo: &str) -> bool {
     owner_ok && name_ok
 }
 
+/// 从用户输入里提取 GitHub 仓库 `owner/repo`。
+/// 支持 `owner/repo`、`https://github.com/owner/repo`、带任意子路径的仓库链接
+/// （如 `/tree/main/...`、`/blob/...`、`/releases`、`/*`）、结尾 `.git` 以及查询串/锚点。
+pub fn normalize_repo_input(input: &str) -> Option<String> {
+    let s = input.trim().trim_matches(|c| c == '<' || c == '>').trim();
+    if s.is_empty() { return None; }
+    let s = match s.find(|c| c == '?' || c == '#') { Some(i) => &s[..i], None => s };
+    let lower = s.to_ascii_lowercase();
+    let path = if let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) {
+        let after = &s[s.len() - rest.len()..];
+        let (host, tail) = match after.find('/') { Some(i) => (&after[..i], &after[i + 1..]), None => (after, "") };
+        let host = host.rsplit('@').next().unwrap_or(host);
+        let host = host.split(':').next().unwrap_or(host);
+        if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") { return None; }
+        tail
+    } else if let Some(rest) = lower.strip_prefix("github.com/").or_else(|| lower.strip_prefix("www.github.com/")) {
+        &s[s.len() - rest.len()..]
+    } else if let Some(rest) = s.strip_prefix("git@github.com:") {
+        rest
+    } else if let Some(rest) = s.strip_prefix("ssh://git@github.com/") {
+        rest
+    } else {
+        s
+    };
+    let mut parts = path.split('/').filter(|p| !p.is_empty());
+    let owner = parts.next()?;
+    let mut name = parts.next()?;
+    if let Some(stripped) = name.strip_suffix(".git") { name = stripped; }
+    let candidate = format!("{owner}/{name}");
+    if valid_repo(&candidate) { Some(candidate) } else { None }
+}
+
 fn repo_name_slug(name: &str) -> Option<String> {
     let mut s = String::new();
     for c in name.trim().chars() {
@@ -632,6 +664,26 @@ mod tests {
         assert!(!valid_repo("chen08209/flclash-版本-0.9.4+2026111907"));
         assert!(!valid_repo("only-owner"));
         assert!(!valid_repo("owner/.."));
+    }
+
+    #[test]
+    fn repo_input_accepts_owner_repo_and_github_urls_with_subpaths() {
+        assert_eq!(normalize_repo_input("IHaveForgetten/AdGod").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("  IHaveForgetten/AdGod  ").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten/AdGod").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten/AdGod/").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten/AdGod/*").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten/AdGod/tree/main/src").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten/AdGod/releases/tag/v1.0?tab=readme#top").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("http://www.github.com/IHaveForgetten/AdGod.git").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("github.com/IHaveForgetten/AdGod/blob/main/README.md").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("git@github.com:IHaveForgetten/AdGod.git").as_deref(), Some("IHaveForgetten/AdGod"));
+        assert_eq!(normalize_repo_input("https://gitlab.com/IHaveForgetten/AdGod").as_deref(), None);
+        assert_eq!(normalize_repo_input("https://github.com/IHaveForgetten").as_deref(), None);
+        assert_eq!(normalize_repo_input("https://github.com/").as_deref(), None);
+        assert_eq!(normalize_repo_input("https://github.com.evil.com/a/b").as_deref(), None);
+        assert_eq!(normalize_repo_input("https://github.com/owner/..").as_deref(), None);
+        assert_eq!(normalize_repo_input("").as_deref(), None);
     }
     #[test]
     fn github_errors_explain_rate_limit_and_token_permissions() {

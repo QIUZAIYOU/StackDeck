@@ -129,8 +129,10 @@ fn remove_one(kind: &str, id: &str) -> Result<String, String> {
 }
 
 fn add_github(repo: &str, program: &str) -> Result<String, String> {
-    let repo = repo.trim();
-    if !updates::valid_repo(repo) { return Err("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()); }
+    let Some(repo) = updates::normalize_repo_input(repo) else {
+        return Err("请填写 owner/repo 或 GitHub 仓库链接（例如 https://github.com/owner/repo）".into());
+    };
+    let repo = repo.as_str();
     if store::is_self_text(repo) || store::is_self_text(program) { return Err(SELF_SOURCE_ERR.into()); }
     let mut db = store::load();
     let id = format!("src-{}", stackcore::util::slug(repo));
@@ -437,9 +439,9 @@ fn probe_source(kind: &str, target: &str) -> Result<String, String> {
     if target.is_empty() { return Err("请先填写要测试的仓库、链接或包 ID".into()); }
     match kind {
         "github" => {
-            if !updates::valid_repo(target) { return Err("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()); }
+            let Some(repo) = updates::normalize_repo_input(target) else { return Err("请填写 owner/repo 或 GitHub 仓库链接（例如 https://github.com/owner/repo）".into()); };
             let token = stackcore::features::stored_github_token();
-            match updates::fetch_releases(target, token.as_deref()) {
+            match updates::fetch_releases(&repo, token.as_deref()) {
                 Ok(list) => Ok(format!("连通正常：GitHub 返回 {} 个发布", list.len())),
                 Err(e) => Err(format!("仓库不可达：{e}")),
             }
@@ -475,8 +477,8 @@ fn add_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
         let _ = ui.dialog("source_add").title("手动添加更新源").children(|ui| {
             match tab {
                 0 => {
-                    ui.text("仓库").text_sm().muted();
-                    ui.text_input(new_repo).w_fill().placeholder("例如 microsoft/PowerToys").icon(IconName::GitBranch);
+                    ui.text("仓库（owner/repo 或 GitHub 链接）").text_sm().muted();
+                    ui.text_input(new_repo).w_fill().placeholder("microsoft/PowerToys 或 https://github.com/microsoft/PowerToys").icon(IconName::GitBranch);
                     ui.text("对应的本机程序（可留空，按仓库名自动匹配）").text_sm().muted();
                     ui.text_input(new_program).w_fill().placeholder("例如 PowerToys");
                     callout(ui, "不填令牌时，GitHub 每小时只给 60 次请求。源多了建议在设置里加令牌。", false, false);
@@ -915,11 +917,12 @@ fn save_edit(kind: &str, id: &str, f: EditFields) -> Result<String, String> {
         "github" => {
             let src = db.sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 GitHub 更新源")?;
             src.program = program;
-            src.repo = f.repo.trim().to_string();
+            let repo = updates::normalize_repo_input(&f.repo).ok_or_else(|| "请填写 owner/repo 或 GitHub 仓库链接（例如 https://github.com/owner/repo）".to_string())?;
+            src.repo = repo.clone();
             src.asset = f.asset.trim().to_string();
             src.prerelease = f.prerelease;
             if src.is_self() { return Err(SELF_SOURCE_ERR.into()); }
-            src.repo.clone()
+            repo
         }
         "winget" => {
             let src = db.winget_sources.iter_mut().find(|s| s.id == id).ok_or("找不到这个 Winget 更新源")?;
@@ -1019,8 +1022,8 @@ fn edit_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
             ui.text("保存后点「核对」刷新版本与下载信息。").text_size(12.0).muted().w_fill();
             match kind.as_str() {
                 "github" => {
-                    ui.text("仓库（owner/repo）").text_sm().muted();
-                    ui.text_input(edit_repo).w_fill().placeholder("例如 microsoft/PowerToys").icon(IconName::GitBranch);
+                    ui.text("仓库（owner/repo 或 GitHub 链接）").text_sm().muted();
+                    ui.text_input(edit_repo).w_fill().placeholder("microsoft/PowerToys 或 https://github.com/microsoft/PowerToys").icon(IconName::GitBranch);
                     ui.text("对应本机程序名").text_sm().muted();
                     ui.text_input(edit_program).w_fill().placeholder("对应本机程序名");
                     ui.text("发布资产筛选（留空自动选择）").text_sm().muted();
@@ -1080,7 +1083,7 @@ fn edit_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
     }
     if action != 1 { return; }
     let err: Option<String> = match kind.as_str() {
-        "github" if !updates::valid_repo(app.sources.edit_repo.trim()) => Some("仓库名应为 owner/repo，只能包含英文字母、数字和 - _ .".into()),
+        "github" if updates::normalize_repo_input(app.sources.edit_repo.trim()).is_none() => Some("请填写 owner/repo 或 GitHub 仓库链接（例如 https://github.com/owner/repo）".into()),
         "winget" | "choco" | "scoop" if app.sources.edit_package_id.trim().is_empty() => Some("请填写包 ID".into()),
         "web" if !(app.sources.edit_web_url.trim().starts_with("http://") || app.sources.edit_web_url.trim().starts_with("https://")) => Some("链接必须以 http:// 或 https:// 开头".into()),
         _ => None,
@@ -1088,6 +1091,9 @@ fn edit_dialog(app: &mut AppState, ui: &mut Ui<'_>) {
     if let Some(e) = err {
         app.notify(e, true);
         return;
+    }
+    if kind == "github" {
+        if let Some(repo) = updates::normalize_repo_input(app.sources.edit_repo.trim()) { app.sources.edit_repo = repo; }
     }
     let self_hit = match kind.as_str() {
         "github" => store::is_self_text(app.sources.edit_repo.trim()) || store::is_self_text(app.sources.edit_program.trim()),
